@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$root     = 'E:\S.H.I.T\NUC Rebuild'
+$root     = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $patcher  = Join-Path $root 'src\NUCFix.Patcher\bin\NUCFix.Patcher.exe'
 $client   = Join-Path $root 'tools\repro\ReproClient.exe'
 $manifest = Join-Path $root 'baseline\manifest.json'
@@ -11,7 +11,6 @@ $log      = Join-Path $root 'staging\e2e.log'
 Start-Transcript -Path $log -Force | Out-Null
 
 $patched  = $false
-$failures = @()
 $gateExit = 0
 
 function Section([string]$text) {
