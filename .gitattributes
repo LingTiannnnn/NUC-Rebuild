@@ -1,2 +1,29 @@
+# Line endings are decided by this file, not by each clone's core.autocrlf.
+* text=auto eol=lf
+
+# cmd.exe does not reliably parse LF-only batch files.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Never let a text filter touch these, whatever the content sniffing says.
+*.exe -text
+*.dll -text
+*.sys -text
+*.cat -text
+*.pdb -text
+*.lib -text
+*.obj -text
+*.msi -text
+*.nupkg -text
+*.p7s -text
+*.ico -text
+*.png -text
+*.cer -text
+*.der -text
+*.cabinet -text
+
+# baseline/ stores hash-pinned vendor payloads and patches/ the IL patch spec:
+# their bytes, original line endings included, must survive checkout and clone.
+# Listed last on purpose - it has to win over the *.bat rule above.
 /baseline/** -text
 /patches/** -text
