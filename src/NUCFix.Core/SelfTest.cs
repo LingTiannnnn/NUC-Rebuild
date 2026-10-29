@@ -124,6 +124,12 @@ namespace NUCFix.Core
                 "snapshot: no read timestamp before any device read");
             Check(!(bool)cache.Build()["everConnected"],
                 "snapshot: everConnected is false before the first connect");
+            Check(!(bool)cache.Build()["benchmarkModeKnown"],
+                "snapshot: benchmark mode is unknown before a successful field read");
+            Check(!(bool)cache.Build()["passiveCoolingKnown"],
+                "snapshot: passive cooling is unknown before a successful field read");
+            Check(!(bool)cache.Build()["auroraEnabledKnown"],
+                "snapshot: aurora is unknown before a successful field read");
 
             cache.SetConnected(true, 100);
             Check((int)cache.Build()["reconnectCount"] == 0, "reconnect: first connect is not a reconnect");
@@ -145,6 +151,13 @@ namespace NUCFix.Core
             data.Data = new Dictionary<string, string>();
             data.Data["fan0"] = "2400";
             cache.ApplySysMon(data);
+
+            Check(!(bool)cache.Build()["benchmarkModeKnown"],
+                "snapshot: SysMon does not confirm benchmark mode");
+            Check(!(bool)cache.Build()["passiveCoolingKnown"],
+                "snapshot: SysMon does not confirm passive cooling");
+            Check(!(bool)cache.Build()["auroraEnabledKnown"],
+                "snapshot: SysMon does not confirm aurora");
 
             string lastRead = (string)cache.Build()["lastReadUtc"];
             Check(lastRead != "", "snapshot: device data sets the last read timestamp");
@@ -174,6 +187,41 @@ namespace NUCFix.Core
             string json = new JavaScriptSerializer().Serialize(cache.Build());
             Check(json.IndexOf("\"schema\":1", StringComparison.Ordinal) >= 0, "snapshot: serializes to json");
             Check(json.IndexOf("fan0", StringComparison.Ordinal) >= 0, "snapshot: metric fields serialized");
+
+            cache.SetBenchmark(true);
+            Dictionary<string, object> known = cache.Build();
+            Check((bool)known["benchmarkModeKnown"]
+                && !(bool)known["passiveCoolingKnown"]
+                && !(bool)known["auroraEnabledKnown"],
+                "snapshot: SetBenchmark confirms only benchmark mode");
+
+            StateCache stateCache = new StateCache();
+            PerformanceState state = new PerformanceState();
+            state.BenchmarkMode = true;
+            state.PassiveCooling = true;
+            stateCache.SetState(state);
+            known = stateCache.Build();
+            Check((bool)known["benchmarkModeKnown"]
+                && (bool)known["passiveCoolingKnown"]
+                && !(bool)known["auroraEnabledKnown"],
+                "snapshot: SetState confirms benchmark mode and passive cooling only");
+
+            StateCache auroraCache = new StateCache();
+            auroraCache.SetAurora(true);
+            known = auroraCache.Build();
+            Check(!(bool)known["benchmarkModeKnown"]
+                && !(bool)known["passiveCoolingKnown"]
+                && (bool)known["auroraEnabledKnown"],
+                "snapshot: SetAurora confirms only aurora");
+
+            stateCache.SetAurora(true);
+            stateCache.SetConnected(false, 0);
+            stateCache.SetError("later failure");
+            known = stateCache.Build();
+            Check((bool)known["benchmarkModeKnown"]
+                && (bool)known["passiveCoolingKnown"]
+                && (bool)known["auroraEnabledKnown"],
+                "snapshot: disconnect and later errors preserve known flags");
         }
 
         private static void EngineLifecycle()

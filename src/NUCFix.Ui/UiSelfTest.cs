@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows.Threading;
 
 namespace NUCFix.Ui
 {
@@ -88,6 +91,10 @@ namespace NUCFix.Ui
                 "status: unreachable pipe is retrying");
             Check(report, ref failures, UiState.FriendlyError("EndpointNotFoundException") == "设备服务不可达",
                 "errors: exception types are user-facing");
+            Check(report, ref failures, UiState.FriendlyError("busy: another client is active") == "控制服务正忙，稍后重试",
+                "errors: busy responses are user-facing");
+            Check(report, ref failures, UiState.FriendlyError("send-failed") == "控制服务未连接",
+                "errors: an unsent refresh is user-facing");
             Check(report, ref failures, UiState.MetricsText(connected).IndexOf("fan0 = 2400", StringComparison.Ordinal) >= 0,
                 "metrics: fields are formatted");
             Check(report, ref failures, UiState.MetricCount(connected) == 1,
@@ -112,24 +119,30 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.ParseUtc(readSnapshot, "missing") == DateTime.MinValue,
                 "footer: missing lastReadUtc is empty");
 
-            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", false, "", false) == "刷新失败：设备服务响应超时",
-                "errors: request error is user-facing");
+            DateTime refreshTime = new DateTime(2026, 1, 1, 12, 34, 56, DateTimeKind.Utc);
+            string refreshStamp = refreshTime.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", false, "", false, refreshTime) ==
+                "上次刷新失败（" + refreshStamp + "）：设备服务响应超时",
+                "errors: request error is historical and user-facing");
             Check(report, ref failures, UiState.ErrorDetail("TimeoutException", "ignored") == "TimeoutException",
                 "errors: request error keeps the raw name");
-            Check(report, ref failures, UiState.ErrorPrimary("", true, "", true) == "本次刷新未读取设备，显示上次读取的数据",
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "", true, refreshTime) ==
+                "上次刷新未读取设备（" + refreshStamp + "），显示上次读取的数据",
                 "errors: stale refresh with history points at the last read");
-            Check(report, ref failures, UiState.ErrorPrimary("", true, "", false) == "本次刷新未读取设备，也没有可用的历史数据",
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "", false, refreshTime) ==
+                "上次刷新未读取设备（" + refreshStamp + "），也没有可用的历史数据",
                 "errors: stale refresh without history says so");
-            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true) == "设备服务不可达",
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true, refreshTime) == "设备服务不可达",
                 "errors: connection error stays user-facing");
-            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true) ==
-                UiState.ErrorPrimary("", false, "EndpointNotFoundException", false),
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true, refreshTime) ==
+                UiState.ErrorPrimary("", false, "EndpointNotFoundException", false, refreshTime.AddMinutes(1)),
                 "errors: backend wording does not depend on read history");
-            Check(report, ref failures, UiState.ErrorPrimary("", true, "EndpointNotFoundException", true) == "设备服务不可达",
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "EndpointNotFoundException", true, refreshTime) == "设备服务不可达",
                 "errors: backend error outranks the stale notice");
             Check(report, ref failures, UiState.ErrorSource("", true, "EndpointNotFoundException") == "backend",
                 "errors: source is backend when a device error is present");
-            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", true, "EndpointNotFoundException", true) == "刷新失败：设备服务响应超时",
+            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", true, "EndpointNotFoundException", true, refreshTime) ==
+                "上次刷新失败（" + refreshStamp + "）：设备服务响应超时",
                 "errors: request error outranks backend and stale");
             Check(report, ref failures, UiState.ErrorSource("TimeoutException", true, "EndpointNotFoundException") == "request",
                 "errors: source is request when a request error is present");
@@ -137,23 +150,10 @@ namespace NUCFix.Ui
                 "errors: source is stale for the refresh notice");
             Check(report, ref failures, UiState.ErrorDetail("", "EndpointNotFoundException") == "EndpointNotFoundException",
                 "errors: connection error keeps the raw name");
-            Check(report, ref failures, UiState.ErrorPrimary("", false, "", false) == "—",
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "", false, refreshTime) == "—",
                 "errors: no error is blank");
             Check(report, ref failures, UiState.ErrorSource("", false, "") == "none",
                 "errors: source is none without any error");
-
-            DateTime t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            DateTime t1 = t0.AddSeconds(1);
-            Check(report, ref failures, UiState.ReadAdvanced(false, t0, t1),
-                "reads: a newer watch read advances");
-            Check(report, ref failures, !UiState.ReadAdvanced(true, t0, t1),
-                "reads: a refresh reply never counts as a new read");
-            Check(report, ref failures, !UiState.ReadAdvanced(false, t1, t0),
-                "reads: an older timestamp does not advance");
-            Check(report, ref failures, !UiState.ReadAdvanced(false, t0, t0),
-                "reads: an unchanged timestamp does not advance");
-            Check(report, ref failures, !UiState.ReadAdvanced(false, DateTime.MinValue, DateTime.MinValue),
-                "reads: no read at all does not advance");
 
             Check(report, ref failures, UiState.BoolText(true, false) == "—" && UiState.BoolText(false, false) == "—",
                 "bool: never-read values stay blank");
@@ -165,6 +165,22 @@ namespace NUCFix.Ui
             Check(report, ref failures, !noReadHasRead &&
                 UiState.BoolText(UiState.GetBool(noRead, "benchmarkMode"), noReadHasRead) == "—",
                 "bool: benchmarkMode=true without lastReadUtc still renders blank");
+            Dictionary<string, object> fieldUnknown = Snapshot(true, true, "");
+            fieldUnknown["lastReadUtc"] = "2026-01-01T12:34:56Z";
+            fieldUnknown["benchmarkMode"] = true;
+            fieldUnknown["passiveCooling"] = true;
+            fieldUnknown["auroraEnabled"] = true;
+            Check(report, ref failures, UiState.ParseUtc(fieldUnknown, "lastReadUtc") != DateTime.MinValue &&
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "benchmarkMode"), UiState.GetBool(fieldUnknown, "benchmarkModeKnown")) == "—" &&
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "passiveCooling"), UiState.GetBool(fieldUnknown, "passiveCoolingKnown")) == "—" &&
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "auroraEnabled"), UiState.GetBool(fieldUnknown, "auroraEnabledKnown")) == "—",
+                "bool: unknown fields stay blank after a device read");
+            fieldUnknown["benchmarkModeKnown"] = true;
+            Check(report, ref failures,
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "benchmarkMode"), UiState.GetBool(fieldUnknown, "benchmarkModeKnown")) == "开" &&
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "passiveCooling"), UiState.GetBool(fieldUnknown, "passiveCoolingKnown")) == "—" &&
+                UiState.BoolText(UiState.GetBool(fieldUnknown, "auroraEnabled"), UiState.GetBool(fieldUnknown, "auroraEnabledKnown")) == "—",
+                "bool: one known field does not confirm another");
             Check(report, ref failures, UiState.ProfileText("Balanced") == "均衡",
                 "names: profile is localized");
             Check(report, ref failures, UiState.BatteryModeText("AcMode") == "交流电",
@@ -187,7 +203,9 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.MetricsText(parsed).IndexOf("fan0 = 2400", StringComparison.Ordinal) >= 0,
                 "json: metric fields survive parsing");
 
+            MainWindowRefreshTest(report, ref failures);
             RequestErrorPipeTest(report, ref failures);
+            RefreshOnceRetryTest(report, ref failures);
 
             string result = failures == 0 ? "ui selftest: PASS" : "ui selftest: FAIL (" + failures + ")";
             report.AppendLine(result);
@@ -197,6 +215,192 @@ namespace NUCFix.Ui
                 try { File.WriteAllText(reportPath, report.ToString(), new UTF8Encoding(false)); } catch { }
             }
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void MainWindowRefreshTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "footer") == "上次读取 — · 快照 0 条" &&
+                    UiState.GetString(dump, "lastRefreshUtc") == "" && !dump.ContainsKey("lastRefreshStale"),
+                    "window: the initial footer and refresh timestamp are empty");
+
+                DateTime t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                DateTime t1 = t0.AddSeconds(1);
+                DateTime t2 = t0.AddSeconds(2);
+                Dictionary<string, object> snapshot = Snapshot(true, true, "");
+                snapshot["lastReadUtc"] = t0.ToString("o", CultureInfo.InvariantCulture);
+
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "none" &&
+                    UiState.GetString(dump, "lastRefreshUtc") == "" && UiState.GetString(dump, "requestError") == "" &&
+                    UiState.GetInt(dump, "refreshCount") == 0 && UiState.ParseUtc(dump, "lastReadUtc") == t0.ToLocalTime() &&
+                    !dump.ContainsKey("lastRefreshStale"),
+                    "window: an ordinary snapshot leaves the refresh outcome untouched");
+
+                CallWindow(window, "OnSnapshot", snapshot, true, true);
+                dump = ReadDump(dumpPath);
+                string staleRefreshUtc = UiState.GetString(dump, "lastRefreshUtc");
+                string staleStamp = UiState.ParseUtc(dump, "lastRefreshUtc").ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "stale" &&
+                    staleRefreshUtc.Length > 0 && UiState.GetInt(dump, "refreshCount") == 1 &&
+                    UiState.GetString(dump, "errorSource") == "stale" &&
+                    UiState.GetString(dump, "errorPrimary") == "上次刷新未读取设备（" + staleStamp + "），显示上次读取的数据" &&
+                    !dump.ContainsKey("lastRefreshStale"),
+                    "window: a stale refresh is latched with its timestamp");
+
+                snapshot["lastReadUtc"] = t1.ToString("o", CultureInfo.InvariantCulture);
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "stale" &&
+                    UiState.GetString(dump, "lastRefreshUtc") == staleRefreshUtc && UiState.GetString(dump, "requestError") == "" &&
+                    UiState.GetString(dump, "errorSource") == "stale" && !dump.ContainsKey("lastRefreshStale"),
+                    "window: a newer watch does not clear stale state");
+                Check(report, ref failures, UiState.ParseUtc(dump, "lastReadUtc") == t1.ToLocalTime() &&
+                    UiState.GetString(dump, "footer").IndexOf("上次读取 " + t1.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture), StringComparison.Ordinal) >= 0,
+                    "window: a stale watch still advances the read time and footer");
+
+                CallWindow(window, "OnPhase", "request-error", "TimeoutException");
+                dump = ReadDump(dumpPath);
+                string errorRefreshUtc = UiState.GetString(dump, "lastRefreshUtc");
+                string errorStamp = UiState.ParseUtc(dump, "lastRefreshUtc").ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "error" &&
+                    errorRefreshUtc.Length > 0 && UiState.GetString(dump, "requestError") == "TimeoutException" &&
+                    UiState.GetInt(dump, "refreshCount") == 2 && UiState.GetString(dump, "errorSource") == "request" &&
+                    UiState.GetString(dump, "errorPrimary") == "上次刷新失败（" + errorStamp + "）：设备服务响应超时" &&
+                    UiState.GetString(dump, "errorDetail") == "TimeoutException" && !dump.ContainsKey("lastRefreshStale"),
+                    "window: a request error replaces the outcome and keeps its detail");
+
+                snapshot["lastReadUtc"] = t2.ToString("o", CultureInfo.InvariantCulture);
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "error" &&
+                    UiState.GetString(dump, "lastRefreshUtc") == errorRefreshUtc && UiState.GetString(dump, "requestError") == "TimeoutException" &&
+                    UiState.GetString(dump, "errorSource") == "request" &&
+                    UiState.GetString(dump, "errorPrimary") == "上次刷新失败（" + errorStamp + "）：设备服务响应超时" &&
+                    !dump.ContainsKey("lastRefreshStale"),
+                    "window: a newer watch does not clear a request error");
+                Check(report, ref failures, UiState.ParseUtc(dump, "lastReadUtc") == t2.ToLocalTime() &&
+                    UiState.GetString(dump, "footer").IndexOf("上次读取 " + t2.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture), StringComparison.Ordinal) >= 0,
+                    "window: an errored watch still advances the read time and footer");
+
+                CallWindow(window, "OnSnapshot", snapshot, false, true);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "fresh" &&
+                    UiState.GetString(dump, "lastRefreshUtc").Length > 0 && UiState.GetString(dump, "requestError") == "" &&
+                    UiState.GetInt(dump, "refreshCount") == 3 && UiState.GetString(dump, "errorSource") == "none" &&
+                    UiState.GetString(dump, "errorPrimary") == "—" && UiState.GetString(dump, "errorDetail") == "" &&
+                    UiState.ParseUtc(dump, "lastReadUtc") == t2.ToLocalTime() && !dump.ContainsKey("lastRefreshStale"),
+                    "window: a fresh refresh clears the request error");
+
+                CallWindow(window, "RequestRefresh");
+                dump = ReadDump(dumpPath);
+                string sendFailedStamp = UiState.ParseUtc(dump, "lastRefreshUtc").ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "error" &&
+                    UiState.GetString(dump, "requestError") == "send-failed" && UiState.GetInt(dump, "refreshCount") == 4 &&
+                    UiState.GetString(dump, "lastRefreshUtc").Length > 0 && UiState.GetString(dump, "errorSource") == "request" &&
+                    UiState.GetString(dump, "errorPrimary") == "上次刷新失败（" + sendFailedStamp + "）：控制服务未连接" &&
+                    UiState.GetString(dump, "footer") == "控制服务未连接，暂时无法刷新" && !dump.ContainsKey("lastRefreshStale"),
+                    "window: an unsent refresh records a terminal request error");
+
+                CallWindow(window, "OnPhase", "busy", "");
+                CallWindow(window, "RequestRefresh");
+                dump = ReadDump(dumpPath);
+                string busyStamp = UiState.ParseUtc(dump, "lastRefreshUtc").ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                Check(report, ref failures, UiState.GetString(dump, "requestError") == "busy: local" &&
+                    UiState.GetString(dump, "status") == "控制服务正忙，稍后重试" &&
+                    UiState.GetString(dump, "footer") == "控制服务正忙，刷新未发出" &&
+                    UiState.GetInt(dump, "refreshCount") == 5 && UiState.GetString(dump, "errorSource") == "request" &&
+                    UiState.GetString(dump, "errorPrimary") == "上次刷新失败（" + busyStamp + "）：控制服务正忙，稍后重试",
+                    "window: a refresh during the busy window reports a local busy failure");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static void RefreshOnceRetryTest(StringBuilder report, ref int failures)
+        {
+            string capDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            string stopDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            string probeDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                Dictionary<string, object> healthy = Snapshot(true, true, "");
+                healthy["lastReadUtc"] = "2026-01-01T00:00:00Z";
+
+                // The client is never started, so every send fails locally and each terminal is
+                // "error"; the retry budget still bounds the attempts.
+                MainWindow capped = new MainWindow("NUCFix.UiSelftest.Unused", 1000, capDumpPath, true);
+                for (int i = 0; i < 5; i++)
+                {
+                    CallWindow(capped, "OnSnapshot", healthy, false, false);
+                }
+                Dictionary<string, object> dump = ReadDump(capDumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "refreshCount") == 3 &&
+                    UiState.GetString(dump, "lastRefreshOutcome") == "error" &&
+                    UiState.GetString(dump, "requestError") == "send-failed",
+                    "refresh-once: healthy watch snapshots stop after three attempts");
+
+                MainWindow stopping = new MainWindow("NUCFix.UiSelftest.Unused", 1000, stopDumpPath, true);
+                CallWindow(stopping, "OnSnapshot", healthy, false, false);
+                dump = ReadDump(stopDumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "refreshCount") == 1,
+                    "refresh-once: the first watch snapshot sends once");
+                CallWindow(stopping, "OnSnapshot", healthy, true, true);
+                dump = ReadDump(stopDumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "stale" &&
+                    UiState.GetInt(dump, "refreshCount") == 2,
+                    "refresh-once: a stale terminal is recorded");
+                CallWindow(stopping, "OnSnapshot", healthy, false, false);
+                dump = ReadDump(stopDumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "requestError") == "send-failed" &&
+                    UiState.GetInt(dump, "refreshCount") == 3,
+                    "refresh-once: a stale terminal resends on the next watch snapshot");
+                CallWindow(stopping, "OnSnapshot", healthy, false, true);
+                dump = ReadDump(stopDumpPath);
+                int freshCount = UiState.GetInt(dump, "refreshCount");
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "fresh" &&
+                    UiState.GetString(dump, "requestError") == "" && freshCount == 4,
+                    "refresh-once: a fresh terminal clears the request error");
+                CallWindow(stopping, "OnSnapshot", healthy, false, false);
+                dump = ReadDump(stopDumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "fresh" &&
+                    UiState.GetString(dump, "requestError") == "" &&
+                    UiState.GetInt(dump, "refreshCount") == freshCount,
+                    "refresh-once: a fresh terminal stops retrying");
+
+                MainWindow probe = new MainWindow("NUCFix.UiSelftest.Unused", 1000, probeDumpPath, true);
+                Dictionary<string, object> unreachable = Snapshot(false, false, "EndpointNotFoundException");
+                CallWindow(probe, "OnSnapshot", unreachable, false, false);
+                CallWindow(probe, "OnSnapshot", unreachable, false, false);
+                dump = ReadDump(probeDumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "refreshCount") == 1,
+                    "refresh-once: an unreachable probe sends only once");
+            }
+            finally
+            {
+                try { File.Delete(capDumpPath); } catch { }
+                try { File.Delete(stopDumpPath); } catch { }
+                try { File.Delete(probeDumpPath); } catch { }
+            }
+        }
+
+        private static void CallWindow(MainWindow window, string methodName, params object[] args)
+        {
+            MethodInfo method = typeof(MainWindow).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic);
+            method.Invoke(window, args);
+            window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+        }
+
+        private static Dictionary<string, object> ReadDump(string path)
+        {
+            return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path)) as Dictionary<string, object>;
         }
 
         private static void RequestErrorPipeTest(StringBuilder report, ref int failures)

@@ -242,6 +242,7 @@ namespace NUCFix.Core
         public void BenchmarkMode(bool On) { Safe(delegate { _cache.SetBenchmark(On); }); }
         public void WhisperModeTypeNotification(WhisperModeType Type) { Safe(delegate { _cache.SetWhisperType(Type); }); }
         public void WhisperModeFpsNotification(int Fps) { Safe(delegate { _cache.SetWhisperFps(Fps); }); }
+        // Disabled is the inverse of passiveCooling; invert it before any future cache write.
         public void PassiveCoolingMode(bool Disabled) { }
         public void UpdateFanCurveSetting(FanCurveSetting Setting) { }
         public void BatteryStateNotification(BatteryState CurrentState) { }

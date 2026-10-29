@@ -70,6 +70,9 @@ build.cmd               csc 构建入口
 | P3.1.1 UI 契约收口 | 把 UI、文档与验收门对齐，修窄竞态 | `stale` 消费、`metrics` 形状断言、优雅关闭门、busy 兜底、请求错误隔离、未知值归一 | UI 自检与 p3 全 PASS；关闭窗口路径实测；实时 `firstMetricValue` 非空；无新增事件 |
 | P3.1.2 新鲜度与错误闭环 | 统一设备读取时间与刷新错误，修 Core 遗留 | Core `lastReadUtc`、refresh 结果对象、异常类型保留；UI 上次读取、错误明细、写入释放、显示名；`--refresh-once` | 后端不可达时上次读取不前进；stale 提示持续；Core/UI 自检与 p3 全 PASS |
 | P3.1.3 提示语义收口 | 修正读取口径、提示优先级与未读到时的显示 | stale 文案分叉、错误优先级/过期、`errorSource`、布尔格 gate、假管道 stale、去别名 | 探针主行给设备错误且 stale 锁存；UI 自检与 p3 全 PASS |
+| P3.1.4 刷新结果与字段有效性 | 阻断 watch 清除请求结果，补齐布尔未知态与门断言 | `lastRefreshOutcome`、三个字段有效位、MainWindow 时间推进回归、busy 文案 | 推送推进 `lastReadUtc` 后刷新结果仍保留；真实/探针门无条件断言；Core/UI 自检与 p3 全 PASS |
+| P3.1.5 刷新尝试收口 | 让持久终态可判断新旧，并让未发出的刷新可观测 | `lastRefreshUtc`、历史口径、无连接刷新记账、健康样本等待、Core 自检门 | 时间与发送失败均有断言；真实门等到健康样本；Core 50 项与 p3 31 项全 PASS |
+| P3.1.6 仓库字节与门禁收口 | 保证干净克隆可还原，并消除门禁与文案误报 | `.gitattributes`、baseline 重新入库、Core 项数下限、`--refresh-once` 有界重试、busy 文案、死分支与门禁文档 | 克隆哈希一致且 `restore --dry-run` 为 0；p3 31 项；验收后提交且工作树干净 |
 | P3.2 性能控制 | 一级页经 Core 单写者队列 | 性能控制面板、控制命令、确认与回读、持久化的期望状态 | 写命令只从 Core 发出；UI 只发意图；每项真机回读一致 |
 | P3.3 启动恢复 | 开机后不依赖 UI 恢复已确认状态 | Core 的期望状态、稳定窗口检测、启动回放 | 无 UI 时服务稳定 30 秒后按上次确认状态回放；回读一致；失败不覆盖最后有效状态 |
 | P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线 |
@@ -227,8 +230,8 @@ P3.1 的 UI 已能连接 Core 并显示快照，但 `stale`、`metrics` 形状�
 
 `build.cmd` 返回 0；Core `--selftest` 与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）在 P3.1.1 基础上补：
 
-- 真实后端 UI 使用 `--refresh-once`：`refreshCount >= 1`、`lastRefreshStale=false`、`lastReadUtc` 非空，指标与快照继续。
-- 不可达后端探针 UI 使用 `--refresh-once`：`refreshCount >= 1`、`lastRefreshStale=true`、`lastReadUtc` 为空；等待 2 秒后提示仍在，证明 `watch` 帧不再覆盖。
+- 真实后端 UI 使用 `--refresh-once`：`refreshCount >= 1`、`lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastReadUtc` 非空，指标与快照继续。
+- 不可达后端探针 UI 使用 `--refresh-once`：`refreshCount >= 1`、`lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`lastReadUtc` 为空；等待 2 秒后终态与提示仍在，证明 `watch` 帧不再覆盖。
 - 同一探针等待 2 秒：`lastReadUtc` 与页脚「上次读取」保持不变；快照计数可以增加，但不再冒充设备读取。
 - Core 自检覆盖 refresh 结果对象的合并取值与异常解包类型。
 - UI 自检覆盖：`lastReadUtc` 空值与 UTC 解析、错误主文案与原始名称层级、stale/请求错误优先级、三种枚举显示名；同进程假管道在 watch 后返回一次 `ok:false`，断言 request-error 被记录且会话继续收到 snapshot。
@@ -239,8 +242,8 @@ P3.1 的 UI 已能连接 Core 并显示快照，但 `stale`、`metrics` 形状�
 P3.1.2 的 `lastReadUtc` 已贯穿 Core，但 UI 的提示语义还有三处未闭环：从未读到时仍说「显示上次读取的数据」；stale 注记压住真实设备错误且可能无限期挂起；三个布尔格在从未读取时显示 `关`。另外 `lastReadUtc` 的文档口径只写“读取”，实际包含通知推送；stale 成功应答尚未进本地自检，dump 里 `stale` 与 `lastRefreshStale` 重复。只修这些显示与测试边界，不改 WCF、schema 与页面结构。
 
 - **stale 文案分叉。** `UiState.ErrorPrimary` 增加 `hasRead`；stale 且已有读取历史时说「本次刷新未读取设备，显示上次读取的数据」，从未读到时说「本次刷新未读取设备，也没有可用的历史数据」。调用侧用 `lastReadUtc != DateTime.MinValue`。
-- **优先级与过期。** 「最近问题」主行顺序改为 请求错误 > 设备错误（`lastError`） > 刷新注记 > 无；设备数据再次前进时（watch 帧的 `lastReadUtc` 比当前值新）清除 `_lastRefreshStale` 与 `_requestError`，避免健康页面长期挂着旧刷新注记。`UiState` 提供 `ReadAdvanced` 判定，自检覆盖。
-- **错误来源可断言。** dump 增加 `errorSource`：`request` / `backend` / `stale` / `none`，由与 `ErrorPrimary` 相同的分支判定；p3 探针段断言 `lastRefreshStale=true` 且 `errorSource=backend`，证明注记字段仍锁存但主行让位给真实设备错误。
+- **优先级与持久性。** 「最近问题」主行顺序为 请求错误 > 设备错误（`lastError`） > 刷新注记 > 无；刷新终态与请求错误不被 watch 帧或 `lastReadUtc` 推进清除，只由下一次刷新尝试覆盖。
+- **错误来源可断言。** dump 增加 `errorSource`：`request` / `backend` / `stale` / `none`，由与 `ErrorPrimary` 相同的分支判定；p3 探针段断言 `lastRefreshOutcome=stale` 且 `errorSource=backend`，证明注记终态仍保留但主行让位给真实设备错误。
 - **布尔格 gate。** 性能模式、被动散热、灯效改用 `UiState.BoolText(value, hasRead)`；从未读取时显示 `—`，不再把默认 false 显示成 `关`。自检用 `lastReadUtc` 为空 + `benchmarkMode=true` 的 fixture 钉住。
 - **读取口径。** `docs/core.md` 将 `lastReadUtc` 改为「最后一次收到设备数据的时间（轮询读取或通知推送任一）」，保留与 `timeUtc` 的区别；Core 自检补两件事实：新建缓存为空串，仅 `ApplySysMon` 也能产生可解析的 ISO 时间。
 - **stale 自检。** UI 假管道在 watch 后先回一次 `{ok:true,stale:true,snapshot}`，再回 `ok:false`，使 `CorePipeClient` 的 `isRefresh=true/stale=true` 分发与请求错误后的继续读取在秒级自检中覆盖；`MainWindow` 的锁存/过期由 `UiState` 自检与 p3 覆盖，随后仍能收到 snapshot。
@@ -251,9 +254,77 @@ P3.1.2 的 `lastReadUtc` 已贯穿 Core，但 UI 的提示语义还有三处未�
 
 `build.cmd` 返回 0；Core `--selftest` 与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）在 P3.1.2 基础上补：
 
-- 探针 Core + `--refresh-once`：`lastRefreshStale=true`、`lastReadUtc` 为空、`errorSource=backend`、`errorDetail` 为 `EndpointNotFoundException`；等待 2 秒后锁存仍在，主行仍给设备错误。
-- 真实后端 `--refresh-once`：`lastReadUtc` 非空、`lastRefreshStale=false`；`lastError` 为空时 `errorSource=none`。
-- UI 自检覆盖：stale 有/无历史两种文案、优先级与 `ErrorSource`、`ReadAdvanced` 过期、`BoolText` 的未读 gate、假管道 stale 成功应答后仍能收到 snapshot。
+- 探针 Core + `--refresh-once`：`lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`lastReadUtc` 为空、`errorSource=backend`、`errorDetail` 为 `EndpointNotFoundException`；等待 2 秒后终态仍在，主行仍给设备错误。
+- 真实后端 `--refresh-once`：`lastReadUtc` 非空、`lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空；`lastError` 为空且 `errorSource=none`。
+- UI 自检覆盖：stale 有/无历史两种文案、优先级与 `ErrorSource`、刷新终态不被 watch 清除、`BoolText` 的字段有效性 gate、假管道 stale 成功应答后仍能收到 snapshot。
+- 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.1.4 刷新结果与字段有效性
+
+P3.1.3 以 watch 帧的 `lastReadUtc` 前进作为刷新提示过期条件，但通知推送同样推进该时间，stale 与请求错误因此会被普通推送帧清除。真实后端门又只采样可清除的 `lastRefreshStale`，并在 `lastError` 非空时静默跳过；三个布尔格则把「收到过任意设备数据」误当成「该字段读取成功」。本阶段只修这些状态与断言，不新增 `lastCallReadUtc`，不改 WCF、schema 字段类型与页面结构。
+
+- **刷新结果单源。** UI 用 `lastRefreshOutcome`（`none` / `fresh` / `stale` / `error`）记录最近一次刷新尝试的终态，仅刷新应答、请求错误或本地发送失败改写；成功应答清空 `requestError`，失败保留原始错误。watch 只应用快照，绝不清除结果或请求错误。dump 使用 `lastRefreshOutcome` 与 `lastRefreshUtc` 表示终态和时刻；「请求错误 > 设备错误 > 刷新注记」的优先级不变。
+- **字段级布尔有效性。** Core 快照增加 `benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown`：`SetState` 确认前两项，`SetBenchmark`、`SetAurora` 分别确认对应项；benchmark 与 aurora 可由轮询或对应通知确认，passiveCooling 仅由 `SetState` 轮询确认。后续失败或断连不清空已知值。三格按各自 known 标志显示 `—` / `开` / `关`，不再使用全局 `hasRead`；`schema` 仍为 1，不把 bool 改为可空。
+- **真实后端门。** `--refresh-once` 必须得到 `lastRefreshOutcome=fresh`、`refreshCount >= 1` 且 `lastReadUtc` 非空，不再以可被 watch 清除的锁存位证明刷新成功；无条件断言 `lastError` 为空且 `errorSource=none`，部分读取失败直接让门失败。
+- **有效回归场景。** UI 自检直接驱动 `MainWindow` 的现有状态应用逻辑，按「普通快照 → stale 应答 → `lastReadUtc` 前进的 watch → 请求错误 → 时间再次前进的 watch → fresh 应答」执行：stale 与请求错误不得被 watch 清除，`lastReadUtc` 与页脚仍可前进，fresh 应答才清空请求错误。现有假管道继续覆盖 CorePipeClient 的应答分发；死后端探针不再被当作这条回归的覆盖。
+- **探针门。** 不可达后端继续断言 `lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`lastReadUtc` 为空、`errorSource=backend`，2 秒后终态与时刻仍在；该场景只验证不可达时的优先级与持久性。
+- **busy 文案。** `UiState.FriendlyError` 识别 `busy:` 前缀，映射为「控制服务正忙，稍后重试」；这是拒绝路径的防御性兜底，不为当前不可达的 refresh-busy 组合新增管道分支。
+- **自检与文档。** Core 自检覆盖 known 标志的初始值、SysMon 不确认布尔字段、各 setter 只确认对应字段且断连不清位；UI 自检覆盖「有 `lastReadUtc` 但字段 unknown」与 busy 映射。`docs/core.md` 补三个标志，`docs/ui.md` 写明刷新结果只被下一次请求应答覆盖及新的 dump 键。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）在 P3.1.3 基础上补：
+
+- MainWindow 回归序列中，推进时间的 watch 后 `lastRefreshOutcome=stale/error` 与对应提示仍保留，fresh 后变为 `fresh` 且请求错误清空；覆盖必须实际驱动 MainWindow 的状态入口。
+- 三个布尔格在全局已有读取、单字段 unknown 时显示 `—`，字段确认后才显示实际值；Core 的 known 标志断言全绿。
+- 真实后端 `--refresh-once`：`lastRefreshOutcome=fresh`、`lastReadUtc` 非空、`lastError` 为空、`errorSource=none`，所有条件都必检。
+- 不可达探针：`lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`errorSource=backend`；等待 2 秒后仍保持，页脚不伪推进。
+- 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.1.5 刷新尝试收口
+
+P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有时刻的情况下长期占据「最近问题」；本地无法发送的刷新点击又完全不记账，dump 仍显示上一次 `fresh`。真实后端门先等到 `fresh` 再单独检查健康，可能撞上瞬时 `lastError`；而 p3 从未执行 Core 自检，P3.1.4 的 known 断言只由开发侧单独运行过。本阶段只补这些可观测性与门禁边界，不改变 watch 不清结果、错误优先级和 Core 写路径。
+
+- **终态时刻。** UI 增加 `lastRefreshUtc`，在 refresh 应答、request-error 和本地发送失败三个终态写点更新；dump 输出 ISO 时间或空串。`UiState.ErrorPrimary` 对请求错误与 stale 使用历史口径：`上次刷新失败（HH:mm:ss）：…`、`上次刷新未读取设备（HH:mm:ss），…`，后端错误文案不变。watch 仍只推进 `lastReadUtc` 与页脚，不清终态。
+- **未发出的刷新。** 按钮与 `--refresh-once` 统一走 `RequestRefresh()`；`CorePipeClient.Refresh()` 返回 false 时记录 `lastRefreshOutcome=error`、`requestError=send-failed`、`refreshCount++`、`lastRefreshUtc=now` 并立即 dump。`FriendlyError("send-failed")` 显示「控制服务未连接」；`errorSource` 仍为 `request`。`refreshCount` 的含义改为已到达终态的刷新尝试数，包含本地发送失败。
+- **健康样本。** 真实后端 `Wait-Dump` 把 `lastError` 为空和 `errorSource=none` 折入等待条件，30 秒内等到健康样本才算通过；超时失败信息读取最后一份 dump，带出 `lastError`、`errorSource` 和终态。`Wait-Dump` 之后的现有健康断言保留。探针段本来就等待后端错误，不加入健康谓词。
+- **字段口径。** `passiveCooling` 只有 `SetState` 轮询确认，`PassiveCoolingMode` 推送尚未消费，且厂商参数为 `Disabled`、与快照的启用语义相反；本阶段只修正 `docs/core.md` 和 PLAN 的过度声明，并在空回调留一行反转提醒，不接推送。文档同时注明三个 known 键缺失时必须按未知处理，新 UI + 旧 Core 显示 `—` 属预期降级。
+- **清理。** dump 删除派生别名 `lastRefreshStale`，只保留 `lastRefreshOutcome`；p3、UI 自检与 `docs/ui.md` 同步。首次页脚占位改为 `UiState.FooterText(DateTime.MinValue, 0)`，不再出现「上次更新 · 更新 N 次」。
+- **回归。** MainWindow 自检改用 `OnSnapshot` 驱动，覆盖 Dispatcher 跳转；在现有时间推进序列上断言 `lastRefreshUtc` 随终态更新、历史文案带时刻、stale/error 仍不被 watch 清除。另在未连接窗口调用 `RequestRefresh()`，断言本地发送失败也落终态、计数和 dump。`--refresh-once` 的 false 分支由同一方法覆盖。
+- **门禁。** `p3.ps1` 在装补丁前执行 `NUCFix.Core.exe --selftest`，失败直接终止；p3 增加一项固定 PASS，总项由 30 变为 31。P3.1.4 状态记录中的 Core 数由 47 校准为实测 50。
+- **明确不做。** 不增加 `staleCount`、`lastStaleUtc` 或组合历史；`lastRefreshOutcome` 只表示最近一次尝试，不是审计日志。不解决“已发出但始终无应答”的请求关联/超时，留到 P3.2 的写命令请求标识设计；不为 refresh-busy 增加管道分支。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 50 项与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）在 P3.1.4 基础上补：
+
+- UI 自检：初始页脚为「上次读取 — · 快照 0 条」；`OnSnapshot` 路径下 stale/error 经受时间推进的 watch 仍保留；请求错误和 stale 主行带 `HH:mm:ss`；未连接调用 `RequestRefresh()` 记录 `error/send-failed`、递增计数和时刻；dump 不再含 `lastRefreshStale`。
+- Core 自检在 p3 门内于装补丁前执行并 PASS，输出实测 50 项；p3 总 PASS 为 31。
+- 真实后端 `--refresh-once`：等到 `lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastError` 为空、`errorSource=none` 的健康样本；超时信息包含最后样本的健康字段。
+- 不可达探针：`lastRefreshOutcome=stale`、`errorSource=backend`、`lastReadUtc` 为空，2 秒后终态与主行仍保持，页脚不伪推进。
+- 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.1.6 仓库字节与门禁收口
+
+`core.autocrlf=true` 且仓库没有 `.gitattributes`，干净克隆把 baseline 中两个混合换行的 INF 全部转成 CRLF：`restore --dry-run` 报 `corrupt` 并以 2 拒绝，紧急回滚也不可用。p3 同时把 Core 自检项数钉成 50，失败时先 `Fail` 再 `throw` 会被外层再记一次；`--refresh-once` 只发一次，瞬时 stale 会让健康门超时；busy 窗口把未发出的刷新误报成「控制服务未连接」。本阶段优先恢复仓库可复现性，再修这些门禁与文案边界，不改 Core 协议和页面结构。
+
+- **基线字节保真。** 新增 `.gitattributes`，至少固定 `/baseline/** -text` 与 `/patches/** -text`；对 `baseline`、`patches` 执行 `git add --renormalize`，保留当前工作树原始字节，不改 live 服务或驱动存储。全部验收通过后提交 P3.1.4、P3.1.5 与本阶段改动；提交前检查暂存差异，不推送远端。
+- **克隆验收。** 从新提交做一次全新克隆并构建，两个受影响 INF 的 SHA-256 必须恢复为 `f241efaf…`，克隆内 `NUCFix.Patcher restore --dry-run` 返回 0；当前工作树文件和 manifest 预期哈希保持不变。
+- **Core 项数。** p3 的 Core 自检只要求退出码 0、输出 `selftest: PASS` 且 PASS 数不少于 50，实际数量仅打印，供后续阶段继续增加测试；失败只 `throw` 一次，由外层 catch 记录，避免重复 Fail 抬高计数。p3 总 PASS 仍为 31。
+- **单次刷新重试。** `--refresh-once` 改为有界尝试：首个快照后发送，最多 3 次；后续只在上一终态为 `stale` 或 `error`、当前快照 `connected=true` 且 `lastError` 为空时随下一快照补发；`fresh` 或达到上限即停止。不可达探针因快照未连接只发送一次并保持 stale。自检覆盖上限与停止条件，文档写明这是测试参数而非生产轮询。
+- **busy 文案。** `RequestRefresh()` 在 `_phase=busy` 时记录 `busy: local` 并使用「控制服务正忙，刷新未发出」，仅在非 busy 的发送失败使用 `send-failed` / 「控制服务未连接」。`errorSource=request` 保持，但文档明确它表示 UI 请求级终态，包含未到达 Core 的本地失败。
+- **死分支与命名。** `ErrorPrimary` 的请求错误与 stale 时刻改为必填，删除无时刻兜底文案及对应自检；`BoolText` 的第二个参数改名 `known`，`ErrorPrimary` 的历史参数改名 `hasReadHistory`。后端错误优先级与文案不变。
+- **门禁文档。** 将 PLAN 中 P3.1.2–P3.1.4 的验收清单与 P3.1.4 状态记录更新到当前口径：使用 `lastRefreshOutcome`、`lastRefreshUtc` 与终态持久性，不再保留已不存在的 `lastRefreshStale`、`ReadAdvanced` 条件；`docs/ui.md` 同步重试和 busy 语义。
+- **明确不做。** 不把 `* -text` 扩展到全部源码，不重写历史提交，不推送远端；不改变 `errorSource` 枚举值，不扩大请求关联/超时设计到 P3.2 之前。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）在 P3.1.5 基础上保持 31 项全 PASS：
+
+- 全新克隆构建后，两个 INF 哈希一致，`restore --dry-run` 退出 0；当前工作树仍与 manifest 一致。
+- p3 的 Core 自检要求 `>= 50` 且只记录一次失败；后续临时增加测试不会因等值断言阻断。
+- UI 自检：`--refresh-once` 最多补发 3 次、健康 stale/error 会重试且 fresh 停止；busy 刷新显示「控制服务正忙，刷新未发出」；无时刻兜底分支已删除；现有终态持久性与发送失败断言保持。
+- 提交后 `git status` 干净，HEAD 包含 `.gitattributes`、renormalize 后的 baseline 和 P3.1.4–P3.1.6 改动。
 - 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
 ## P3.3 启动状态恢复
@@ -401,4 +472,8 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P3.1.2 验收通过（`tools/p3/p3.ps1`，提权，28 项全 PASS）：Core 自检 39 项、UI 自检 43 项（含假管道 request-error）→ 真实服务 UI `read` 非空、`refresh=1`、`lastRefreshStale=false` → 探针 Core 刷新后 `lastReadUtc` 为空、stale 持续超过 watch 帧、明细为 `EndpointNotFoundException` → `CloseMainWindow` 87 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P3.1.3 完成：stale 文案按 `hasRead` 分叉；「最近问题」优先级改为请求错误 > 设备错误 > 刷新注记，watch 的 `lastReadUtc` 前进时清除 `_lastRefreshStale` 与 `_requestError`；dump 增加 `errorSource`、删除 `stale` 别名；性能模式/被动散热/灯效未读时显示 `—`；`docs/core.md` 的 `lastReadUtc` 口径改为收到设备数据（轮询或推送）；假管道覆盖 stale 成功应答后再请求错误。
 - P3.1.3 验收通过（`tools/p3/p3.ps1`，提权，30 项全 PASS）：Core 自检 40、UI 自检 60 → 真实服务 `read` 非空、`refresh=1`、`lastRefreshStale=false`、`errorSource=none` → 探针 Core `errorSource=backend`、`lastRefreshStale=true`、`lastReadUtc` 为空，2 秒后锁存仍在且主行仍为 backend，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 92 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
-- 下一步：P3.2——性能控制面板（一级页）经 Core 单写者队列接入，监控面板作为二级页；先定控制集合与确认/回读语义，写成功项同时更新期望状态，供 P3.3 的启动恢复使用。
+- P3.1.4 完成：UI 以 `lastRefreshOutcome`（`none/fresh/stale/error`）记录最近一次刷新终态，watch 与 `lastReadUtc` 推进不再清除 stale 或请求错误；dump 使用 `lastRefreshOutcome` 表示终态，终态时刻由 P3.1.5 的 `lastRefreshUtc` 提供。Core 增加 `benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown`，三格按字段有效性显示；`busy:` 映射为可重试文案。MainWindow 自检覆盖推进时间的 watch 后 stale/error 仍保留、fresh 才清除；真实后端门要求 `lastError` 为空且 `errorSource=none`。
+- P3.1.4 验收通过（`tools/p3/p3.ps1`，提权，30 项全 PASS）：Core 自检 50、UI 自检 66（含 8 项 MainWindow 状态序列）→ 真实服务 `lastRefreshOutcome=fresh`、`refresh=1`、`lastReadUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`errorSource=backend`，2 秒后终态仍在，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 92 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P3.1.5 完成：UI 增加 `lastRefreshUtc`，请求错误与 stale 使用带时刻的历史措辞；按钮与 `--refresh-once` 统一走 `RequestRefresh()`，本地发送失败记录 `error/send-failed`、计数和时刻。dump 删除 `lastRefreshStale`，初始页脚统一为「上次读取 / 快照」。MainWindow 自检改走 `OnSnapshot` 的 Dispatcher 路径并覆盖未连接发送失败。真实门等待 `lastError` 为空且 `errorSource=none` 的健康样本，p3 在装补丁前执行 Core 自检；`passiveCoolingKnown` 的轮询口径与 known 缺键降级已写入文档。
+- P3.1.5 验收通过（`tools/p3/p3.ps1`，提权，31 项全 PASS）：Core 自检 50、UI 自检 71（含 10 项 MainWindow 状态序列）→ 真实服务 `lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`errorSource=backend`，2 秒后终态与时刻仍在，dump 无 `lastRefreshStale`，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 99 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- 下一步：P3.1.6——先固定仓库行尾与 baseline 原始字节并用干净克隆验证还原，再把 Core 自检门改为数量下限、为 `--refresh-once` 补有界重试、修正 busy 文案和已失效门禁文档；验收通过后提交，再进入 P3.2。

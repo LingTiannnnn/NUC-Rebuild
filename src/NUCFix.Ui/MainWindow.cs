@@ -46,10 +46,11 @@ namespace NUCFix.Ui
         private string _phaseDetail = "";
         private int _snapshots;
         private DateTime _lastReadUtc = DateTime.MinValue;
-        private bool _lastRefreshStale;
+        private string _lastRefreshOutcome = "none";
+        private DateTime _lastRefreshUtc = DateTime.MinValue;
         private string _requestError = "";
         private int _refreshCount;
-        private bool _refreshOnceSent;
+        private int _refreshOnceAttempts;
 
         public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce)
         {
@@ -251,16 +252,12 @@ namespace NUCFix.Ui
             refresh.Padding = new Thickness(16, 5, 16, 5);
             refresh.MinWidth = 76;
             refresh.HorizontalAlignment = HorizontalAlignment.Right;
-            refresh.Click += delegate
-            {
-                if (_client == null) return;
-                _footerText.Text = _client.Refresh() ? "正在刷新…" : "控制服务未连接，暂时无法刷新";
-            };
+            refresh.Click += delegate { RequestRefresh(); };
             DockPanel.SetDock(refresh, Dock.Right);
             footer.Children.Add(refresh);
 
             _footerText = new TextBlock();
-            _footerText.Text = "上次更新 — · 更新 0 次";
+            _footerText.Text = UiState.FooterText(DateTime.MinValue, 0);
             _footerText.FontSize = 11;
             _footerText.Foreground = Muted;
             _footerText.VerticalAlignment = VerticalAlignment.Center;
@@ -317,7 +314,8 @@ namespace NUCFix.Ui
                     if (phase == "request-error")
                     {
                         _requestError = detail.Length > 0 ? detail : "请求失败";
-                        _lastRefreshStale = false;
+                        _lastRefreshOutcome = "error";
+                        _lastRefreshUtc = DateTime.UtcNow;
                         _refreshCount++;
                         UpdateErrorPanel();
                         Dump();
@@ -341,29 +339,23 @@ namespace NUCFix.Ui
             if (isRefresh)
             {
                 _refreshCount++;
-                _lastRefreshStale = stale;
+                _lastRefreshOutcome = stale ? "stale" : "fresh";
+                _lastRefreshUtc = DateTime.UtcNow;
                 _requestError = "";
             }
 
-            DateTime read = UiState.ParseUtc(snapshot, "lastReadUtc");
-            if (UiState.ReadAdvanced(isRefresh, _lastReadUtc, read))
-            {
-                _lastRefreshStale = false;
-                _requestError = "";
-            }
-            _lastReadUtc = read;
-            bool hasRead = _lastReadUtc != DateTime.MinValue;
+            _lastReadUtc = UiState.ParseUtc(snapshot, "lastReadUtc");
             _snapshots++;
 
             int pid = UiState.GetInt(snapshot, "servicePid");
             _pidText.Text = pid > 0 ? pid.ToString(CultureInfo.InvariantCulture) : "—";
             _reconnectText.Text = UiState.GetInt(snapshot, "reconnectCount").ToString(CultureInfo.InvariantCulture);
             _profileText.Text = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
-            _benchmarkText.Text = UiState.BoolText(UiState.GetBool(snapshot, "benchmarkMode"), hasRead);
-            _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), hasRead);
+            _benchmarkText.Text = UiState.BoolText(UiState.GetBool(snapshot, "benchmarkMode"), UiState.GetBool(snapshot, "benchmarkModeKnown"));
+            _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), UiState.GetBool(snapshot, "passiveCoolingKnown"));
             _batteryText.Text = BatteryText(snapshot);
             _whisperText.Text = WhisperText(snapshot);
-            _auroraText.Text = UiState.BoolText(UiState.GetBool(snapshot, "auroraEnabled"), hasRead);
+            _auroraText.Text = UiState.BoolText(UiState.GetBool(snapshot, "auroraEnabled"), UiState.GetBool(snapshot, "auroraEnabledKnown"));
 
             int features = UiState.GetInt(snapshot, "featureCount");
             _featureText.Text = features < 0 ? "—" : features.ToString(CultureInfo.InvariantCulture);
@@ -375,18 +367,56 @@ namespace NUCFix.Ui
             UpdateStatus();
             Dump();
 
-            if (_refreshOnce && !_refreshOnceSent && !isRefresh)
+            if (!isRefresh && RefreshOnceDue(snapshot))
             {
-                _refreshOnceSent = true;
-                _client.Refresh();
+                _refreshOnceAttempts++;
+                RequestRefresh();
             }
+        }
+
+        // Test-only bounded retry: the first watch snapshot sends once; later watch snapshots
+        // resend only after a stale or error terminal, and only while the probe is healthy.
+        private bool RefreshOnceDue(Dictionary<string, object> snapshot)
+        {
+            if (!_refreshOnce) return false;
+            if (_refreshOnceAttempts == 0) return true;
+            if (_refreshOnceAttempts >= 3) return false;
+            if (_lastRefreshOutcome != "stale" && _lastRefreshOutcome != "error") return false;
+            return UiState.GetBool(snapshot, "connected") && UiState.GetString(snapshot, "lastError").Length == 0;
+        }
+
+        private void RequestRefresh()
+        {
+            if (_client == null) return;
+            if (_client.Refresh())
+            {
+                _footerText.Text = "正在刷新…";
+                return;
+            }
+
+            _lastRefreshOutcome = "error";
+            _refreshCount++;
+            _lastRefreshUtc = DateTime.UtcNow;
+            if (_phase == "busy")
+            {
+                _requestError = "busy: local";
+                _footerText.Text = "控制服务正忙，刷新未发出";
+            }
+            else
+            {
+                _requestError = "send-failed";
+                _footerText.Text = "控制服务未连接，暂时无法刷新";
+            }
+            UpdateErrorPanel();
+            Dump();
         }
 
         private void UpdateErrorPanel()
         {
             string raw = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
-            bool hasRead = _lastReadUtc != DateTime.MinValue;
-            _lastErrorText.Text = UiState.ErrorPrimary(_requestError, _lastRefreshStale, raw, hasRead);
+            bool hasReadHistory = _lastReadUtc != DateTime.MinValue;
+            bool stale = _lastRefreshOutcome == "stale";
+            _lastErrorText.Text = UiState.ErrorPrimary(_requestError, stale, raw, hasReadHistory, _lastRefreshUtc);
             string detail = UiState.ErrorDetail(_requestError, raw);
             _errorDetailText.Text = detail;
             _errorDetailText.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
@@ -406,6 +436,7 @@ namespace NUCFix.Ui
             try
             {
                 string rawLastError = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
+                bool stale = _lastRefreshOutcome == "stale";
                 Dictionary<string, object> state = new Dictionary<string, object>();
                 state["pipe"] = _pipe;
                 state["phase"] = _phase;
@@ -423,9 +454,12 @@ namespace NUCFix.Ui
                 state["notifications"] = _snapshot != null ? UiState.GetLong(_snapshot, "notifications") : 0;
                 state["metrics"] = UiState.MetricCount(_snapshot);
                 state["firstMetricValue"] = UiState.FirstMetricValue(_snapshot);
-                state["lastRefreshStale"] = _lastRefreshStale;
+                state["lastRefreshOutcome"] = _lastRefreshOutcome;
+                state["lastRefreshUtc"] = _lastRefreshUtc == DateTime.MinValue
+                    ? ""
+                    : _lastRefreshUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
                 state["requestError"] = _requestError;
-                state["errorSource"] = UiState.ErrorSource(_requestError, _lastRefreshStale, rawLastError);
+                state["errorSource"] = UiState.ErrorSource(_requestError, stale, rawLastError);
                 state["refreshCount"] = _refreshCount;
                 state["errorPrimary"] = _lastErrorText != null ? _lastErrorText.Text : "";
                 state["errorDetail"] = _errorDetailText != null ? _errorDetailText.Text : "";

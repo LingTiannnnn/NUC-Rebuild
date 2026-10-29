@@ -24,12 +24,15 @@ namespace NUCFix.Core
         private int _featureCount = -1;
         private string _profile = "Unknown";
         private bool _benchmark;
+        private bool _benchmarkModeKnown;
         private bool _passiveCooling;
+        private bool _passiveCoolingKnown;
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
         private int _whisperFps = -1;
         private bool _auroraEnabled;
+        private bool _auroraEnabledKnown;
         private long _notifications;
         private DateTime _connectedSinceUtc;
         private DateTime _lastReadUtc;
@@ -79,7 +82,9 @@ namespace NUCFix.Core
             {
                 _profile = state.SelectedProfileIndex.ToString();
                 _benchmark = state.BenchmarkMode;
+                _benchmarkModeKnown = true;
                 _passiveCooling = state.PassiveCooling;
+                _passiveCoolingKnown = true;
                 MarkRead();
             }
         }
@@ -98,6 +103,7 @@ namespace NUCFix.Core
             lock (_gate)
             {
                 _benchmark = on;
+                _benchmarkModeKnown = true;
                 MarkRead();
             }
         }
@@ -145,6 +151,7 @@ namespace NUCFix.Core
             lock (_gate)
             {
                 _auroraEnabled = enabled;
+                _auroraEnabledKnown = true;
                 MarkRead();
             }
         }
@@ -186,12 +193,15 @@ namespace NUCFix.Core
                 snap["features"] = _featureTypes;
                 snap["profile"] = _profile;
                 snap["benchmarkMode"] = _benchmark;
+                snap["benchmarkModeKnown"] = _benchmarkModeKnown;
                 snap["passiveCooling"] = _passiveCooling;
+                snap["passiveCoolingKnown"] = _passiveCoolingKnown;
                 snap["batteryCharge"] = _batteryCharge;
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;
                 snap["whisperFps"] = _whisperFps;
                 snap["auroraEnabled"] = _auroraEnabled;
+                snap["auroraEnabledKnown"] = _auroraEnabledKnown;
                 snap["notifications"] = _notifications;
 
                 Dictionary<string, object> metrics = new Dictionary<string, object>();

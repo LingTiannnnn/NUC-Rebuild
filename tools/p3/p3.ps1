@@ -146,6 +146,17 @@ try {
     if ($self.ExitCode -eq 0 -and $selfText -match 'ui selftest: PASS') { Pass 'state classification and json parsing' }
     else { Fail ('ui selftest exit ' + $self.ExitCode + ': ' + $selfText) }
 
+    Step 'core selftest'
+    $coreSelfText = (& $core --selftest 2>&1 | Out-String)
+    $coreSelfExit = $LASTEXITCODE
+    $corePassCount = ([regex]::Matches($coreSelfText, '(?m)^PASS ')).Count
+    if ($coreSelfExit -eq 0 -and $coreSelfText -match 'selftest: PASS' -and $corePassCount -ge 50) {
+        Pass ('core selftest passed: ' + $corePassCount + ' checks')
+    }
+    else {
+        throw ('core selftest failed: exit=' + $coreSelfExit + ', PASS count=' + $corePassCount + ' (required >= 50), output: ' + $coreSelfText)
+    }
+
     Step 'ui has no hardware write path'
     $refs = (& $inspector refs $ui) -join "`n"
     if ($refs -match 'NUCFix.Contracts' -or $refs -match 'System.ServiceModel') { Fail ('ui references a write-capable assembly: ' + $refs) }
@@ -180,16 +191,17 @@ try {
     Step 'ui shows live metrics'
     if (Test-Path $dump1) { Remove-Item $dump1 -Force }
     $ui1 = Start-Process -FilePath $ui -ArgumentList ('--refresh-once --dump-state "' + $dump1 + '"') -PassThru
-    $d1 = Wait-Dump $dump1 { param($d) $d.phase -eq 'watching' -and $d.connected -eq $true -and [int]$d.metrics -gt 0 -and -not [string]::IsNullOrEmpty([string]$d.firstMetricValue) -and -not [string]::IsNullOrEmpty([string]$d.lastReadUtc) -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshStale -eq $false } 30
+    $d1 = Wait-Dump $dump1 { param($d) $d.phase -eq 'watching' -and $d.connected -eq $true -and [int]$d.metrics -gt 0 -and -not [string]::IsNullOrEmpty([string]$d.firstMetricValue) -and -not [string]::IsNullOrEmpty([string]$d.lastReadUtc) -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshOutcome -eq 'fresh' -and -not [string]::IsNullOrEmpty([string]$d.lastRefreshUtc) -and [string]::IsNullOrEmpty([string]$d.lastError) -and $d.errorSource -eq 'none' } 30
     if ($d1 -eq $null) {
-        Fail 'ui did not show connected metrics with a read timestamp within 30s'
+        $d1Last = Read-Dump $dump1
+        Fail ('ui did not show a healthy connected refresh sample within 30s: lastError=' + [string]$d1Last.lastError + ' errorSource=' + [string]$d1Last.errorSource + ' lastRefreshOutcome=' + [string]$d1Last.lastRefreshOutcome + ' lastRefreshUtc=' + [string]$d1Last.lastRefreshUtc)
     }
     else {
         Pass ('ui connected: metrics=' + $d1.metrics + ' first=' + $d1.firstMetricValue + ' read=' + $d1.lastReadUtc + ' refresh=' + $d1.refreshCount + ' pid=' + $d1.servicePid + ' snapshots=' + $d1.snapshots)
         if ($d1.level -eq 'Ok') { Pass 'ui status level is ok' } else { Fail ('ui level: ' + $d1.level) }
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
-        if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -ne 'none') { Fail ('ui errorSource is ' + $d1.errorSource + ' while lastError is empty') }
-        elseif ([string]::IsNullOrEmpty([string]$d1.lastError)) { Pass 'ui errorSource is none while lastError is empty' }
+        if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
+        else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         $snapBefore = [int]$d1.snapshots
         Start-Sleep -Seconds 3
         $d1b = Read-Dump $dump1
@@ -225,9 +237,9 @@ try {
     $probeCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $probePipe + ' --address ws://127.0.0.1:59999 --no-service-start') -RedirectStandardOutput $probeLog -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 1
     $ui3 = Start-Process -FilePath $ui -ArgumentList ('--pipe ' + $probePipe + ' --refresh-once --dump-state "' + $dump3 + '"') -PassThru
-    $d3 = Wait-Dump $dump3 { param($d) $d.phase -eq 'watching' -and $d.everConnected -eq $false -and $d.lastError -ne '' -and $d.level -eq 'Error' -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshStale -eq $true -and $d.errorSource -eq 'backend' -and [string]::IsNullOrEmpty([string]$d.lastReadUtc) } 20
+    $d3 = Wait-Dump $dump3 { param($d) $d.phase -eq 'watching' -and $d.everConnected -eq $false -and $d.lastError -ne '' -and $d.level -eq 'Error' -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshOutcome -eq 'stale' -and -not [string]::IsNullOrEmpty([string]$d.lastRefreshUtc) -and $d.errorSource -eq 'backend' -and [string]::IsNullOrEmpty([string]$d.lastReadUtc) } 20
     if ($d3 -eq $null) {
-        Fail 'probe ui did not report a backend error with a stale latch within 20s'
+        Fail 'probe ui did not report a backend error with a stale outcome within 20s'
     }
     else {
         Pass ('probe ui reports service failure: ' + $d3.lastError + ' (errorSource=' + $d3.errorSource + ')')
@@ -235,9 +247,9 @@ try {
         $readBefore = [string]$d3.lastReadUtc
         Start-Sleep -Seconds 2
         $d3b = Read-Dump $dump3
-        if ($d3b -ne $null -and $d3b.lastRefreshStale -eq $true) { Pass 'stale latch survives watch frames' }
-        else { Fail 'stale latch was cleared by watch frames' }
-        if ($d3b -ne $null -and $d3b.errorSource -eq 'backend') { Pass 'backend error remains primary over the stale latch' }
+        if ($d3b -ne $null -and $d3b.lastRefreshOutcome -eq 'stale' -and -not [string]::IsNullOrEmpty([string]$d3b.lastRefreshUtc)) { Pass 'stale outcome and timestamp survive watch frames' }
+        else { Fail 'stale outcome or timestamp was cleared by watch frames' }
+        if ($d3b -ne $null -and $d3b.errorSource -eq 'backend') { Pass 'backend error remains primary over the stale outcome' }
         else { Fail ('errorSource after watch frames is not backend: ' + [string]$d3b.errorSource) }
         if ($d3b -ne $null -and [string]$d3b.lastReadUtc -eq $readBefore) { Pass 'last read does not advance on watch frames' }
         else { Fail 'last read advanced without a device read' }

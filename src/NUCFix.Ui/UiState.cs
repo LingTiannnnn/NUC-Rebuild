@@ -51,6 +51,8 @@ namespace NUCFix.Ui
             if (error == "backend connection lost") return "设备连接已断开";
             if (error == "channel faulted") return "设备服务连接异常";
             if (error == "channel closed") return "设备服务连接已关闭";
+            if (error == "send-failed") return "控制服务未连接";
+            if (error.StartsWith("busy:", StringComparison.Ordinal)) return "控制服务正忙，稍后重试";
             if (error.StartsWith("refresh partial:", StringComparison.Ordinal)) return "部分状态读取失败";
             return "设备服务异常";
         }
@@ -98,15 +100,19 @@ namespace NUCFix.Ui
 
         // Priority: request error > device error > stale refresh notice > none. A device
         // error is real state, so it must outrank the "nothing new was read" notice.
-        public static string ErrorPrimary(string requestError, bool stale, string lastError, bool hasRead)
+        public static string ErrorPrimary(string requestError, bool stale, string lastError, bool hasReadHistory, DateTime lastRefreshUtc)
         {
-            if (!string.IsNullOrEmpty(requestError)) return "刷新失败：" + FriendlyError(requestError);
+            string stamp = lastRefreshUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            if (!string.IsNullOrEmpty(requestError))
+            {
+                return "上次刷新失败（" + stamp + "）：" + FriendlyError(requestError);
+            }
             if (!string.IsNullOrEmpty(lastError)) return FriendlyError(lastError);
             if (stale)
             {
-                return hasRead
-                    ? "本次刷新未读取设备，显示上次读取的数据"
-                    : "本次刷新未读取设备，也没有可用的历史数据";
+                return hasReadHistory
+                    ? "上次刷新未读取设备（" + stamp + "），显示上次读取的数据"
+                    : "上次刷新未读取设备（" + stamp + "），也没有可用的历史数据";
             }
             return "—";
         }
@@ -125,16 +131,9 @@ namespace NUCFix.Ui
             return lastError ?? "";
         }
 
-        // Only a watch frame that carries a newer device read proves the device advanced;
-        // refresh replies and empty timestamps do not.
-        public static bool ReadAdvanced(bool isRefresh, DateTime previousReadUtc, DateTime currentReadUtc)
+        public static string BoolText(bool value, bool known)
         {
-            return !isRefresh && currentReadUtc != DateTime.MinValue && currentReadUtc > previousReadUtc;
-        }
-
-        public static string BoolText(bool value, bool hasRead)
-        {
-            if (!hasRead) return "—";
+            if (!known) return "—";
             return value ? "开" : "关";
         }
 
