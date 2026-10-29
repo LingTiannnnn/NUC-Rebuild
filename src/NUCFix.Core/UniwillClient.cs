@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.ServiceModel;
+using IntelSDK;
+using WCFService;
+
+namespace NUCFix.Core
+{
+    internal sealed class UniwillClient : IUniwillServiceCallback, IDisposable
+    {
+        private readonly StateCache _cache;
+        private readonly Logger _log;
+        private readonly string _address;
+
+        private DuplexChannelFactory<IUniwillService> _factory;
+        private IUniwillService _proxy;
+        private IClientChannel _channel;
+        private volatile bool _faulted;
+        private volatile bool _closing;
+
+        public UniwillClient(string address, StateCache cache, Logger log)
+        {
+            _address = address;
+            _cache = cache;
+            _log = log;
+        }
+
+        public bool Faulted { get { return _faulted; } }
+
+        public bool IsOpen
+        {
+            get
+            {
+                IClientChannel c = _channel;
+                return c != null && c.State == CommunicationState.Opened;
+            }
+        }
+
+        public bool Connect(out string error)
+        {
+            error = null;
+            try
+            {
+                NetHttpBinding binding = new NetHttpBinding();
+                binding.Security.Mode = BasicHttpSecurityMode.None;
+                binding.MaxBufferPoolSize = int.MaxValue;
+                binding.MaxBufferSize = int.MaxValue;
+                binding.MaxReceivedMessageSize = int.MaxValue;
+                binding.OpenTimeout = TimeSpan.FromSeconds(5);
+                binding.SendTimeout = TimeSpan.FromSeconds(10);
+                binding.ReceiveTimeout = TimeSpan.FromMinutes(10);
+
+                _factory = new DuplexChannelFactory<IUniwillService>(
+                    new InstanceContext(this), binding, new EndpointAddress(_address));
+                _channel = (IClientChannel)_factory.CreateChannel();
+                _proxy = (IUniwillService)(object)_channel;
+                _channel.Faulted += OnChannelFaulted;
+                _channel.Closed += OnChannelClosed;
+                _channel.Open(TimeSpan.FromSeconds(5));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("connect", ex);
+                // localized WCF messages do not survive every console code page intact;
+                // keep the pipe payload ASCII and the detail in the log
+                error = ex.GetType().Name;
+                CloseQuietly();
+                return false;
+            }
+        }
+
+        public bool Subscribe(out string error)
+        {
+            error = null;
+            try
+            {
+                List<SysMonType> all = new List<SysMonType>((SysMonType[])Enum.GetValues(typeof(SysMonType)));
+                bool ok = _proxy.SysMonitorSubscribe(all);
+                if (!ok) error = "SysMonitorSubscribe returned false";
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("subscribe", ex);
+                error = ex.GetType().Name;
+                return false;
+            }
+        }
+
+        public bool Refresh(out string error, out bool anySucceeded)
+        {
+            error = null;
+            anySucceeded = false;
+
+            try
+            {
+                _cache.SetFeatures(_proxy.GetSupportedFeatures());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = "features " + ex.GetType().Name;
+            }
+
+            try
+            {
+                _cache.SetState(_proxy.GetCurrentState());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "state " + ex.GetType().Name;
+            }
+
+            try
+            {
+                int charge = _proxy.GetBatteryChargingLevel();
+                BatteryMode mode = _proxy.GetBatteryMode();
+                _cache.SetBattery(charge, mode);
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "battery " + ex.GetType().Name;
+            }
+
+            try
+            {
+                WhisperModeType type = _proxy.GetWhisperModeType();
+                int fps = _proxy.GetWhisperModeFps();
+                _cache.SetWhisper(type, fps);
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "whisper " + ex.GetType().Name;
+            }
+
+            try
+            {
+                _cache.SetAurora(_proxy.GetProjectAuroraState());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "aurora " + ex.GetType().Name;
+            }
+
+            return error == null;
+        }
+
+        public void Disconnect()
+        {
+            try
+            {
+                if (_proxy != null && IsOpen)
+                {
+                    try
+                    {
+                        _proxy.StopMonitoring();
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Error("StopMonitoring", ex);
+                    }
+                }
+            }
+            finally
+            {
+                CloseQuietly();
+            }
+        }
+
+        private void CloseQuietly()
+        {
+            _closing = true;
+
+            IClientChannel channel = _channel;
+            _channel = null;
+            _proxy = null;
+
+            if (channel != null)
+            {
+                try
+                {
+                    channel.Faulted -= OnChannelFaulted;
+                    channel.Closed -= OnChannelClosed;
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    if (channel.State == CommunicationState.Opened || channel.State == CommunicationState.Opening)
+                        channel.Close(TimeSpan.FromSeconds(2));
+                    else if (channel.State != CommunicationState.Closed)
+                        channel.Abort();
+                }
+                catch
+                {
+                    try { channel.Abort(); } catch { }
+                }
+            }
+
+            if (_factory != null)
+            {
+                try { _factory.Abort(); } catch { }
+                _factory = null;
+            }
+        }
+
+        private void OnChannelFaulted(object sender, EventArgs e)
+        {
+            _faulted = true;
+            if (!_closing) _cache.SetError("channel faulted");
+        }
+
+        private void OnChannelClosed(object sender, EventArgs e)
+        {
+            if (!_closing) _cache.SetError("channel closed");
+        }
+
+        public void Dispose()
+        {
+            CloseQuietly();
+        }
+
+        // ---- IUniwillServiceCallback: must never throw ----
+
+        public void IdleTimerNotification(int AcSeconds, int DcSeconds) { }
+        public void LightBarIdleTimerNotification(int AcSeconds, int DcSeconds) { }
+        public void EnableKeyboardLedsNotification(bool Enable) { }
+        public void ProjectAuroraStateNotification(bool Enable) { Safe(delegate { _cache.SetAurora(Enable); }); }
+        public void CurrentKeyboardLedProfileNotification(KeyboardLedProfile CurrentProfile) { }
+        public void KeyboardBrightnessNotification(int Ac, int Dc) { }
+        public void CurrentLightbarProfileNotification(LightbarProfile CurrentProfile) { }
+        public void KeyStateNotification(KeyState State) { }
+        public void CurrentProfile(ProfileIndex Index) { Safe(delegate { _cache.SetProfile(Index); }); }
+        public void ProfileSetting(PerformanceProfile Profile) { Safe(delegate { _cache.SetProfile(Profile.Index); }); }
+        public void BenchmarkMode(bool On) { Safe(delegate { _cache.SetBenchmark(On); }); }
+        public void WhisperModeTypeNotification(WhisperModeType Type) { Safe(delegate { _cache.SetWhisperType(Type); }); }
+        public void WhisperModeFpsNotification(int Fps) { Safe(delegate { _cache.SetWhisperFps(Fps); }); }
+        public void PassiveCoolingMode(bool Disabled) { }
+        public void UpdateFanCurveSetting(FanCurveSetting Setting) { }
+        public void BatteryStateNotification(BatteryState CurrentState) { }
+        public void OsdNotification(OsdType Type, int Status) { }
+        public void DisplayModeCallback(DisplayMode Mode, bool Current) { }
+        public void SysMonitorNotification(SystemMonitorData Data) { Safe(delegate { _cache.ApplySysMon(Data); }); }
+
+        private static void Safe(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch
+            {
+            }
+        }
+    }
+}

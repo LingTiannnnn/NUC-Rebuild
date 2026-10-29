@@ -1,0 +1,91 @@
+TYPE WCFService.IUniwillServiceCallback {}
+    System.Void IdleTimerNotification(System.Int32 AcSeconds, System.Int32 DcSeconds) {OperationContractAttribute(IsOneWay=True)}
+    System.Void LightBarIdleTimerNotification(System.Int32 AcSeconds, System.Int32 DcSeconds) {OperationContractAttribute(IsOneWay=True)}
+    System.Void EnableKeyboardLedsNotification(System.Boolean Enable) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ProjectAuroraStateNotification(System.Boolean Enable) {OperationContractAttribute(IsOneWay=True)}
+    System.Void CurrentKeyboardLedProfileNotification(IntelSDK.KeyboardLedProfile CurrentProfile) {OperationContractAttribute(IsOneWay=True)}
+    System.Void KeyboardBrightnessNotification(System.Int32 Ac, System.Int32 Dc) {OperationContractAttribute(IsOneWay=True)}
+    System.Void CurrentLightbarProfileNotification(IntelSDK.LightbarProfile CurrentProfile) {OperationContractAttribute(IsOneWay=True)}
+    System.Void KeyStateNotification(IntelSDK.KeyState State) {OperationContractAttribute(IsOneWay=True)}
+    System.Void CurrentProfile(IntelSDK.ProfileIndex Index) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ProfileSetting(IntelSDK.PerformanceProfile Profile) {OperationContractAttribute(IsOneWay=True)}
+    System.Void BenchmarkMode(System.Boolean On) {OperationContractAttribute(IsOneWay=True)}
+    System.Void WhisperModeTypeNotification(IntelSDK.WhisperModeType Type) {OperationContractAttribute(IsOneWay=True)}
+    System.Void WhisperModeFpsNotification(System.Int32 Fps) {OperationContractAttribute(IsOneWay=True)}
+    System.Void PassiveCoolingMode(System.Boolean Disabled) {OperationContractAttribute(IsOneWay=True)}
+    System.Void UpdateFanCurveSetting(IntelSDK.FanCurveSetting Setting) {OperationContractAttribute(IsOneWay=True)}
+    System.Void BatteryStateNotification(IntelSDK.BatteryState CurrentState) {OperationContractAttribute(IsOneWay=True)}
+    System.Void OsdNotification(IntelSDK.OsdType Type, System.Int32 Status) {OperationContractAttribute(IsOneWay=True)}
+    System.Void DisplayModeCallback(IntelSDK.DisplayMode Mode, System.Boolean Current) {OperationContractAttribute(IsOneWay=True)}
+    System.Void SysMonitorNotification(IntelSDK.SystemMonitorData Data) {OperationContractAttribute(IsOneWay=True)}
+TYPE WCFService.IUniwillService {ServiceContractAttribute(SessionMode=1, CallbackContract=WCFService.IUniwillServiceCallback)}
+    System.Collections.Generic.List`1<IntelSDK.Feature> GetSupportedFeatures() {OperationContractAttribute}
+    System.Void SetIdleTimerValue(System.Int32 Seconds, System.Boolean Ac) {OperationContractAttribute(IsOneWay=True)}
+    System.Tuple`2<System.Int32,System.Int32> GetIdleTimerValue() {OperationContractAttribute}
+    System.Void SetLightBarIdleTimerValue(System.Int32 Seconds, System.Boolean Ac) {OperationContractAttribute(IsOneWay=True)}
+    System.Tuple`2<System.Int32,System.Int32> GetLightBarIdleTimerValue() {OperationContractAttribute}
+    System.Void EnableKeyboardLeds(System.Boolean Enable) {OperationContractAttribute(IsOneWay=True)}
+    System.Void EnableProjectAurora(System.Boolean Enable) {OperationContractAttribute(IsOneWay=True)}
+    System.Boolean GetProjectAuroraState() {OperationContractAttribute}
+    System.Boolean GetProjectAuroraInstalled() {OperationContractAttribute}
+    System.Void SetKeyboardBrightness(System.Int32 Brightness, System.Boolean Ac) {OperationContractAttribute(IsOneWay=True)}
+    System.Tuple`2<System.Int32,System.Int32> GetKeyboardBrightness() {OperationContractAttribute}
+    System.Void ApplyKeyboardLedProfile(IntelSDK.KeyboardLedProfile Profile) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.KeyboardLedProfile GetCurrentKeyboardLedProfile() {OperationContractAttribute}
+    IntelSDK.RGBKeyboardCapabilities GetSupportedCapabilities() {OperationContractAttribute}
+    System.Void SetLightbarProfile(IntelSDK.LightbarProfile Profile) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.LightbarProfile GetCurrentLightbarProfile() {OperationContractAttribute}
+    System.Void EnableKey(IntelSDK.KeyState State) {OperationContractAttribute(IsOneWay=True)}
+    System.Collections.Generic.List`1<IntelSDK.KeyState> GetCurrentKeyStates() {OperationContractAttribute}
+    System.Collections.Generic.List`1<IntelSDK.PerformanceProfile> GetDefaultProfiles() {OperationContractAttribute}
+    IntelSDK.ProfileIndex GetDefaultProfile() {OperationContractAttribute}
+    System.Collections.Generic.List`1<IntelSDK.PerformanceProfile> GetCurrentProfiles() {OperationContractAttribute}
+    IntelSDK.PerformanceState GetCurrentState() {OperationContractAttribute}
+    System.Void ApplyProfile(IntelSDK.ProfileIndex Index) {OperationContractAttribute(IsOneWay=True)}
+    System.Void UpdateProfile(IntelSDK.ProfileIndex Index, IntelSDK.PerformanceMode Ac, IntelSDK.PerformanceMode Dc) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.WhisperModeType GetWhisperModeType() {OperationContractAttribute}
+    System.Void SetWhisperModeType(IntelSDK.WhisperModeType Type) {OperationContractAttribute(IsOneWay=True)}
+    System.Int32 GetWhisperModeFps() {OperationContractAttribute}
+    System.Void SetWhisperModeFps(System.Int32 Fps) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ApplyBenchmarkMode(System.Boolean On) {OperationContractAttribute(IsOneWay=True)}
+    System.Void DisablePassiveCoolingMode(System.Boolean Disable) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.FanCurveSetting GetFanCurve(System.Int32 FanMode, IntelSDK.FanType TableType, System.Boolean AC) {OperationContractAttribute}
+    System.Void SetFanTable(System.Int32 FanMode, IntelSDK.FanType TableType, System.Boolean AC, IntelSDK.FanTable Table) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.FanCurveSetting RestoreFanCurve(System.Int32 FanMode, IntelSDK.FanType TableType, System.Boolean AC) {OperationContractAttribute}
+    System.Int32 GetBatteryChargingLevel() {OperationContractAttribute}
+    System.Void SetBatteryChargingLevel(System.Int32 Level) {OperationContractAttribute(IsOneWay=True)}
+    System.Void SetBatteryMode(IntelSDK.BatteryMode NewMode) {OperationContractAttribute(IsOneWay=True)}
+    IntelSDK.BatteryMode GetBatteryMode() {OperationContractAttribute}
+    System.Tuple`2<System.Boolean,System.Boolean> GetBatteryState() {OperationContractAttribute}
+    System.Int32 SetDGpuTargetTemperature(System.Int32 Temperature) {OperationContractAttribute}
+    System.Boolean EnableOnScreenDisplay(System.Boolean Enable) {OperationContractAttribute}
+    System.Boolean EnableDisplay(System.Boolean Enable) {OperationContractAttribute}
+    System.Boolean EnableDisplayModeManagement(System.Boolean Enable) {OperationContractAttribute}
+    System.Collections.Generic.List`1<IntelSDK.DisplayMode> GetSavedDisplayModes() {OperationContractAttribute}
+    System.Void GetCurrentDisplayMode() {OperationContractAttribute(IsOneWay=True)}
+    System.Void SetDisplayMode(System.Int32 Index) {OperationContractAttribute(IsOneWay=True)}
+    System.Void UpdateDisplayMode(IntelSDK.DisplayMode Mode) {OperationContractAttribute(IsOneWay=True)}
+    System.Void RecoverDisplayMode(System.Int32 Index) {OperationContractAttribute(IsOneWay=True)}
+    System.Boolean SysMonitorSubscribe(System.Collections.Generic.List`1<IntelSDK.SysMonType> Types) {OperationContractAttribute}
+    System.Boolean StopMonitoring() {OperationContractAttribute}
+TYPE WCFService.IUniwillConsoleServiceCallback {}
+    System.Void KeyboardIdleTimerNotification(System.Int32 seconds) {OperationContractAttribute(IsOneWay=True)}
+    System.Void LightBarIdleTimerNotification(System.Int32 seconds) {OperationContractAttribute(IsOneWay=True)}
+    System.Void DisplayOffNotification() {OperationContractAttribute(IsOneWay=True)}
+    System.Void DisplayApplyColorNotification(System.Single Brightness, System.Int32 Red, System.Int32 Grenn, System.Int32 Blue, System.Int32 ColorTemperature, System.Single Contrast) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ConsoleKeyLockNotification(UniwillConsole.KeyLockType key, System.Boolean bLock) {OperationContractAttribute(IsOneWay=True)}
+    System.Boolean ConsoleQueryKeyStatusNotification(UniwillConsole.KeyLockType key) {OperationContractAttribute}
+    System.Void ConsoleSetWhisperModeNotification(System.Boolean bEnable, System.UInt32 mode, System.UInt32 fps) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ConsoleSetWhisperModeFpsNotification(System.UInt32 fps) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ConsoleRegisterWhisperModeStateChangedNotification() {OperationContractAttribute(IsOneWay=True)}
+TYPE WCFService.IUniwillConsoleService {ServiceContractAttribute(SessionMode=1, CallbackContract=WCFService.IUniwillConsoleServiceCallback)}
+    System.Void ReportUniwillConsoleReady() {OperationContractAttribute(IsOneWay=True)}
+    System.Void SwitchKeyboardLED(System.Boolean bOnOff) {OperationContractAttribute(IsOneWay=True)}
+    System.Void SwitchLightBarLED(System.Boolean bOnOff) {OperationContractAttribute(IsOneWay=True)}
+    System.Int32 QueryKeyboardLedIdleTimer() {OperationContractAttribute}
+    System.Int32 QueryLightBarLedIdleTimer() {OperationContractAttribute}
+    System.Void ReportModernStandbyStatus(UniwillConsole.StatndbyStatus status) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ReportGpuLuid(System.Tuple`2<System.String,System.String>[] GpuLuidList) {OperationContractAttribute(IsOneWay=True)}
+    System.Void ReportWhisperModeChanged(System.UInt32 enable, System.UInt32 mode, System.UInt32 fps) {OperationContractAttribute(IsOneWay=True)}
+TYPE WCFService.IUniwillConsoleShellService {ServiceContractAttribute(SessionMode=1)}
+    System.Void ReportTouchStatus(System.Boolean bEnable) {OperationContractAttribute(IsOneWay=True)}

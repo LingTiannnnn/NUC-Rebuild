@@ -1,0 +1,272 @@
+# P0 取证报告
+
+## 环境
+
+| 项 | 值 |
+|---|---|
+| 主机 | NUC-LINGTIAN |
+| 系统 | Windows 10 IoT Enterprise LTSC 10.0.19045 |
+| 架构 | x64 |
+| 构建工具 | .NET Framework 自带 `csc.exe`（C# 5） |
+| IDE / dotnet SDK | 无 |
+
+## 服务与驱动包
+
+```
+SERVICE_NAME        UniwillService
+TYPE                WIN32_OWN_PROCESS
+START_TYPE          AUTO_START
+SERVICE_START_NAME  LocalSystem
+BINARY_PATH_NAME    C:\Windows\System32\UniwillService\UniwillService.exe
+FAILURE_ACTIONS     重启 × 3，各 60 秒后
+```
+
+`UniwillService.inf` 关键行：
+
+```
+DriverVer    = 05/27/2022,1.0.3.11
+CatalogFile  = UniwillService.cat
+PnpLockDown  = 1
+Class        = Extension
+ClassGuid    = {e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+ServiceBinary = %11%\UniwillService\UniwillService.exe
+```
+
+即 `%11%` 展开为 `C:\Windows\System32`，服务二进制位于 `System32\UniwillService\` 而不是 `drivers\`。
+
+设备：
+
+```
+实例 ID        ACPI\INOU0000\0
+状态           已启动
+基础驱动       oem46.inf  原始名 uwacpidriver.inf  版本 10/13/2021 8.56.35.536
+扩展驱动       oem47.inf  原始名 uniwillservice.inf 版本 05/27/2022 1.0.3.11
+签名者         Microsoft Windows Hardware Compatibility Publisher
+```
+
+驱动包源目录：`C:\Program Files\UniwillService\`，含 `ACPIDriver\` 与 `UniwillService\` 两个子包，附带 `devcon.exe` 与安装/卸载批处理。
+
+## 硬链接关系（关键）
+
+`System32\UniwillService\` 下的二进制与 `C:\Windows\System32\DriverStore\FileRepository\uniwillservice.inf_amd64_98f8981abf71cc43\` 是**同一份数据**（链接计数 2）。
+
+直接原地写文件会同时改掉驱动存储中的副本，且让 `uniwillservice.cat` 与原包不再匹配。由此确定补丁落位方式：
+
+- 不原地写。先写入暂存文件，校验后以「替换目录项」的方式落位（重命名/`MoveFileEx` 替换）。
+- 替换后 DriverStore 副本保持原始字节，成为权威还原源。
+- `.cat` 与 System32 侧不再匹配；用户态服务启动不校验目录签名，该不匹配只影响驱动重装、SFC、Windows Update 等路径。这些路径已在还原与守卫设计中覆盖。
+
+## WCF 接口
+
+绑定为 `NetHttpBinding`（含 WebSockets），由 `ServiceHost` 自托管，经 http.sys 注册，因此不出现在服务进程的 TCP 连接表里。
+
+| 端点 | 契约 | 操作数 |
+|---|---|---|
+| `http://+:58594/UniwillService/` | `IUniwillService` / 回调 `IUniwillServiceCallback` | 41 / 19 |
+| `http://+:58594/UniwillConsoleService/` | `IUniwillConsoleService` / 回调 `IUniwillConsoleServiceCallback` | 8 / 9 |
+| `http://+:58594/UniwillConsoleShellService/` | `IUniwillConsoleShellService` | 1 |
+
+端点地址在程序集内以字符串加密形式存在，运行时解密后由 `_wRDupZh4bZZAWcRFidjfZukPSBc` 构造函数装配。本次地址由 http.sys 的注册状态读出，未依赖解密。
+
+契约覆盖面：性能档位、风扇曲线、键盘与灯条、电池充电、显示模式与色彩、Whisper Mode、Benchmark、OSD、系统监控订阅。`IUniwillService` 中与监控相关的操作是 `SysMonitorSubscribe(List<SysMonType>)` 与 `StopMonitoring()`。
+
+## 崩溃点（IL 证据）
+
+`WCFUniwillService::_N8ak4psuC1TdRXu15XRFTphwloC`，实例方法，单参数 `SystemMonitorData`（IL 中 `ldarg.1` 即数据）。
+
+```il
+  IL_0000 ldarg.0
+  IL_0001 ldfld  WCFService.WCFUniwillService::_HWhWT3oLLIz9GDGDwG9fH14ovEbA
+  IL_0006 dup
+  IL_0007 brtrue.s -> IL_000B
+  IL_0009 pop
+  IL_000A ret
+  IL_000B ldarg.1
+  IL_000C callvirt WCFService.IUniwillServiceCallback::SysMonitorNotification(SystemMonitorData)
+  IL_0011 ret
+```
+
+- 该方法由 `IntelSDK` 的 `SysMonitorNotificationEvent` 触发，`add_` / `remove_` 的 IL 中可见对应委托构造。
+- 方法内**没有任何异常处理器**。客户端断开后通道失效，`callvirt` 在被 SDK 回调线程上调起时抛 `WebSocketException` / `CommunicationException`，异常逃逸导致进程终止。
+- 现存的自我修复只是 SCM 的失败重启：中断约 60 秒，期间硬件策略不可控。
+
+同类未保护的回调转发点（结构相同，均为 `ldfld` 字段判空后直接 `callvirt`）：
+
+```
+WCFUniwillService::_tY6On5UfFYDM3wUrayFNvtiG4XD   -> IUniwillServiceCallback::DisplayModeCallback
+WCFUniwillConsoleService::_RZNnpnDtxHo1Hm6cGpWKC9HiIuO -> KeyboardIdleTimerNotification
+WCFUniwillConsoleService::_f05VHCFlICpk7ttW2vAnQAMWzID -> LightBarIdleTimerNotification
+WCFUniwillConsoleService::_0e7JI6wWwqFByFWzAdpoFIKaSTl -> DisplayOffNotification
+WCFUniwillConsoleService::_BFJzpky8g01AilRtw9YHJZ9BWqE -> DisplayApplyColorNotification
+WCFUniwillConsoleService::_Cn31YKxB2GBGb9olQDTy3BMYgio -> ConsoleKeyLockNotification
+WCFUniwillConsoleService::_wlWZNrW9WrPuq9s7btSE4t5FjHK -> ConsoleQueryKeyStatusNotification
+WCFUniwillConsoleService::_WQewd3WNXDcmOTFKrMBD8ENHTMO -> ConsoleSetWhisperModeNotification
+WCFUniwillConsoleService::_Ok77WZC1KTIBuEdFa97hYZCYdvX -> ConsoleSetWhisperModeFpsNotification
+WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisperModeStateChangedNotification
+```
+
+全程序集共有 140 个异常处理器，说明代码并非全无保护，遗漏的是回调转发这一层。
+
+### 覆盖面
+
+`WCFUniwillService` 在初始化时把 19 个 IntelSDK 事件全部转接到 WCF 回调：
+
+```
+DisplayModeEvent              -> DisplayModeCallback
+SysMonitorNotificationEvent   -> SysMonitorNotification
+KeyStateNotificationEvent     -> KeyStateNotification
+CurrentProfileEvent           -> CurrentProfile
+ProfileSettingEvent           -> ProfileSetting
+UpdateFanCurveSettingEvent    -> UpdateFanCurveSetting
+BatteryStateEvent             -> BatteryStateNotification
+KeyboardBrightnessNotificationEvent -> KeyboardBrightnessNotification
+CurrentKeyboardLedProfileNotificationEvent -> CurrentKeyboardLedProfileNotification
+EnableKeyboardLedsNotificationEvent -> EnableKeyboardLedsNotification
+ProjectAuroraStateNotificationEvent -> ProjectAuroraStateNotification
+OsdNotificationEvent          -> OsdNotification
+IdleTimerNotificationEvent    -> IdleTimerNotification
+LightBarIdleTimerNotificationEvent -> LightBarIdleTimerNotification
+BenchmarkModeEvent            -> BenchmarkMode
+WhisperModeTypeEvent          -> WhisperModeTypeNotification
+WhisperModeFpsEvent           -> WhisperModeFpsNotification
+PassiveCoolingModeEvent       -> PassiveCoolingMode
+CurrentLightbarProfileNotificationEvent -> CurrentLightbarProfileNotification
+```
+
+这些事件由 Intel SDK / ACPI 侧触发，不在 WCF 调度线程上，因此每一处都是同一个崩溃模式。
+
+结论：崩溃不是「一条已知路径 + 可能还有一条」，而是**同一模式覆盖整个回调转发层**。补丁不能只修 `SysMonitorNotification`，否则只是把崩溃点从监控转到下一个事件。`WCFUniwillConsoleService` 的 9 个转发点由计时器与 UWManager 事件驱动，签名形态（`Object, EventArgs`）表明同样落在线程池线程上，按同一模式处理。
+
+## 复现
+
+历史崩溃记录（Application 日志，`.NET Runtime` 源，多次出现）给出了完整签名：
+
+```
+应用程序: UniwillService.exe
+Framework 版本: v4.0.30319
+说明: 由于未经处理的异常，进程终止。
+异常信息: System.Net.WebSockets.WebSocketException
+   在 System.Net.WebSockets.WebSocket.ThrowOnInvalidState(...)
+   在 System.Net.WebSockets.WebSocketBase+<SendAsyncCore>d__47.MoveNext()
+   在 WCFService.IUniwillServiceCallback.SysMonitorNotification(IntelSDK.SystemMonitorData)
+   在 UniwillManager.UWSystemMonitor._BkDL5fhbtCNwxFL9WLUXPq5bqiJ(System.Object)
+   在 System.Threading.TimerQueueTimer.CallCallback()
+   在 System.Threading.TimerQueueTimer.Fire()
+```
+
+即：SDK 的 `Timer` 线程把监控数据推给 WCF 回调，WebSocket 已处于非 Open 状态，发送立即抛异常，异常沿 `TimerQueue` 线程逃逸，进程终止。
+
+主动复现的四种做法全部未能触发（服务均存活）：
+
+| 手法 | 结果 | 说明 |
+|---|---|---|
+| 正常 `Abort()` 断开 | 存活 | 服务在拆除会话时停止监控 |
+| 订阅中强杀客户端进程 | 存活 | 订阅后 1.5 秒内结束，拆除先于触发 |
+| 客户端冻结不读，保持连接 | 存活 180 秒 | 未产生发送失败 |
+| 回调到达瞬间 `Abort()` | 存活 | 拆除仍先于下一次定时器触发 |
+
+结论：在订阅后立刻断开的条件下，会话拆除通常先于下一次定时器触发，因此早期四种尝试都未命中。
+
+稳态订阅下强杀客户端可以命中：以 Core 的形态持续接收通知约 50 秒后强制结束客户端进程，下一轮监控定时器触发即产生与历史一致的 `.NET Runtime` 1026 事件（`WebSocketException` → `CommunicationException` → `SysMonitorNotification` → `TimerQueueTimer`），进程终止。同一操作在修补后的二进制上不再产生事件。差别在于回调定时器已处于活跃周期，拆除不再抢先。
+
+确定性复现仍以进程内的方法级探针 `tools/repro/CrashProbe.exe` 为准：
+
+1. `FormatterServices.GetUninitializedObject` 构造 `WCFUniwillService`（不执行构造函数，不接触硬件）。
+2. 用反射把回调字段 `_HWhWT3oLLIz9GDGDwG9fH14ovEbA` 指向一个在 `SysMonitorNotification` 中抛 `WebSocketException` 的桩实现。
+3. 反射调用转发方法，判断异常是否从方法内逃逸。
+
+对当前原版二进制的结果：
+
+```
+result    : escaped
+exception : System.Net.WebSockets.WebSocketException
+```
+
+该探针不依赖时序，可重复执行，直接作为 P1 的回归验收工具：打补丁后必须输出 `contained`。
+
+## 程序集特征
+
+```
+Assembly   UniwillService, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null
+Runtime    .NET Framework v4.0.30319 (Net_4_0)
+Types      200
+资源        含一个混淆命名的资源
+引用        System.ServiceModel, PresentationFramework, System.Windows.Forms,
+           System.Management, NAudio, System.Drawing, Windows,
+           ixJUurwrNENCEMLDvdhfAZZXHoypA（混淆辅助程序集）
+```
+
+- 无强名称（`PublicKeyToken=null`），IL 修补不需要重签名。
+- 方法名与控制流有混淆（大量 `switch` 分派、方法名替换为不可见字符），字符串加密；但 WCF 契约类型、`UniwillManager`、`IntelSDK`、`Aurora` 命名空间保持可读。
+- 混淆只影响阅读与注入点定位，不影响 Cecil 按方法签名定位目标。
+
+## NSS 与自启链
+
+```
+包名      AppUp.IntelNUCSoftwareStudio
+版本      1.44.25758.0
+类型      全信任 Win32 应用（Windows.FullTrustApplication），非 UWP
+入口      NucSoftwareStudio\NucSoftwareStudio.exe，参数 "tray"
+清单扩展  无 startupTask
+```
+
+开机自启由用户自研组件承担，Intel 原启动任务不再存在：
+
+```
+HKCU\...\Run\NssStartupGuard -> "D:\Portable Programs\NssStartupGuard\NssStartupGuard.exe"
+StartupApproved\Run\NssStartupGuard = 02 00 ...（已启用）
+```
+
+该程序为 .NET 4.6.1 单文件工具：等待 `UniwillService` PID 稳定 → 通过 AUMID 拉起 NSS（`tray`）→ 观测 20 秒服务未重启即退出。配置见同目录 `nss_startup_guard.config.json`，日志见 `logs\`。
+
+进程树现状：
+
+```
+services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
+(瞬时 launcher 19380，已退出) -> NucSoftwareStudio(22060)
+```
+
+`UniwillConsoleShell.exe` 由服务自身拉起，是托盘侧组件。
+
+### 托盘启动与状态同步
+
+- `tray` 分支在 `App.OnInitialized` 发布 `SubscribeEvent(false)` 后直接返回，不调用基类显示主窗口；`UniwillClient` 对该事件为 `false` 时调用 `StopMonitoringAsync`，窗口转前台或恢复时才重新订阅 10 类监控。
+- 模块目录只有 `FeatureMgr` 主动初始化；性能、键盘灯、灯条、电池、显示、监控等 12 个功能模块为 OnDemand。仅以 `tray` 启动且未打开窗口的进程中没有 `MobilePerformanceSettingsMgr` 或 `KeyboardProfileManager`，打开主窗口后才会构造。
+- `KeyboardProfileManager` 构造函数读取保存的键盘配置文件并立即 `ApplyProfile`；`MobilePerformanceSettingsMgr` 在构造时读取客户端/自定义默认值，首次启动会应用默认配置。配置应用与状态读取因此依赖主窗口打开。
+
+## 现存偏离基线的改动
+
+`System32\UniwillService\` 下的 `UniwillConsole.exe` 已不在原位，同目录存在 `1UniwillConsole.bak`，其 SHA-256 与 DriverStore 中的 `UniwillConsole.exe` 一致，链接计数仍为 2——即该文件只是被改名，数据仍是原厂字节。
+
+改名是刻意为之，不是故障：NUC 默认的色彩管理是错的，把 `UniwillConsole.exe` 改名后它无法启动，屏幕色彩交由 Windows 自身的色彩管理处理。长期保持该状态不影响 UniwillService 与控制台运行，也没有产生额外报错。
+
+对后续工作的含义：
+
+- 这是当前环境的既定状态，T0 快照按现状记录，`1UniwillConsole.bak` 不作为异常上报，也不需要「修复」。
+- 还原时不能假设文件名与 INF 的 copy 列表一致，必须按 manifest 逐项比对；还原到这个状态是正确行为。
+- 新控制台阶段有两条可选路径：反编译 `UniwillConsole` 找到关闭其色彩管理的位置，或继续沿用改名方式让它不启动、完全忽略该组件。两条都能用，届时按实际验证结果取舍，现在不做决定。
+
+## 安全观察
+
+三个端点绑定在 `http://+:58594`，即所有网络接口，而非仅回环。双向回调意味着任何能连上该端口的进程都可以订阅硬件通知。本机防火墙是否拦截该端口未验证。新 Core 只连 `127.0.0.1`，不改动该绑定。
+
+## 待执行
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 崩溃复现 | 完成 | 方法级探针确定性触发；原生时序竞争未能在主动尝试中命中，历史日志已给出完整签名 |
+| 驱动包导出 | 未执行 | `pnputil /export-driver` 需要提权，随快照工具一并实现 |
+| 回调线程归属 | 完成 | 19 个转发点均由 IntelSDK 事件驱动，落在线程池/定时器线程，不在 WCF 调度线程 |
+| 网络暴露面验证 | 未执行 | 确认 58594 是否对外可达 |
+
+## 对后续阶段的影响
+
+1. **补丁落位方式已确定**：替换目录项，不原地写。这条约束来自硬链接事实，不是设计偏好。
+2. **还原源已明确**：DriverStore 副本 + T0 快照包（文件、注册表、服务配置、启动项、导出驱动包）。`.bak` 降级为辅助。
+3. **补丁范围需要证伪**：`SysMonitorNotification` 是已证实的一处，不能默认它是唯一一处。P1 的验收要覆盖「客户端异常断开 × 多种回调」的组合。
+4. **自启接管对象已定位**：禁用原 NSS 自启 = 处理 `NssStartupGuard` 这条 HKCU Run 链；新 Core 注册后不应与守卫并存，否则会出现双拉起。
+5. **NSS 的 `tray` 拉起方式**（AUMID）可直接复用，Core 不需要自己实现 MSIX 激活。
+
+## 基线清单
+
+见 `baseline/manifest.json`，包含全部关键文件的 SHA-256、服务配置、设备映射、端点、NSS 包身份与自启链。

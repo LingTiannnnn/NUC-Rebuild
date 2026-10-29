@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.ServiceProcess;
+using System.Text;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+internal static class SnapshotCommand
+{
+    private const string ServiceName = "UniwillService";
+    private const string ServiceRegKey = @"SYSTEM\CurrentControlSet\Services\UniwillService";
+    private const string SoftwareRegKey = @"SOFTWARE\Uniwill";
+    private const string HkcuRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string HklmRunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    private const string HkcuApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string HklmApprovedKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    private static readonly string[] TrackedDrivers = { "uniwillservice.inf", "uwacpidriver.inf" };
+
+    public static int Run(string outDir, string toolVersion)
+    {
+        Directory.CreateDirectory(outDir);
+
+        Manifest m = new Manifest();
+        m.ToolVersion = toolVersion;
+        m.CapturedAt = DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
+
+        Console.WriteLine("snapshot -> " + Path.GetFullPath(outDir));
+
+        m.Machine = ReadMachine();
+        m.Service = ReadService(m);
+
+        CollectFiles(Path.Combine(outDir, "files"), m);
+        CollectRegistry(Path.Combine(outDir, "registry"), m);
+        CollectDrivers(Path.Combine(outDir, "drivers"), m);
+        CollectStartup(m);
+
+        string manifestPath = Path.Combine(outDir, "manifest.json");
+        WriteJson(manifestPath, m);
+
+        Console.WriteLine();
+        Console.WriteLine("files     : " + m.Files.Count);
+        Console.WriteLine("hardlinks : " + m.Hardlinks.Count);
+        Console.WriteLine("registry  : " + m.Registry.Count);
+        Console.WriteLine("drivers   : " + m.Drivers.Count);
+        Console.WriteLine("startup   : " + m.Startup.Count);
+        Console.WriteLine("manifest  : " + Path.GetFullPath(manifestPath));
+
+        if (m.Complete)
+        {
+            Console.WriteLine("result    : complete");
+            return 0;
+        }
+
+        Console.WriteLine("result    : incomplete");
+        foreach (string reason in m.IncompleteReasons)
+        {
+            Console.WriteLine("  - " + reason);
+        }
+        return 3;
+    }
+
+    public static void WriteJson(string path, Manifest m)
+    {
+        JavaScriptSerializer serializer = new JavaScriptSerializer();
+        serializer.MaxJsonLength = int.MaxValue;
+        string json = serializer.Serialize(m);
+        File.WriteAllText(path, json, new UTF8Encoding(false));
+    }
+
+    private static MachineInfo ReadMachine()
+    {
+        MachineInfo info = new MachineInfo();
+        info.Host = Environment.MachineName;
+        info.Os = Native.ReadString("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName");
+        info.Version = Environment.OSVersion.Version.ToString();
+        info.Arch = Environment.Is64BitOperatingSystem ? "x64" : "x86";
+        return info;
+    }
+
+    private static ServiceInfo ReadService(Manifest m)
+    {
+        ServiceInfo info = new ServiceInfo();
+        info.Name = ServiceName;
+        info.DisplayName = Native.ReadString("HKLM", ServiceRegKey, "DisplayName");
+        info.ImagePath = Native.ReadString("HKLM", ServiceRegKey, "ImagePath");
+        info.Start = Native.ReadInt("HKLM", ServiceRegKey, "Start", -1);
+        info.Type = Native.ReadInt("HKLM", ServiceRegKey, "Type", -1);
+        info.ErrorControl = Native.ReadInt("HKLM", ServiceRegKey, "ErrorControl", -1);
+        info.Account = Native.ReadString("HKLM", ServiceRegKey, "ObjectName");
+        info.Description = Native.ReadString("HKLM", ServiceRegKey, "Description");
+        info.Owners = Native.ReadString("HKLM", ServiceRegKey, "Owners");
+        info.FailureActionsOnNonCrashFailures = Native.ReadInt("HKLM", ServiceRegKey, "FailureActionsOnNonCrashFailures", 0);
+        info.DelayedAutoStart = Native.ReadInt("HKLM", ServiceRegKey, "DelayedAutoStart", 0);
+
+        object failure = Native.ReadValue("HKLM", ServiceRegKey, "FailureActions");
+        byte[] bytes = failure as byte[];
+        info.FailureActionsHex = bytes == null ? null : Native.ToHex(bytes);
+
+        if (info.ImagePath == null && info.Type < 0)
+        {
+            m.Complete = false;
+            m.IncompleteReasons.Add("service registry key not readable: HKLM\\" + ServiceRegKey);
+        }
+
+        try
+        {
+            using (ServiceController sc = new ServiceController(ServiceName))
+            {
+                info.State = sc.Status.ToString();
+            }
+        }
+        catch (Exception ex)
+        {
+            info.State = "unknown: " + ex.GetType().Name;
+        }
+
+        return info;
+    }
+
+    private static void CollectFiles(string backupRoot, Manifest m)
+    {
+        Directory.CreateDirectory(backupRoot);
+
+        string[][] roots = new string[][]
+        {
+            new string[] { "system32", Native.ServiceDirectory },
+            new string[] { "package", Native.PackageDirectory }
+        };
+
+        foreach (string[] root in roots)
+        {
+            string label = root[0];
+            string dir = root[1];
+            if (!Directory.Exists(dir))
+            {
+                m.Complete = false;
+                m.IncompleteReasons.Add("directory missing: " + dir);
+                continue;
+            }
+
+            string[] files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+            foreach (string file in files)
+            {
+                string rel = file.Substring(dir.Length).TrimStart('\\');
+                string backupRel = Path.Combine(label, rel);
+                string backupPath = Path.Combine(backupRoot, backupRel);
+
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(backupPath));
+                    File.Copy(file, backupPath, true);
+
+                    FileEntry entry = new FileEntry();
+                    entry.Path = file;
+                    entry.Size = new FileInfo(backupPath).Length;
+                    entry.Sha256 = Native.Sha256(backupPath);
+                    entry.Backup = Path.Combine("files", backupRel);
+                    m.Files.Add(entry);
+
+                    string sourceHash = Native.Sha256(file);
+                    if (!string.Equals(sourceHash, entry.Sha256, StringComparison.Ordinal))
+                    {
+                        m.Complete = false;
+                        m.IncompleteReasons.Add("hash mismatch after copy: " + file);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    m.Complete = false;
+                    m.IncompleteReasons.Add("copy failed " + file + ": " + ex.GetType().Name + " " + ex.Message);
+                }
+
+                HardlinkEntry link = ReadHardlinks(file);
+                if (link != null)
+                {
+                    m.Hardlinks.Add(link);
+                }
+            }
+        }
+    }
+
+    private static HardlinkEntry ReadHardlinks(string path)
+    {
+        try
+        {
+            ProcessResult r = Native.Run("fsutil.exe", "hardlink list \"" + path + "\"");
+            if (r.ExitCode != 0)
+            {
+                return null;
+            }
+
+            List<string> targets = new List<string>();
+            foreach (string line in r.Output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = line.Trim();
+                if (t.Length > 0 && t.StartsWith("\\"))
+                {
+                    targets.Add(t);
+                }
+            }
+
+            if (targets.Count < 2)
+            {
+                return null;
+            }
+
+            HardlinkEntry entry = new HardlinkEntry();
+            entry.Path = path;
+            entry.Targets = targets;
+            return entry;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectRegistry(string dir, Manifest m)
+    {
+        Directory.CreateDirectory(dir);
+
+        string[][] keys = new string[][]
+        {
+            new string[] { @"HKLM\SYSTEM\CurrentControlSet\Services\UniwillService", "hklm_service_uniwillservice.reg" },
+            new string[] { @"HKLM\SOFTWARE\Uniwill", "hklm_software_uniwill.reg" },
+            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "hkcu_run.reg" },
+            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "hklm_run.reg" },
+            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hkcu_startupapproved_run.reg" },
+            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hklm_startupapproved_run.reg" }
+        };
+
+        foreach (string[] item in keys)
+        {
+            string key = item[0];
+            string file = Path.Combine(dir, item[1]);
+            ProcessResult r = Native.Run("reg.exe", "export \"" + key + "\" \"" + file + "\" /y");
+
+            RegistryExport entry = new RegistryExport();
+            entry.Key = key;
+            entry.File = Path.Combine("registry", item[1]);
+            entry.Result = r.ExitCode == 0 ? "ok" : "failed(" + r.ExitCode + "): " + r.Combined;
+            m.Registry.Add(entry);
+
+            if (r.ExitCode != 0)
+            {
+                m.Complete = false;
+                m.IncompleteReasons.Add("reg export failed: " + key + " -> " + r.Combined);
+            }
+        }
+    }
+
+    private static void CollectDrivers(string dir, Manifest m)
+    {
+        Directory.CreateDirectory(dir);
+
+        ProcessResult list = Native.Run("pnputil.exe", "/enum-drivers");
+        if (list.ExitCode != 0)
+        {
+            m.Complete = false;
+            m.IncompleteReasons.Add("pnputil /enum-drivers failed: " + list.Combined);
+            return;
+        }
+
+        List<string[]> packages = ParseDriverList(list.Output);
+        foreach (string[] pkg in packages)
+        {
+            string published = pkg[0];
+            string original = pkg[1];
+
+            bool tracked = false;
+            foreach (string name in TrackedDrivers)
+            {
+                if (string.Equals(original, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    tracked = true;
+                    break;
+                }
+            }
+            if (!tracked)
+            {
+                continue;
+            }
+
+            string folderName = Path.GetFileNameWithoutExtension(original) + "_" + Path.GetFileNameWithoutExtension(published);
+            string target = Path.Combine(dir, folderName);
+            Directory.CreateDirectory(target);
+
+            ProcessResult export = Native.Run("pnputil.exe", "/export-driver " + published + " \"" + target + "\"");
+
+            DriverExport entry = new DriverExport();
+            entry.OriginalInf = original;
+            entry.PublishedInf = published;
+            entry.Directory = Path.Combine("drivers", folderName);
+            entry.Result = export.ExitCode == 0 ? "ok" : "failed(" + export.ExitCode + "): " + export.Combined;
+            m.Drivers.Add(entry);
+
+            if (export.ExitCode != 0)
+            {
+                m.Complete = false;
+                m.IncompleteReasons.Add("driver export failed: " + published + " -> " + export.Combined);
+            }
+        }
+
+        if (m.Drivers.Count == 0)
+        {
+            m.Complete = false;
+            m.IncompleteReasons.Add("no tracked driver package found in pnputil output");
+        }
+    }
+
+    private static List<string[]> ParseDriverList(string output)
+    {
+        List<string[]> result = new List<string[]>();
+        string published = null;
+        string original = null;
+
+        foreach (string raw in output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = raw.Trim();
+            string[] parts = line.Split(new char[] { ':' }, 2);
+            if (parts.Length != 2)
+            {
+                continue;
+            }
+
+            string label = parts[0].Trim();
+            string value = parts[1].Trim();
+
+            if (label == "发布名称" || label.Equals("Published Name", StringComparison.OrdinalIgnoreCase))
+            {
+                if (published != null && original != null)
+                {
+                    result.Add(new string[] { published, original });
+                }
+                published = value;
+                original = null;
+            }
+            else if (label == "原始名称" || label.Equals("Original Name", StringComparison.OrdinalIgnoreCase))
+            {
+                original = value;
+            }
+        }
+
+        if (published != null && original != null)
+        {
+            result.Add(new string[] { published, original });
+        }
+
+        return result;
+    }
+
+    private static void CollectStartup(Manifest m)
+    {
+        AddRunValues("HKCU", HkcuRunKey, HkcuApprovedKey, m);
+        AddRunValues("HKLM", HklmRunKey, HklmApprovedKey, m);
+    }
+
+    private static void AddRunValues(string hive, string runKey, string approvedKey, Manifest m)
+    {
+        string[] names = Native.EnumerateValueNames(hive, runKey);
+        Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+
+        foreach (string name in names)
+        {
+            StartupEntry entry = new StartupEntry();
+            entry.Hive = hive;
+            entry.Key = runKey;
+            entry.Name = name;
+            entry.Value = Native.ReadString(hive, runKey, name);
+
+            object approved = Native.ReadValue(hive, approvedKey, name);
+            byte[] approvedBytes = approved as byte[];
+            entry.ApprovedHex = approvedBytes == null ? null : Native.ToHex(approvedBytes);
+
+            m.Startup.Add(entry);
+        }
+    }
+}

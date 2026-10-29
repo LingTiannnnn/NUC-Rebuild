@@ -1,0 +1,28 @@
+# 构建产物：build.cmd 调用 Framework 4.8 的 csc 重新生成，不入库
+/src/*/bin/
+/tools/*/bin/
+
+# 脚手架、门运行日志与解转储的落盘区
+/staging/
+
+# 临时调试工具的输出；同目录的 .cs 与 .exe 保持跟踪
+# （门脚本直接依赖 tools/inspect/Inspector.exe 与 tools/repro/ReproClient.exe，build.cmd 不产出它们）
+/tools/repro/*.log
+/tools/inspect/il_dump.txt
+
+# baseline/ 与 patches/ 全量跟踪，不给它们加扩展名规则：
+# manifest.json 的 Files[].Backup 是相对清单目录的路径，
+# RestoreCommand 以 Path.Combine(baseDir, entry.Backup) 解析，
+# 漏掉任何一份备份（含 *.bak 与厂商 EXE/DLL）都会让还原失败。
+
+# 编辑器、调试器与系统杂项
+/.vs/
+*.user
+*.suo
+*.pdb
+*.cache
+Thumbs.db
+.DS_Store
+
+# Qoder 本地工作目录
+/.qoder/

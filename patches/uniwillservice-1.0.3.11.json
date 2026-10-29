@@ -1,0 +1,16 @@
+{
+  "Version": "1.0.3.11",
+  "OriginalSha256": "89803efe7153e5e813ee2660524f95f83b2edd9b3a81fd7d380b90c01597774b",
+  "ExpectedSites": 29,
+  "TargetInterfaces": [
+    "WCFService.IUniwillServiceCallback",
+    "WCFService.IUniwillConsoleServiceCallback",
+    "UniwillConsoleShell.IUniwillConsoleShell"
+  ],
+  "CatchTypes": [
+    "System.Net.WebSockets.WebSocketException",
+    "System.ServiceModel.CommunicationException",
+    "System.TimeoutException",
+    "System.ObjectDisposedException"
+  ]
+}

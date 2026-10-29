@@ -1,0 +1,156 @@
+$ErrorActionPreference = 'Stop'
+
+$root     = 'E:\S.H.I.T\NUC Rebuild'
+$patcher  = Join-Path $root 'src\NUCFix.Patcher\bin\NUCFix.Patcher.exe'
+$client   = Join-Path $root 'tools\repro\ReproClient.exe'
+$manifest = Join-Path $root 'baseline\manifest.json'
+$spec     = Join-Path $root 'patches\uniwillservice-1.0.3.11.json'
+$live     = 'C:\Windows\System32\UniwillService\UniwillService.exe'
+$log      = Join-Path $root 'staging\e2e.log'
+
+Start-Transcript -Path $log -Force | Out-Null
+
+$patched  = $false
+$failures = @()
+$gateExit = 0
+
+function Section([string]$text) {
+    Write-Host ""
+    Write-Host ("=== " + $text + " ===")
+}
+
+function Wait-Service([string]$state, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
+        if ($null -ne $svc -and $svc.Status.ToString() -eq $state) { return $true }
+        Start-Sleep -Milliseconds 300
+    }
+    return $false
+}
+
+function Get-ServicePid() {
+    $p = Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue
+    if ($null -eq $p) { return 0 }
+    return $p.Id
+}
+
+try {
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Write-Host ("elevated  : " + $admin)
+    if (-not $admin) { throw 'not elevated' }
+
+    $startTime = Get-Date
+    $crashesBefore = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime'; StartTime = $startTime.AddHours(-1) } -ErrorAction SilentlyContinue).Count
+    Write-Host ("crash log : .NET Runtime events in last hour = " + $crashesBefore)
+
+    Section '1 baseline verify'
+    & $patcher verify --manifest $manifest
+    if ($LASTEXITCODE -ne 0) { throw ("baseline verify failed: " + $LASTEXITCODE) }
+
+    Section '2 baseline read probe'
+    & $client read
+    if ($LASTEXITCODE -ne 0) { throw 'baseline read probe failed' }
+
+    Section '3 stop service'
+    $svc = Get-Service -Name 'UniwillService'
+    if ($svc.Status -ne 'Stopped') {
+        Stop-Service -Name 'UniwillService' -Force
+        if (-not (Wait-Service 'Stopped' 30)) { throw 'service did not stop' }
+    }
+    Write-Host 'service   : stopped'
+    Start-Sleep -Milliseconds 500
+
+    Section '4 install patch'
+    $before = (Get-FileHash -Path $live -Algorithm SHA256).Hash.ToLower()
+    $staged = Join-Path (Split-Path $live) 'UniwillService.nucfix.exe'
+    if (Test-Path $staged) { Remove-Item $staged -Force }
+
+    & $patcher patch --in $live --to $staged --spec $spec
+    if ($LASTEXITCODE -ne 0) { throw ("patch failed: " + $LASTEXITCODE) }
+
+    # replace the directory entry instead of writing through it: the live file is a
+    # hardlink to the driver store copy, and in-place writes would corrupt that copy
+    $patched = $true
+    [System.IO.File]::Replace($staged, $live, [NullString]::Value)
+
+    $after = (Get-FileHash -Path $live -Algorithm SHA256).Hash.ToLower()
+    Write-Host ("hash before: " + $before)
+    Write-Host ("hash after : " + $after)
+    if ($before -eq $after) { throw 'binary did not change' }
+
+    Section '5 start service'
+    Start-Service -Name 'UniwillService'
+    if (-not (Wait-Service 'Running' 30)) { throw 'service did not start' }
+    $pidBefore = Get-ServicePid
+    Write-Host ("service   : running pid=" + $pidBefore)
+
+    Section '6 patched read probe'
+    & $client read
+    if ($LASTEXITCODE -ne 0) { throw 'read probe failed on patched service' }
+
+    Section '7 subscribe stress'
+    for ($i = 1; $i -le 8; $i++) {
+        & $client kill 'ws://localhost:58594/UniwillService' 1200 | Out-Null
+        Start-Sleep -Milliseconds 700
+        $state = (Get-Service -Name 'UniwillService').Status
+        Write-Host ("cycle " + $i + "  : service=" + $state)
+        if ($state -ne 'Running') { throw ("service died during cycle " + $i) }
+    }
+
+    Section '8 post stress state'
+    $pidAfter = Get-ServicePid
+    Write-Host ("pid before: " + $pidBefore)
+    Write-Host ("pid after : " + $pidAfter)
+    if ($pidAfter -ne $pidBefore) { throw 'service process changed during stress' }
+
+    $crashesAfter = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime'; StartTime = $startTime } -ErrorAction SilentlyContinue).Count
+    Write-Host ("new .NET Runtime crash events: " + $crashesAfter)
+    if ($crashesAfter -gt 0) { throw 'new crash entries found' }
+
+    Section '9 verify drift'
+    & $patcher verify --manifest $manifest
+    if ($LASTEXITCODE -ne 1) { throw ("expected drift (exit 1), got " + $LASTEXITCODE) }
+
+    Section '10 restore'
+    & $patcher restore --manifest $manifest --stop-service --start-service
+    if ($LASTEXITCODE -ne 0) { throw ("restore failed: " + $LASTEXITCODE) }
+    $patched = $false
+
+    Section '11 restored read probe'
+    & $client read
+    if ($LASTEXITCODE -ne 0) { throw 'read probe failed after restore' }
+
+    Section '12 verify clean'
+    & $patcher verify --manifest $manifest
+    if ($LASTEXITCODE -ne 0) { throw ("verify after restore: " + $LASTEXITCODE) }
+
+    Section 'RESULT'
+    Write-Host 'PASS'
+}
+catch {
+    Write-Host ("FAILED    : " + $_.Exception.Message)
+    $gateExit = 1
+
+    if ($patched) {
+        Write-Host 'rollback  : attempting restore'
+        try {
+            & $patcher restore --manifest $manifest --stop-service --start-service
+            Write-Host ("rollback  : exit " + $LASTEXITCODE)
+        }
+        catch {
+            Write-Host ("rollback  : failed " + $_.Exception.Message)
+        }
+    }
+}
+finally {
+    $staged = Join-Path 'C:\Windows\System32\UniwillService' 'UniwillService.nucfix.exe'
+    if (Test-Path $staged) {
+        try { Remove-Item $staged -Force } catch { }
+    }
+
+    $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
+    Write-Host ("final     : service=" + $svc.Status)
+    Stop-Transcript | Out-Null
+    exit $gateExit
+}

@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace NUCFix.Ui
+{
+    // One pipe connection at a time: subscribe to snapshots, keep requests serialized on the
+    // write gate, and retry with backoff. The Core owns the only client slot.
+    internal sealed class CorePipeClient : IDisposable
+    {
+        private const int BusyRetryMs = 10000;
+
+        private readonly string _pipeName;
+        private readonly int _intervalMs;
+        private readonly Action<Dictionary<string, object>, bool, bool> _onSnapshot;
+        private readonly Action<string, string> _onPhase;
+        private readonly object _writeGate = new object();
+
+        private Thread _thread;
+        private volatile bool _running;
+        private volatile bool _writable;
+        private volatile NamedPipeClientStream _pipe;
+        private StreamWriter _writer;
+
+        public CorePipeClient(string pipeName, int intervalMs,
+            Action<Dictionary<string, object>, bool, bool> onSnapshot, Action<string, string> onPhase)
+        {
+            _pipeName = pipeName;
+            _intervalMs = intervalMs;
+            _onSnapshot = onSnapshot;
+            _onPhase = onPhase;
+        }
+
+        public void Start()
+        {
+            if (_running) return;
+            _running = true;
+            _thread = new Thread(Loop);
+            _thread.IsBackground = true;
+            _thread.Name = "nucfix-ui-pipe";
+            _thread.Start();
+        }
+
+        public bool Refresh()
+        {
+            lock (_writeGate)
+            {
+                if (!_writable || _writer == null) return false;
+                try
+                {
+                    _writer.WriteLine("{\"op\":\"refresh\"}");
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        private void Loop()
+        {
+            int backoffMs = 1000;
+
+            while (_running)
+            {
+                Report("connecting", "");
+                NamedPipeClientStream pipe = null;
+                StreamReader reader = null;
+                StreamWriter writer = null;
+                bool sessionReady = false;
+                string endReason = null;
+
+                try
+                {
+                    pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                    pipe.Connect(3000);
+                    _pipe = pipe;
+
+                    reader = new StreamReader(pipe, new UTF8Encoding(false));
+                    writer = new StreamWriter(pipe, new UTF8Encoding(false));
+                    writer.AutoFlush = true;
+
+                    Exception watchSendError = null;
+                    lock (_writeGate)
+                    {
+                        _writer = writer;
+                        _writable = true;
+                        try
+                        {
+                            writer.WriteLine("{\"op\":\"watch\",\"intervalMs\":" + _intervalMs + ",\"seconds\":0}");
+                        }
+                        catch (Exception ex)
+                        {
+                            watchSendError = ex;
+                            _writable = false;
+                        }
+                    }
+
+                    string first;
+                    if (watchSendError != null)
+                    {
+                        // The reject path writes busy and closes at once; the write can lose
+                        // that race, but the reply may still be buffered for one read.
+                        try { first = reader.ReadLine(); }
+                        catch { first = null; }
+                    }
+                    else
+                    {
+                        first = reader.ReadLine();
+                    }
+
+                    if (first == null)
+                    {
+                        if (watchSendError != null) throw watchSendError;
+                        throw new IOException("管道在订阅前关闭");
+                    }
+
+                    Dictionary<string, object> start = Parse(first);
+                    if (start == null) throw new IOException("订阅应答无法解析");
+
+                    string startError = UiState.GetString(start, "error");
+                    bool busy = !IsOk(start) &&
+                        startError.IndexOf("busy", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    if (watchSendError != null && !busy) throw watchSendError;
+
+                    if (!IsOk(start))
+                    {
+                        if (busy)
+                        {
+                            Report("busy", startError);
+                            backoffMs = BusyRetryMs;
+                        }
+                        else
+                        {
+                            Report("disconnected", startError.Length > 0 ? startError : "订阅被拒绝");
+                            backoffMs = NextBackoff(backoffMs);
+                        }
+                    }
+                    else
+                    {
+                        sessionReady = true;
+                        Report("watching", "");
+                        backoffMs = 1000;
+
+                        string line;
+                        while (_running && (line = reader.ReadLine()) != null)
+                        {
+                            Dictionary<string, object> message = Parse(line);
+                            if (message == null) continue;
+
+                            string evt = UiState.GetString(message, "event");
+                            if (evt == "snapshot")
+                            {
+                                DispatchSnapshot(message, false, false);
+                            }
+                            else if (evt == "stopped")
+                            {
+                                endReason = "订阅已停止";
+                                break;
+                            }
+                            else if (UiState.IsRequestError(message))
+                            {
+                                string error = UiState.GetString(message, "error");
+                                Report("request-error", error.Length > 0 ? error : "请求失败");
+                            }
+                            else
+                            {
+                                DispatchSnapshot(message, UiState.GetBool(message, "stale"), true);
+                            }
+                        }
+                    }
+
+                    if (sessionReady && _running) Report("disconnected", endReason != null ? endReason : "管道已关闭");
+                }
+                catch (Exception ex)
+                {
+                    if (_running) Report("disconnected", ex.GetType().Name);
+                }
+                finally
+                {
+                    _writable = false;
+                    DisposeWriterIfIdle(writer);
+                    if (reader != null)
+                    {
+                        try { reader.Dispose(); } catch { }
+                    }
+                    if (ReferenceEquals(_pipe, pipe)) _pipe = null;
+                    if (pipe != null)
+                    {
+                        try { pipe.Dispose(); } catch { }
+                    }
+                }
+
+                if (!_running) break;
+                Sleep(backoffMs);
+            }
+        }
+
+        private void DisposeWriterIfIdle(StreamWriter writer)
+        {
+            if (writer == null) return;
+            if (!Monitor.TryEnter(_writeGate, 500)) return;
+
+            try
+            {
+                if (ReferenceEquals(_writer, writer)) _writer = null;
+                try { writer.Dispose(); } catch { }
+            }
+            finally
+            {
+                Monitor.Exit(_writeGate);
+            }
+        }
+
+        private void DispatchSnapshot(Dictionary<string, object> message, bool stale, bool isRefresh)
+        {
+            object value;
+            if (!message.TryGetValue("snapshot", out value)) return;
+            Dictionary<string, object> snapshot = value as Dictionary<string, object>;
+            if (snapshot == null) return;
+            try { _onSnapshot(snapshot, stale, isRefresh); } catch { }
+        }
+
+        private void Report(string phase, string detail)
+        {
+            try { _onPhase(phase, detail); } catch { }
+        }
+
+        private void Sleep(int milliseconds)
+        {
+            int slept = 0;
+            while (_running && slept < milliseconds)
+            {
+                Thread.Sleep(100);
+                slept += 100;
+            }
+        }
+
+        private static int NextBackoff(int backoffMs)
+        {
+            return Math.Min(backoffMs * 2, 10000);
+        }
+
+        private static bool IsOk(Dictionary<string, object> message)
+        {
+            return UiState.GetBool(message, "ok");
+        }
+
+        private static Dictionary<string, object> Parse(string line)
+        {
+            try
+            {
+                return new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            _running = false;
+            _writable = false;
+            NamedPipeClientStream pipe = _pipe;
+            if (pipe != null)
+            {
+                try { pipe.Dispose(); } catch { }
+            }
+            Thread thread = _thread;
+            if (thread != null && thread != Thread.CurrentThread)
+            {
+                try { thread.Join(2000); } catch { }
+            }
+            _thread = null;
+        }
+    }
+}

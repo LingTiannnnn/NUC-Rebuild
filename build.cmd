@@ -1,0 +1,61 @@
+@echo off
+setlocal
+pushd "%~dp0"
+
+set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if not exist "%CSC%" set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+if not exist "%CSC%" (
+    echo [FAILED] csc.exe not found
+    exit /b 1
+)
+for %%I in ("%CSC%") do set "CSCDIR=%%~dpI"
+
+if not exist "src\NUCFix.Patcher\bin" mkdir "src\NUCFix.Patcher\bin"
+if not exist "src\NUCFix.Contracts\bin" mkdir "src\NUCFix.Contracts\bin"
+
+"%CSC%" /nologo /target:library /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
+  /r:System.dll /r:System.ServiceModel.dll ^
+  src\NUCFix.Contracts\*.cs
+if errorlevel 1 exit /b 1
+
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Patcher\bin\NUCFix.Patcher.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
+  /r:System.ServiceModel.dll /r:"tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" ^
+  src\NUCFix.Patcher\*.cs
+if errorlevel 1 exit /b 1
+
+if exist "tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" copy /y "tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" "src\NUCFix.Patcher\bin\Mono.Cecil.dll" >nul
+if errorlevel 1 exit /b 1
+
+if not exist "src\NUCFix.Core\bin" mkdir "src\NUCFix.Core\bin"
+if not exist "tools\core-cli\bin" mkdir "tools\core-cli\bin"
+
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Core\bin\NUCFix.Core.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
+  /r:System.ServiceModel.dll /r:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
+  src\NUCFix.Core\*.cs
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" "src\NUCFix.Core\bin\NUCFix.Contracts.dll" >nul
+if errorlevel 1 exit /b 1
+
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"tools\core-cli\bin\CoreCli.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll ^
+  tools\core-cli\CoreCli.cs
+if errorlevel 1 exit /b 1
+
+if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
+
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Ui\bin\NUCFix.Ui.exe" ^
+  /lib:"%CSCDIR%WPF" ^
+  /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
+  /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
+  src\NUCFix.Ui\*.cs
+if errorlevel 1 exit /b 1
+
+popd
+exit /b 0
