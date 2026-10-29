@@ -344,18 +344,26 @@ namespace NUCFix.Ui
                 _lastRefreshStale = stale;
                 _requestError = "";
             }
+
+            DateTime read = UiState.ParseUtc(snapshot, "lastReadUtc");
+            if (UiState.ReadAdvanced(isRefresh, _lastReadUtc, read))
+            {
+                _lastRefreshStale = false;
+                _requestError = "";
+            }
+            _lastReadUtc = read;
+            bool hasRead = _lastReadUtc != DateTime.MinValue;
             _snapshots++;
-            _lastReadUtc = UiState.ParseUtc(snapshot, "lastReadUtc");
 
             int pid = UiState.GetInt(snapshot, "servicePid");
             _pidText.Text = pid > 0 ? pid.ToString(CultureInfo.InvariantCulture) : "—";
             _reconnectText.Text = UiState.GetInt(snapshot, "reconnectCount").ToString(CultureInfo.InvariantCulture);
             _profileText.Text = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
-            _benchmarkText.Text = YesNo(UiState.GetBool(snapshot, "benchmarkMode"));
-            _passiveText.Text = YesNo(UiState.GetBool(snapshot, "passiveCooling"));
+            _benchmarkText.Text = UiState.BoolText(UiState.GetBool(snapshot, "benchmarkMode"), hasRead);
+            _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), hasRead);
             _batteryText.Text = BatteryText(snapshot);
             _whisperText.Text = WhisperText(snapshot);
-            _auroraText.Text = YesNo(UiState.GetBool(snapshot, "auroraEnabled"));
+            _auroraText.Text = UiState.BoolText(UiState.GetBool(snapshot, "auroraEnabled"), hasRead);
 
             int features = UiState.GetInt(snapshot, "featureCount");
             _featureText.Text = features < 0 ? "—" : features.ToString(CultureInfo.InvariantCulture);
@@ -377,7 +385,8 @@ namespace NUCFix.Ui
         private void UpdateErrorPanel()
         {
             string raw = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
-            _lastErrorText.Text = UiState.ErrorPrimary(_requestError, _lastRefreshStale, raw);
+            bool hasRead = _lastReadUtc != DateTime.MinValue;
+            _lastErrorText.Text = UiState.ErrorPrimary(_requestError, _lastRefreshStale, raw, hasRead);
             string detail = UiState.ErrorDetail(_requestError, raw);
             _errorDetailText.Text = detail;
             _errorDetailText.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
@@ -396,6 +405,7 @@ namespace NUCFix.Ui
             if (_dumpPath == null) return;
             try
             {
+                string rawLastError = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
                 Dictionary<string, object> state = new Dictionary<string, object>();
                 state["pipe"] = _pipe;
                 state["phase"] = _phase;
@@ -404,7 +414,7 @@ namespace NUCFix.Ui
                 state["level"] = UiState.Level(_snapshot, _phase).ToString();
                 state["connected"] = _snapshot != null && UiState.GetBool(_snapshot, "connected");
                 state["everConnected"] = _snapshot != null && UiState.GetBool(_snapshot, "everConnected");
-                state["lastError"] = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
+                state["lastError"] = rawLastError;
                 state["lastReadUtc"] = _lastReadUtc == DateTime.MinValue
                     ? ""
                     : _lastReadUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
@@ -414,8 +424,8 @@ namespace NUCFix.Ui
                 state["metrics"] = UiState.MetricCount(_snapshot);
                 state["firstMetricValue"] = UiState.FirstMetricValue(_snapshot);
                 state["lastRefreshStale"] = _lastRefreshStale;
-                state["stale"] = _lastRefreshStale;
                 state["requestError"] = _requestError;
+                state["errorSource"] = UiState.ErrorSource(_requestError, _lastRefreshStale, rawLastError);
                 state["refreshCount"] = _refreshCount;
                 state["errorPrimary"] = _lastErrorText != null ? _lastErrorText.Text : "";
                 state["errorDetail"] = _errorDetailText != null ? _errorDetailText.Text : "";
@@ -445,11 +455,6 @@ namespace NUCFix.Ui
             if (fps < 0) return mode;
             string fpsText = fps.ToString(CultureInfo.InvariantCulture) + " fps";
             return mode == "—" ? fpsText : mode + " · " + fpsText;
-        }
-
-        private static string YesNo(bool value)
-        {
-            return value ? "开" : "关";
         }
 
         private static SolidColorBrush Brush(byte red, byte green, byte blue)

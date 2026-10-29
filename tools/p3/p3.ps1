@@ -188,6 +188,8 @@ try {
         Pass ('ui connected: metrics=' + $d1.metrics + ' first=' + $d1.firstMetricValue + ' read=' + $d1.lastReadUtc + ' refresh=' + $d1.refreshCount + ' pid=' + $d1.servicePid + ' snapshots=' + $d1.snapshots)
         if ($d1.level -eq 'Ok') { Pass 'ui status level is ok' } else { Fail ('ui level: ' + $d1.level) }
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
+        if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -ne 'none') { Fail ('ui errorSource is ' + $d1.errorSource + ' while lastError is empty') }
+        elseif ([string]::IsNullOrEmpty([string]$d1.lastError)) { Pass 'ui errorSource is none while lastError is empty' }
         $snapBefore = [int]$d1.snapshots
         Start-Sleep -Seconds 3
         $d1b = Read-Dump $dump1
@@ -223,21 +225,23 @@ try {
     $probeCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $probePipe + ' --address ws://127.0.0.1:59999 --no-service-start') -RedirectStandardOutput $probeLog -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 1
     $ui3 = Start-Process -FilePath $ui -ArgumentList ('--pipe ' + $probePipe + ' --refresh-once --dump-state "' + $dump3 + '"') -PassThru
-    $d3 = Wait-Dump $dump3 { param($d) $d.phase -eq 'watching' -and $d.everConnected -eq $false -and $d.lastError -ne '' -and $d.level -eq 'Error' -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshStale -eq $true -and [string]::IsNullOrEmpty([string]$d.lastReadUtc) } 20
+    $d3 = Wait-Dump $dump3 { param($d) $d.phase -eq 'watching' -and $d.everConnected -eq $false -and $d.lastError -ne '' -and $d.level -eq 'Error' -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshStale -eq $true -and $d.errorSource -eq 'backend' -and [string]::IsNullOrEmpty([string]$d.lastReadUtc) } 20
     if ($d3 -eq $null) {
-        Fail 'probe ui did not report a stale refresh within 20s'
+        Fail 'probe ui did not report a backend error with a stale latch within 20s'
     }
     else {
-        Pass ('probe ui reports service failure: ' + $d3.lastError)
+        Pass ('probe ui reports service failure: ' + $d3.lastError + ' (errorSource=' + $d3.errorSource + ')')
         if ([int]$d3.metrics -eq 0) { Pass 'probe ui has no metrics' } else { Fail ('probe ui metrics=' + $d3.metrics) }
         $readBefore = [string]$d3.lastReadUtc
         Start-Sleep -Seconds 2
         $d3b = Read-Dump $dump3
-        if ($d3b -ne $null -and $d3b.lastRefreshStale -eq $true) { Pass 'stale notice survives watch frames' }
-        else { Fail 'stale notice was overwritten by a watch frame' }
+        if ($d3b -ne $null -and $d3b.lastRefreshStale -eq $true) { Pass 'stale latch survives watch frames' }
+        else { Fail 'stale latch was cleared by watch frames' }
+        if ($d3b -ne $null -and $d3b.errorSource -eq 'backend') { Pass 'backend error remains primary over the stale latch' }
+        else { Fail ('errorSource after watch frames is not backend: ' + [string]$d3b.errorSource) }
         if ($d3b -ne $null -and [string]$d3b.lastReadUtc -eq $readBefore) { Pass 'last read does not advance on watch frames' }
         else { Fail 'last read advanced without a device read' }
-        if ($d3b -ne $null -and -not [string]::IsNullOrEmpty([string]$d3b.errorDetail)) { Pass ('request/error detail visible: ' + $d3b.errorDetail) }
+        if ($d3b -ne $null -and -not [string]::IsNullOrEmpty([string]$d3b.errorDetail)) { Pass ('error detail keeps the raw backend error: ' + $d3b.errorDetail) }
         else { Fail 'error detail is missing after a stale refresh' }
     }
     Stop-Proc $ui3

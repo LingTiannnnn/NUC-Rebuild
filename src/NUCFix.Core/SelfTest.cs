@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Web.Script.Serialization;
 using IntelSDK;
 
@@ -149,6 +150,14 @@ namespace NUCFix.Core
             Check(lastRead != "", "snapshot: device data sets the last read timestamp");
             Check((string)cache.Build()["lastReadUtc"] == lastRead,
                 "snapshot: building does not advance the last read timestamp");
+
+            // ApplySysMon is a push callback and the only device data write above: no polling read
+            // setter ran, so the timestamp comes from the notification path and must be ISO UTC.
+            DateTime parsedRead;
+            bool readParses = DateTime.TryParse(lastRead, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out parsedRead);
+            Check(readParses && parsedRead.Kind == DateTimeKind.Utc,
+                "snapshot: push data sets a parseable last read timestamp");
 
             Dictionary<string, object> metrics = (Dictionary<string, object>)cache.Build()["metrics"];
             Check(metrics.ContainsKey("Fan"), "snapshot: metric keyed by type");

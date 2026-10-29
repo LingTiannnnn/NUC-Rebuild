@@ -62,7 +62,7 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 
 写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额立刻释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞只影响它自己的会话。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。
 
-snapshot 字段：`schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features`、`profile`、`benchmarkMode`、`passiveCooling`、`batteryCharge`、`batteryMode`、`whisperMode`、`whisperFps`、`auroraEnabled`、`notifications`、`metrics`。`timeUtc` 是快照构建时刻；`lastReadUtc` 是最后一次成功读到设备数据的时间，从未读到为空串。`connected` 为 false 时 `connectedSinceUtc` 输出空串；`everConnected` 表示进程启动以来是否成功连接过后端，为 false 且 `lastError` 为空时表示首次连接尚未完成。
+snapshot 字段：`schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features`、`profile`、`benchmarkMode`、`passiveCooling`、`batteryCharge`、`batteryMode`、`whisperMode`、`whisperFps`、`auroraEnabled`、`notifications`、`metrics`。`timeUtc` 是快照构建时刻；`lastReadUtc` 是最后一次收到设备数据的时间（轮询读取或通知推送任一），从未收到为空串。`connected` 为 false 时 `connectedSinceUtc` 输出空串；`everConnected` 表示进程启动以来是否成功连接过后端，为 false 且 `lastError` 为空时表示首次连接尚未完成。
 
 `metrics` 以 `SysMonType` 名为键（`Cpu`、`Memory`、`dGpu`、`Fan`、`Battery` 等），值为对象：`fields` 是原始 `SystemMonitorData.Data` 键值对，`updatedUtc` 是采集时间，`ageMs` 是快照生成时的年龄。数值不做单位换算，单位保留在值里（如 `1137`、`44`、`1290 Mhz`）。
 

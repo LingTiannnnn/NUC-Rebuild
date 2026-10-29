@@ -112,18 +112,59 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.ParseUtc(readSnapshot, "missing") == DateTime.MinValue,
                 "footer: missing lastReadUtc is empty");
 
-            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", false, "") == "刷新失败：设备服务响应超时",
+            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", false, "", false) == "刷新失败：设备服务响应超时",
                 "errors: request error is user-facing");
             Check(report, ref failures, UiState.ErrorDetail("TimeoutException", "ignored") == "TimeoutException",
                 "errors: request error keeps the raw name");
-            Check(report, ref failures, UiState.ErrorPrimary("", true, "backend connection lost").IndexOf("未读取设备", StringComparison.Ordinal) >= 0,
-                "errors: stale refresh is a persistent notice");
-            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException") == "设备服务不可达",
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "", true) == "本次刷新未读取设备，显示上次读取的数据",
+                "errors: stale refresh with history points at the last read");
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "", false) == "本次刷新未读取设备，也没有可用的历史数据",
+                "errors: stale refresh without history says so");
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true) == "设备服务不可达",
                 "errors: connection error stays user-facing");
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "EndpointNotFoundException", true) ==
+                UiState.ErrorPrimary("", false, "EndpointNotFoundException", false),
+                "errors: backend wording does not depend on read history");
+            Check(report, ref failures, UiState.ErrorPrimary("", true, "EndpointNotFoundException", true) == "设备服务不可达",
+                "errors: backend error outranks the stale notice");
+            Check(report, ref failures, UiState.ErrorSource("", true, "EndpointNotFoundException") == "backend",
+                "errors: source is backend when a device error is present");
+            Check(report, ref failures, UiState.ErrorPrimary("TimeoutException", true, "EndpointNotFoundException", true) == "刷新失败：设备服务响应超时",
+                "errors: request error outranks backend and stale");
+            Check(report, ref failures, UiState.ErrorSource("TimeoutException", true, "EndpointNotFoundException") == "request",
+                "errors: source is request when a request error is present");
+            Check(report, ref failures, UiState.ErrorSource("", true, "") == "stale",
+                "errors: source is stale for the refresh notice");
             Check(report, ref failures, UiState.ErrorDetail("", "EndpointNotFoundException") == "EndpointNotFoundException",
                 "errors: connection error keeps the raw name");
-            Check(report, ref failures, UiState.ErrorPrimary("", false, "") == "—",
+            Check(report, ref failures, UiState.ErrorPrimary("", false, "", false) == "—",
                 "errors: no error is blank");
+            Check(report, ref failures, UiState.ErrorSource("", false, "") == "none",
+                "errors: source is none without any error");
+
+            DateTime t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            DateTime t1 = t0.AddSeconds(1);
+            Check(report, ref failures, UiState.ReadAdvanced(false, t0, t1),
+                "reads: a newer watch read advances");
+            Check(report, ref failures, !UiState.ReadAdvanced(true, t0, t1),
+                "reads: a refresh reply never counts as a new read");
+            Check(report, ref failures, !UiState.ReadAdvanced(false, t1, t0),
+                "reads: an older timestamp does not advance");
+            Check(report, ref failures, !UiState.ReadAdvanced(false, t0, t0),
+                "reads: an unchanged timestamp does not advance");
+            Check(report, ref failures, !UiState.ReadAdvanced(false, DateTime.MinValue, DateTime.MinValue),
+                "reads: no read at all does not advance");
+
+            Check(report, ref failures, UiState.BoolText(true, false) == "—" && UiState.BoolText(false, false) == "—",
+                "bool: never-read values stay blank");
+            Check(report, ref failures, UiState.BoolText(true, true) == "开" && UiState.BoolText(false, true) == "关",
+                "bool: read values are localized");
+            Dictionary<string, object> noRead = Snapshot(true, true, "");
+            noRead["benchmarkMode"] = true;
+            bool noReadHasRead = UiState.ParseUtc(noRead, "lastReadUtc") != DateTime.MinValue;
+            Check(report, ref failures, !noReadHasRead &&
+                UiState.BoolText(UiState.GetBool(noRead, "benchmarkMode"), noReadHasRead) == "—",
+                "bool: benchmarkMode=true without lastReadUtc still renders blank");
             Check(report, ref failures, UiState.ProfileText("Balanced") == "均衡",
                 "names: profile is localized");
             Check(report, ref failures, UiState.BatteryModeText("AcMode") == "交流电",
@@ -162,11 +203,12 @@ namespace NUCFix.Ui
         {
             string pipeName = "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N");
             ManualResetEventSlim firstSnapshot = new ManualResetEventSlim(false);
+            ManualResetEventSlim staleRefreshSeen = new ManualResetEventSlim(false);
             ManualResetEventSlim requestErrorSeen = new ManualResetEventSlim(false);
-            ManualResetEventSlim secondSnapshot = new ManualResetEventSlim(false);
+            ManualResetEventSlim laterSnapshot = new ManualResetEventSlim(false);
             string requestDetail = null;
             string serverError = null;
-            int snapshots = 0;
+            int watchSnapshots = 0;
 
             Thread serverThread = new Thread(delegate()
             {
@@ -188,6 +230,10 @@ namespace NUCFix.Ui
 
                             string refresh = reader.ReadLine();
                             if (refresh == null) return;
+                            writer.WriteLine("{\"ok\":true,\"stale\":true,\"snapshot\":{\"connected\":true,\"everConnected\":true,\"lastError\":\"\",\"lastReadUtc\":\"2026-01-01T00:00:01Z\"}}");
+
+                            refresh = reader.ReadLine();
+                            if (refresh == null) return;
                             writer.WriteLine("{\"ok\":false,\"error\":\"TimeoutException\"}");
                             Thread.Sleep(200);
                             writer.WriteLine("{\"event\":\"snapshot\",\"snapshot\":{\"connected\":true,\"everConnected\":true,\"lastError\":\"\",\"lastReadUtc\":\"2026-01-01T00:00:01Z\"}}");
@@ -199,8 +245,9 @@ namespace NUCFix.Ui
                 {
                     serverError = ex.GetType().Name;
                     firstSnapshot.Set();
+                    staleRefreshSeen.Set();
                     requestErrorSeen.Set();
-                    secondSnapshot.Set();
+                    laterSnapshot.Set();
                 }
             });
             serverThread.IsBackground = true;
@@ -211,9 +258,14 @@ namespace NUCFix.Ui
                 pipeName, 200,
                 delegate(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
                 {
-                    int count = Interlocked.Increment(ref snapshots);
+                    if (isRefresh)
+                    {
+                        if (stale) staleRefreshSeen.Set();
+                        return;
+                    }
+                    int count = Interlocked.Increment(ref watchSnapshots);
                     if (count == 1) firstSnapshot.Set();
-                    if (count == 2) secondSnapshot.Set();
+                    if (count == 2) laterSnapshot.Set();
                 },
                 delegate(string phase, string detail)
                 {
@@ -226,14 +278,17 @@ namespace NUCFix.Ui
 
             client.Start();
             bool first = firstSnapshot.Wait(3000);
-            bool refreshed = first && client.Refresh();
+            bool refreshSent = first && client.Refresh();
+            bool staleSeen = staleRefreshSeen.Wait(3000);
+            bool secondRefreshSent = staleSeen && client.Refresh();
             bool errorSeen = requestErrorSeen.Wait(3000);
-            bool second = secondSnapshot.Wait(3000);
+            bool later = laterSnapshot.Wait(3000);
 
-            Check(report, ref failures, first && refreshed, "pipe: the fake core accepted watch and refresh");
+            Check(report, ref failures, first && refreshSent, "pipe: the fake core accepted watch and refresh");
+            Check(report, ref failures, staleSeen, "pipe: a successful stale refresh is dispatched as a refresh");
             Check(report, ref failures, errorSeen && requestDetail == "TimeoutException",
                 "pipe: a request error is reported without ending the session");
-            Check(report, ref failures, second, "pipe: snapshots continue after a request error");
+            Check(report, ref failures, secondRefreshSent && later, "pipe: snapshots continue after a request error");
             if (serverError != null) report.AppendLine("note: fake pipe server " + serverError);
 
             client.Dispose();

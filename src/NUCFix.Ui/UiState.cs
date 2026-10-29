@@ -96,18 +96,46 @@ namespace NUCFix.Ui
             return DateTime.MinValue;
         }
 
-        public static string ErrorPrimary(string requestError, bool stale, string lastError)
+        // Priority: request error > device error > stale refresh notice > none. A device
+        // error is real state, so it must outrank the "nothing new was read" notice.
+        public static string ErrorPrimary(string requestError, bool stale, string lastError, bool hasRead)
         {
             if (!string.IsNullOrEmpty(requestError)) return "刷新失败：" + FriendlyError(requestError);
-            if (stale) return "本次刷新未读取设备，显示上次读取的数据";
-            if (string.IsNullOrEmpty(lastError)) return "—";
-            return FriendlyError(lastError);
+            if (!string.IsNullOrEmpty(lastError)) return FriendlyError(lastError);
+            if (stale)
+            {
+                return hasRead
+                    ? "本次刷新未读取设备，显示上次读取的数据"
+                    : "本次刷新未读取设备，也没有可用的历史数据";
+            }
+            return "—";
+        }
+
+        public static string ErrorSource(string requestError, bool stale, string lastError)
+        {
+            if (!string.IsNullOrEmpty(requestError)) return "request";
+            if (!string.IsNullOrEmpty(lastError)) return "backend";
+            if (stale) return "stale";
+            return "none";
         }
 
         public static string ErrorDetail(string requestError, string lastError)
         {
             if (!string.IsNullOrEmpty(requestError)) return requestError;
             return lastError ?? "";
+        }
+
+        // Only a watch frame that carries a newer device read proves the device advanced;
+        // refresh replies and empty timestamps do not.
+        public static bool ReadAdvanced(bool isRefresh, DateTime previousReadUtc, DateTime currentReadUtc)
+        {
+            return !isRefresh && currentReadUtc != DateTime.MinValue && currentReadUtc > previousReadUtc;
+        }
+
+        public static string BoolText(bool value, bool hasRead)
+        {
+            if (!hasRead) return "—";
+            return value ? "开" : "关";
         }
 
         public static string ProfileText(string value)
