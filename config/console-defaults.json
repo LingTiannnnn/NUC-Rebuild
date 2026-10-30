@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "items": [
+    { "item": "profileConfig", "value": "Performance|1|1|1|1" },
+    { "item": "profileConfig", "value": "Balanced|2|2|2|2" },
+    { "item": "profileConfig", "value": "BatterySaver|3|3|3|3" },
+    { "item": "profile", "value": "Balanced" },
+    { "item": "benchmarkMode", "value": "false" },
+    { "item": "passiveCooling", "value": "false" },
+    { "item": "whisperMode", "value": "Off" },
+    { "item": "whisperFps", "value": "60" },
+    { "item": "batteryMode", "value": "AcMode" },
+    { "item": "batteryChargeLimit", "value": "80" }
+  ]
+}

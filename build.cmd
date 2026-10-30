@@ -57,6 +57,32 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
   src\NUCFix.Ui\*.cs
 if errorlevel 1 exit /b 1
 
+copy /y "config\console-defaults.json" "src\NUCFix.Ui\bin\console-defaults.json" >nul
+if errorlevel 1 exit /b 1
+
+if not exist "src\NUCFix.Installer\bin" mkdir "src\NUCFix.Installer\bin"
+
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Installer\bin\NUCFix.Installer.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.Management.dll /r:System.Web.Extensions.dll ^
+  src\NUCFix.Installer\*.cs
+if errorlevel 1 exit /b 1
+
+copy /y "src\NUCFix.Core\bin\NUCFix.Core.exe" "src\NUCFix.Installer\bin\NUCFix.Core.exe" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Core\bin\NUCFix.Contracts.dll" "src\NUCFix.Installer\bin\NUCFix.Contracts.dll" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Ui\bin\NUCFix.Ui.exe" "src\NUCFix.Installer\bin\NUCFix.Ui.exe" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Ui\bin\console-defaults.json" "src\NUCFix.Installer\bin\console-defaults.json" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Patcher\bin\NUCFix.Patcher.exe" "src\NUCFix.Installer\bin\NUCFix.Patcher.exe" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Patcher\bin\Mono.Cecil.dll" "src\NUCFix.Installer\bin\Mono.Cecil.dll" >nul
+if errorlevel 1 exit /b 1
+copy /y "patches\uniwillservice-1.0.3.11.json" "src\NUCFix.Installer\bin\uniwillservice-1.0.3.11.json" >nul
+if errorlevel 1 exit /b 1
+
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"tools\inspect\Inspector.exe" ^
   /r:System.dll /r:System.Core.dll ^
