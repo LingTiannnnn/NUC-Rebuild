@@ -15,6 +15,9 @@ internal static class SnapshotCommand
     private const string HklmRunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string HkcuApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string HklmApprovedKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string AppModelRepository =
+        @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    private const string NssPackagePrefix = "AppUp.IntelNUCSoftwareStudio_";
 
     private static readonly string[] TrackedDrivers = { "uniwillservice.inf", "uwacpidriver.inf" };
 
@@ -35,6 +38,7 @@ internal static class SnapshotCommand
         CollectRegistry(Path.Combine(outDir, "registry"), m);
         CollectDrivers(Path.Combine(outDir, "drivers"), m);
         CollectStartup(m);
+        CollectNss(m);
 
         string manifestPath = Path.Combine(outDir, "manifest.json");
         WriteJson(manifestPath, m);
@@ -45,6 +49,7 @@ internal static class SnapshotCommand
         Console.WriteLine("registry  : " + m.Registry.Count);
         Console.WriteLine("drivers   : " + m.Drivers.Count);
         Console.WriteLine("startup   : " + m.Startup.Count);
+        Console.WriteLine("nss       : " + DescribeNss(m.Nss));
         Console.WriteLine("manifest  : " + Path.GetFullPath(manifestPath));
 
         if (m.Complete)
@@ -403,6 +408,68 @@ internal static class SnapshotCommand
     {
         AddRunValues("HKCU", HkcuRunKey, HkcuApprovedKey, m);
         AddRunValues("HKLM", HklmRunKey, HklmApprovedKey, m);
+    }
+
+    private static void CollectNss(Manifest m)
+    {
+        NssInfo info = new NssInfo();
+        info.PackageName = "AppUp.IntelNUCSoftwareStudio";
+        info.EntryPoint = @"NucSoftwareStudio\NucSoftwareStudio.exe ""tray""";
+        info.BinaryBackedUp = false;
+        info.BackupScope = "WindowsApps MSIX package: binaries stay inside the package and are never copied; the installed package is the only recovery source";
+
+        string[] names = Native.EnumerateSubKeyNames("HKCU", AppModelRepository);
+        Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+        string full = null;
+        foreach (string name in names)
+        {
+            if (name.StartsWith(NssPackagePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                full = name;
+                break;
+            }
+        }
+
+        if (full == null)
+        {
+            info.Installed = false;
+            info.Healthy = false;
+            info.HealthNote = "package not installed";
+            m.Nss = info;
+            return;
+        }
+
+        info.Installed = true;
+        info.PackageFullName = full;
+        string[] parts = full.Split('_');
+        if (parts.Length >= 2) info.Version = parts[1];
+        info.Publisher = parts[parts.Length - 1];
+        info.PackageRoot = Native.ReadString("HKCU", AppModelRepository + "\\" + full, "PackageRootFolder");
+        if (info.PackageRoot == null) info.PackageRoot = "";
+
+        string entry = Path.Combine(info.PackageRoot, "NucSoftwareStudio", "NucSoftwareStudio.exe");
+        bool rootOk = info.PackageRoot.Length > 0 && Directory.Exists(info.PackageRoot);
+        bool entryOk = rootOk && File.Exists(entry);
+        info.Healthy = rootOk && entryOk;
+        if (!info.Healthy)
+        {
+            info.HealthNote = rootOk ? "package entry is missing: " + entry : "package root is missing: " + info.PackageRoot;
+        }
+        m.Nss = info;
+    }
+
+    private static string DescribeNss(NssInfo nss)
+    {
+        if (nss == null)
+        {
+            return "not recorded";
+        }
+        if (!nss.Installed)
+        {
+            return "package not installed (binary is never backed up)";
+        }
+        return nss.PackageName + " " + nss.Version + (nss.Healthy ? " (installed)" : " (unhealthy)")
+            + "; binary not backed up";
     }
 
     private static void AddRunValues(string hive, string runKey, string approvedKey, Manifest m)

@@ -55,6 +55,25 @@ namespace NUCFix.Installer
                 "restore --manifest \"" + manifest + "\"", timeoutMs);
         }
 
+        public static ProcessResult RestoreDegraded(string payloadDir, string manifest, string target,
+            string originalSha256, int timeoutMs)
+        {
+            StringBuilder arguments = new StringBuilder("restore --degraded");
+            if (!string.IsNullOrEmpty(manifest) && File.Exists(manifest))
+            {
+                arguments.Append(" --manifest \"").Append(manifest).Append("\"");
+            }
+            arguments.Append(" --target \"").Append(target).Append("\"");
+            arguments.Append(" --original-sha256 ").Append(originalSha256);
+            return ProcessControl.Run(PatcherPath(payloadDir), arguments.ToString(), timeoutMs);
+        }
+
+        public static ProcessResult Place(string payloadDir, string staged, string target, string spec, int timeoutMs)
+        {
+            return ProcessControl.Run(PatcherPath(payloadDir),
+                "place --in \"" + staged + "\" --to \"" + target + "\" --spec \"" + spec + "\"", timeoutMs);
+        }
+
         public static ProcessResult Verify(string payloadDir, string manifest, int timeoutMs)
         {
             return ProcessControl.Run(PatcherPath(payloadDir),

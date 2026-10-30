@@ -13,6 +13,10 @@ namespace NUCFix.Installer
         public string BackupDir { get; set; }
         public string ManifestPath { get; set; }
         public string PatchedSha256 { get; set; }
+        public string BackupPath { get; set; }
+        public string BackupSha256 { get; set; }
+        public bool Degraded { get; set; }
+        public string DegradedReason { get; set; }
         public string VendorPid { get; set; }
         public bool VendorWasRunning { get; set; }
         public bool NssRunPresent { get; set; }
@@ -40,6 +44,9 @@ namespace NUCFix.Installer
             BackupDir = "";
             ManifestPath = "";
             PatchedSha256 = "";
+            BackupPath = "";
+            BackupSha256 = "";
+            DegradedReason = "";
             VendorPid = "";
             NssRunValue = "";
             NssRunKind = 1;

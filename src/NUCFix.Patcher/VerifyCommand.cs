@@ -87,11 +87,11 @@ internal static class VerifyCommand
     private static int VerifyFiles(Manifest m)
     {
         int drift = 0;
-        HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (FileEntry entry in m.Files)
         {
-            known.Add(entry.Path);
+            known[entry.Path] = entry.Sha256;
 
             if (!File.Exists(entry.Path))
             {
@@ -126,7 +126,7 @@ internal static class VerifyCommand
         return drift;
     }
 
-    private static int ReportExtraFiles(string root, HashSet<string> known, string label)
+    private static int ReportExtraFiles(string root, Dictionary<string, string> known, string label)
     {
         if (!Directory.Exists(root))
         {
@@ -140,13 +140,36 @@ internal static class VerifyCommand
 
         foreach (string file in files)
         {
-            if (!known.Contains(file))
+            if (known.ContainsKey(file))
             {
-                Console.WriteLine("extra     : [" + label + "] " + file);
-                drift++;
+                continue;
             }
+
+            if (IsManagedBackup(file, known))
+            {
+                Console.WriteLine("backup    : [" + label + "] " + file + " (managed .bak)");
+                continue;
+            }
+
+            Console.WriteLine("extra     : [" + label + "] " + file);
+            drift++;
         }
         return drift;
+    }
+
+    private static bool IsManagedBackup(string file, Dictionary<string, string> known)
+    {
+        if (!file.EndsWith(FilePlacement.BackupSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        string stem = file.Substring(0, file.Length - FilePlacement.BackupSuffix.Length);
+        string sha;
+        if (!known.TryGetValue(stem, out sha))
+        {
+            return false;
+        }
+        return FilePlacement.IsManagedBackup(file, stem, sha);
     }
 
     private static int VerifyStartup(Manifest m)

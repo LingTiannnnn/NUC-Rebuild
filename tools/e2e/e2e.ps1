@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root     = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $patcher  = Join-Path $root 'src\NUCFix.Patcher\bin\NUCFix.Patcher.exe'
@@ -6,6 +7,7 @@ $client   = Join-Path $root 'tools\repro\ReproClient.exe'
 $manifest = Join-Path $root 'baseline\manifest.json'
 $spec     = Join-Path $root 'patches\uniwillservice-1.0.3.11.json'
 $live     = 'C:\Windows\System32\UniwillService\UniwillService.exe'
+$driverStore = 'C:\Windows\System32\DriverStore\FileRepository\uniwillservice.inf_amd64_98f8981abf71cc43\UniwillService.exe'
 $log      = Join-Path $root 'staging\e2e.log'
 
 Start-Transcript -Path $log -Force | Out-Null
@@ -62,16 +64,33 @@ try {
 
     Section '4 install patch'
     $before = (Get-FileHash -Path $live -Algorithm SHA256).Hash.ToLower()
+    $driverBefore = (Get-FileHash -Path $driverStore -Algorithm SHA256).Hash.ToLower()
+    $specHash = ([string](Get-Content $spec -Raw | ConvertFrom-Json).OriginalSha256).ToLower()
     $staged = Join-Path (Split-Path $live) 'UniwillService.nucfix.exe'
+    $bak = $live + '.bak'
     if (Test-Path $staged) { Remove-Item $staged -Force }
+    if (Test-Path $bak) {
+        $bakHash = (Get-FileHash -Path $bak -Algorithm SHA256).Hash.ToLower()
+        if ($bakHash -ne $specHash) { throw ('existing .bak is not the original: ' + $bakHash) }
+    }
 
     & $patcher patch --in $live --to $staged --spec $spec
     if ($LASTEXITCODE -ne 0) { throw ("patch failed: " + $LASTEXITCODE) }
 
-    # replace the directory entry instead of writing through it: the live file is a
-    # hardlink to the driver store copy, and in-place writes would corrupt that copy
+    # placement replaces the directory entry and keeps the pre-patch bytes in <live>.bak
     $patched = $true
-    [System.IO.File]::Replace($staged, $live, [NullString]::Value)
+    & $patcher place --in $staged --to $live --spec $spec
+    if ($LASTEXITCODE -ne 0) { throw ("place failed: " + $LASTEXITCODE) }
+
+    if (-not (Test-Path $bak)) { throw 'managed .bak was not created' }
+    $bakHash = (Get-FileHash -Path $bak -Algorithm SHA256).Hash.ToLower()
+    if ($bakHash -ne $specHash) { throw ('managed .bak hash mismatch: ' + $bakHash) }
+    $driverAfter = (Get-FileHash -Path $driverStore -Algorithm SHA256).Hash.ToLower()
+    if ($driverAfter -ne $driverBefore) { throw 'driver store copy changed during placement' }
+    Write-Host ('bak       : ' + $bak + ' ' + $bakHash)
+    Write-Host ('driver    : ' + $driverAfter + ' (unchanged)')
+    Write-Host ('links live: ' + ((fsutil hardlink list $live) -join '; '))
+    Write-Host ('links bak : ' + ((fsutil hardlink list $bak) -join '; '))
 
     $after = (Get-FileHash -Path $live -Algorithm SHA256).Hash.ToLower()
     Write-Host ("hash before: " + $before)
@@ -108,13 +127,18 @@ try {
     if ($crashesAfter -gt 0) { throw 'new crash entries found' }
 
     Section '9 verify drift'
-    & $patcher verify --manifest $manifest
+    $verifyText = @(& $patcher verify --manifest $manifest 2>&1)
+    $verifyText | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 1) { throw ("expected drift (exit 1), got " + $LASTEXITCODE) }
+    if (($verifyText -join "`n") -match 'extra\s*:\s*\[system32\].*UniwillService\.exe\.bak') {
+        throw 'managed .bak is reported as extra'
+    }
 
     Section '10 restore'
     & $patcher restore --manifest $manifest --stop-service --start-service
     if ($LASTEXITCODE -ne 0) { throw ("restore failed: " + $LASTEXITCODE) }
     $patched = $false
+    if (-not (Test-Path $bak)) { throw 'restore removed the managed .bak without --prune' }
 
     Section '11 restored read probe'
     & $client read
@@ -146,6 +170,20 @@ finally {
     $staged = Join-Path 'C:\Windows\System32\UniwillService' 'UniwillService.nucfix.exe'
     if (Test-Path $staged) {
         try { Remove-Item $staged -Force } catch { }
+    }
+
+    $bak = $live + '.bak'
+    if (Test-Path $bak) {
+        try {
+            $expected = ([string](Get-Content $spec -Raw | ConvertFrom-Json).OriginalSha256).ToLower()
+            if ((Get-FileHash -Path $bak -Algorithm SHA256).Hash.ToLower() -eq $expected) {
+                Remove-Item $bak -Force
+            } else {
+                Write-Host ('final     : kept foreign .bak ' + $bak)
+            }
+        } catch {
+            Write-Host ('final     : .bak cleanup failed ' + $_.Exception.Message)
+        }
     }
 
     $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue

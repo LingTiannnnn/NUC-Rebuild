@@ -143,4 +143,17 @@ internal static class Native
             return key.GetValueNames();
         }
     }
+
+    public static string[] EnumerateSubKeyNames(string hiveName, string subKey)
+    {
+        RegistryHive hive = hiveName == "HKCU" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+        using (RegistryKey key = OpenKey(hive, subKey))
+        {
+            if (key == null)
+            {
+                return new string[0];
+            }
+            return key.GetSubKeyNames();
+        }
+    }
 }

@@ -84,7 +84,7 @@ build.cmd               csc 构建入口
 | P3.2.4 性能语义修正与性能配置页 | 基准互斥、Whisper 双控制、三档性能配置、充电上限 | 基准锁灰与 Core 守卫、Whisper 风量/帧率、三级性能档位高级设置页、自定义充电上限、默认值 v2、目录 22/8 | 后端接受冲突写入但互斥由 UI/Core 双层拒绝；非自定义档位不发送自定义上限；p3 58 项全 PASS |
 | P3.2.5 电池模式与上限语义修正 | 按厂商后端修正 Core/UI/门禁对电池模式与上限关系的理解 | 去掉 Core 预设联动与二次校验、UI 存档值显示与记忆、p3 恢复与断言、文档口径、P3.3 范围收窄 | 模式写入只改 Mode 并保留存档上限；自定义只在 Custom 下写入；门禁结束恢复 AcMode + 存档原值 |
 | P3.3 启动恢复 | 开机后不依赖 UI 恢复已确认状态 | Core 的期望状态、稳定窗口检测、启动回放 | 无 UI 时服务稳定 30 秒后按上次确认状态回放；回读一致；失败不覆盖最后有效状态 |
-| P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线；p4 36 项全 PASS |
+| P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线；p4 73 项全 PASS |
 | P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；接管只把对应格子由占位转为可用，不改一级页版式；未接管格子显式标注不可用 |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
@@ -460,12 +460,12 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 
 - **载荷。** 构建把 Core、Contracts、UI、默认值、Patcher、Mono.Cecil 与补丁规格复制到安装器输出目录；安装器从 `--payload`（默认自身目录）取件。装到安装目录的文件逐项核对来源存在与目标哈希。安装器不安装自身；卸载使用同一份安装器包。
 - **预检。** 提权、x64、Windows 构建号、`ACPI\INOU0000\0` 设备状态、`UniwillService` 路径与原始 SHA-256（补丁规格）、驱动版本、待重启、旧控制台是否运行、`NUCFixCore`/安装目录/安装状态是否存在、Secure Boot 状态记录。旧控制台运行时阻止安装；已有安装时拒绝覆盖，要求先卸载。
-- **状态与备份。** 状态文件 `%ProgramData%\NUCFix\installer-state.json` 版本 1，原子替换；记录阶段、安装目录、T0 备份目录、NSS Run/Approved 原值、快捷方式、补丁后哈希与错误。T0 用 `NUCFix.Patcher snapshot` 生成到 `%ProgramData%\NUCFix\backups\<UTC>`，要求清单完整。每个阶段写入状态后再继续；进程中断后可用 `rollback` 按状态回滚。
-- **安装顺序。** 预检 → T0 快照 → 停旧 UI/新 UI/Core → 停 `UniwillService` 并轮询 PID 消失、复查设备 → Patcher 生成暂存补丁并校验 → `File.Replace` 落位 → 复制载荷、建快捷方式 → 注册并启动 `NUCFixCore` → 备份并删除 NSS Run 值 → 启动修补后的 `UniwillService` 并确认 PID 稳定 → 探测 Core 管道连接与设备状态 → 临时启动 UI 读取一次 → 检查事件日志 → 标记 installed；默认最后拉起 UI，门禁用 `--no-start-ui`。
-- **回滚。** 任一阶段失败自动：停新 UI/Core、停并删除 `NUCFixCore`、停 `UniwillService`、删安装目录/快捷方式、恢复 NSS Run/Approved、按 T0 用 Patcher 还原文件与服务注册表、启动服务、复核 Patcher verify 与启动项；成功回滚删除备份与状态，失败保留状态与备份并报告。
-- **卸载。** 停新 UI/Core/服务并注销 → 停 `UniwillService` → 按 T0 还原 → 删安装目录/快捷方式 → 恢复 NSS 启动项 → 启动服务 → Patcher verify、启动项逐值比对、无残留服务/进程 → 删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，保留日志。
+- **状态与备份。** 状态文件 `%ProgramData%\NUCFix\installer-state.json` 版本 1，原子替换；记录阶段、安装目录、T0 备份目录、NSS Run/Approved 原值、快捷方式、补丁后哈希、受管 `.bak` 路径与哈希、降级标记与错误。T0 用 `NUCFix.Patcher snapshot` 生成到 `%ProgramData%\NUCFix\backups\<UTC>`，要求清单完整。每个阶段写入状态后再继续；进程中断后可用 `rollback` 按状态回滚。
+- **安装顺序。** 预检 → T0 快照 → 停旧 UI/新 UI/Core → 停 `UniwillService` 并轮询 PID 消失、复查设备 → Patcher 生成暂存补丁并校验 → 复制原厂字节到 `UniwillService.exe.bak`、`File.Replace` 落位 → 复制载荷、建快捷方式 → 注册并启动 `NUCFixCore` → 备份并删除 NSS Run 值 → 启动修补后的 `UniwillService` 并确认 PID 稳定 → 探测 Core 管道连接与设备状态 → 临时启动 UI 读取一次 → 检查事件日志 → 标记 installed；默认最后拉起 UI，门禁用 `--no-start-ui`。
+- **回滚。** 任一阶段失败自动：停新 UI/Core、停并删除 `NUCFixCore`、停 `UniwillService`、删安装目录/快捷方式、恢复 NSS Run/Approved、按 T0 用 Patcher 还原文件与服务注册表、启动服务、复核 Patcher verify 与启动项；T0 还原失败时改用 `restore --degraded`，成功则记 `Degraded` 并保留状态与备份。成功回滚删除备份与状态，失败保留状态与备份并报告。
+- **卸载。** 停新 UI/Core/服务并注销 → 停 `UniwillService` → 按 T0 还原；T0 缺失或校验失败时走 `restore --degraded`，只还原厂商二进制并输出 DEGRADED 报告 → 删除安装目录/快捷方式 → 恢复 NSS 启动项 → 启动服务 → Patcher verify（降级时改为直接核对原厂哈希）、启动项逐值比对、无残留服务/进程 → 删除受管 `.bak`；完整卸载删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，降级卸载保留状态与备份，保留日志。
 - **故障注入。** `--fail-at <stage>` 仅在 `NUCFIX_INSTALL_TEST=1` 时生效，阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`；注入与真实异常走同一回滚路径。
-- **验收门。** `build.cmd` 返回 0；安装器 `--selftest` 覆盖状态文件、版本/损坏、启动项备份与回滚计划；`tools/p4/p4.ps1`（提权）先恢复任何残留安装，再对每个阶段注入失败并断言 Patcher verify 回到基线、无 `NUCFixCore`/安装目录/启动项变化；随后完整安装并断言服务自动启动、管道连接、UI 可读、文件/快捷方式/NSS 禁用正确、事件日志干净；最后卸载并断言 baseline 哈希、服务配置、Run/Approved 全部回到起点、服务运行、无新增 1026 与涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- **验收门。** `build.cmd` 返回 0；安装器 `--selftest` 覆盖状态文件、版本/损坏、启动项备份、回滚计划与落位/`.bak` 规则；`tools/p4/p4.ps1`（提权）先恢复任何残留安装，再对每个阶段注入失败并断言 Patcher verify 回到基线、无 `NUCFixCore`/安装目录/启动项变化；随后校验落位夹具（创建、复用、拒绝覆盖外来 `.bak`）、完整安装并断言服务自动启动、管道连接、UI 可读、文件/快捷方式/NSS 禁用正确、受管 `.bak` 与原厂哈希、驱动存储未变、`--prune` 保留受管 `.bak` 与 `1UniwillConsole.bak`；卸载后断言 baseline 哈希、服务配置、Run/Approved 全部回到起点、`.bak` 已清理；再模拟 T0 损坏：完整 restore 仍退出 2，卸载降级还原并记录 `Degraded`；事件日志无新增 1026 与涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
 ## 补丁规格
 
@@ -497,11 +497,19 @@ catch 类型限定为 `WebSocketException`、`CommunicationException`、`Timeout
 
 | 层 | 内容 | 用途 |
 |---|---|---|
-| T0 完整快照 | 文件目录、SHA-256、服务配置、注册表导出、启动任务导出、`pnputil /export-driver` 导出的原始驱动包、`manifest.json` | 权威还原来源 |
-| T1 `.bak` | 被修改文件的同名副本 | 单文件点对点还原 |
+| T0 完整快照 | 文件目录、SHA-256、服务配置、注册表导出、启动任务导出、`pnputil /export-driver` 导出的原始驱动包、`manifest.json`、NSS 包身份块 | 权威还原来源 |
+| T1 `.bak` | 被修改文件的同目录同名副本，例如 `System32\UniwillService\UniwillService.exe.bak`，字节等于补丁规格的 `OriginalSha256` | 单文件点对点还原；`verify` 与 `restore --prune` 按「基名 + 原厂哈希」识别并豁免 |
 | T2 驱动存储 | Windows 驱动存储中的原包 | 驱动重装路径 |
 
-还原顺序：优先 T0 完整快照；T0 失效时只允许用 T1 做单文件还原，并明确报告"服务配置与设备状态未完整恢复"。
+还原顺序：优先 T0 完整快照；T0 缺失或校验失败时，用 `restore --degraded` 只做 T1 单文件还原，并明确报告"服务配置与设备状态未完整恢复"。
+
+T1 的创建与消费：
+
+- 落位（`patch`、`place`、`rewrite --original-sha256`、安装器）只在目标当前字节等于 `OriginalSha256` 时创建 `.bak`：先复制到暂存名并核对哈希，再原子改名为 `<目标>.bak`，最后替换目录项。已存在的受管 `.bak` 原样复用；已存在但哈希不符的 `.bak` 拒绝覆盖并报告。
+- 备份用复制而不是 `File.Replace` 的第三参数：后者保留原文件的受保护 DACL（属主 `TrustedInstaller`，不含 Administrators），管理员在卸载时无法删除该文件。
+- `restore --degraded` 只消费受管 `.bak`：哈希等于基线哈希才换目录项落位，`.bak` 随之消失；无可用 `.bak` 或哈希不符则逐项报告。注册表、服务配置与启动链不在覆盖范围内，退出码 `4` 表示降级成功。
+- 正常 `restore` 在复制复核阶段只对不匹配的文件再尝试一次受管 `.bak`，仍不匹配才以 `1` 退出；默认的「校验失败即整体拒绝」防线不变。
+- 卸载与回滚成功后删除受管 `.bak`；降级成功时保留安装状态与备份目录，状态记为 `Degraded`，供事后检查。
 
 `restore` 的可靠性约束：
 
@@ -509,7 +517,7 @@ catch 类型限定为 `WebSocketException`、`CommunicationException`、`Timeout
 - 只有确实要覆盖服务目录或服务注册表项时才要求服务停止，避免无谓中断。
 - 落位走「替换目录项」（`File.Replace`），否则写入会顺着硬链接改掉驱动存储里的副本。
 - 还原后重新哈希复核，不匹配即非零退出。
-- 多出的文件默认只报告不删除，`--prune` 才删除；`--dry-run` 完全只读。
+- 多出的文件默认只报告不删除，`--prune` 才删除；受管 `.bak` 与 `1UniwillConsole.bak` 都不在删除范围；`--dry-run` 完全只读。
 - 注册表只导入服务项与 `HKLM\SOFTWARE\Uniwill`。Run 与 StartupApproved 整键导入会被系统拒绝，也可能把刻意关闭的自启项一并恢复，因此交由安装器逐值管理。
 
 T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶段标记，进程中断后可续跑或回滚。
@@ -531,7 +539,7 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 2. 注销新服务、启动项、快捷方式。
 3. 停修补后的 UniwillService。
 4. 校验 T0：文件数量、路径、大小、SHA-256、服务配置、INF/CAT 与目标设备一致性。
-5. T0 有效则整体还原；无效则退化为 T1 单文件还原并报告降级。
+5. T0 有效则整体还原；T0 缺失或校验失败时调用 `restore --degraded`，用受管 `.bak` 还原厂商二进制并输出 `restored: DEGRADED — 服务配置与设备状态未完整恢复（仅还原 N 个二进制；注册表/服务配置/启动链未恢复）`；安装状态记 `Degraded` 与 `uninstalled-degraded`，保留状态与备份目录供检查。
 6. 重启服务并检查事件日志。
 7. 重新启用原 NSS 启动任务，拉起原服务。
 8. 写最终状态日志，清理临时文件。
@@ -608,5 +616,6 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P3.2.5 完成：`batteryMode` 只写模式并保留存档上限；Core 删除预设档额外写与二次校验；电池页显示「存档」值并保留自定义记忆；p3 恢复顺序为 Custom → 原存档上限 → 原模式；门禁 58 项全 PASS。
 - P3.3 完成：新增版本化状态文件（`%ProgramData%\NUCFix\desired.json`，`--state` 可覆盖，原子替换、损坏/未知版本按空状态）与回放状态机；只保存三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`，电池与基准不进入；连接稳定 30 秒且旧控制台退出后经单写者队列回放，先读 live、相等跳过，失败按 1/3 秒退避最多 3 次，断连续跑且已完成项不重复；快照增加 `restore`，监控页只展示；Core 自检 156、UI 自检 173、p3 73 全 PASS。
 - P3.3 验收通过（`tools/p3/p3.ps1`，提权，73 项全 PASS）：所有 Core 带独立 `--state`；预置 `profile` 后 20 秒内无写、稳定 30 秒后应用且 attempts=1；两次服务断开重置计时，恢复前不写；回放中强杀服务后只继续剩余项、已完成项 attempts 不变且不循环；基准开启时每项 3 次后 `partial`；UI 开关不重复恢复；结束还原基线、`UniwillService` 运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
-- P4 完成：新增 `src/NUCFix.Installer` 事务化安装器；预检检查 Windows 构建、ACPI 设备、`UniwillService` 路径/扩展驱动 1.0.3.11/原始哈希、待重启与旧控制台；T0 快照、阶段状态文件、`File.Replace` 落位补丁、安装载荷与开始菜单快捷方式、注册 `NUCFixCore`（LocalSystem/自动/带引号 ImagePath）、备份并删除 `NssStartupGuard` Run 值、检测原 NSS `NucSoftwareStudioStartupTask`（启用时写为 1，卸载恢复原 State）、启动修补服务与 Core、UI/管道/事件日志验证；失败按阶段自动回滚。卸载按 T0 还原并恢复两条 NSS 启动链。安装器自检 23 项，p4 门禁 36 项全 PASS。
-- P4 验收通过（`tools/p4/p4.ps1`，提权，36 项全 PASS）：九个阶段逐一注入失败均回到门禁 T0，无服务/目录/状态/启动项残留；模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备时安装写为 1、卸载恢复 2；完整安装后服务自动启动、Core 管道绑定厂商 PID、UI 可读、`NUCFixCore` 重启后自行重连；卸载后门禁 T0 verify match、原厂哈希、NSS Run/Approved 与原生任务状态恢复、无服务/文件/进程残留；全程无新增 `UniwillService` 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P4 完成：新增 `src/NUCFix.Installer` 事务化安装器；预检检查 Windows 构建、ACPI 设备、`UniwillService` 路径/扩展驱动 1.0.3.11/原始哈希、待重启与旧控制台；T0 快照、阶段状态文件、复制受管 `.bak` 后 `File.Replace` 落位补丁、安装载荷与开始菜单快捷方式、注册 `NUCFixCore`（LocalSystem/自动/带引号 ImagePath）、备份并删除 `NssStartupGuard` Run 值、检测原 NSS `NucSoftwareStudioStartupTask`（启用时写为 1，卸载恢复原 State）、启动修补服务与 Core、UI/管道/事件日志验证；失败按阶段自动回滚，T0 失效时降级到受管 `.bak`。卸载按 T0 还原并恢复两条 NSS 启动链。安装器自检 32 项，p4 门禁 73 项全 PASS。
+- P4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：九个阶段逐一注入失败均回到门禁 T0，无服务/目录/状态/启动项残留；落位夹具验证受管 `.bak` 的创建、复用与拒绝覆盖外来备份；模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备时安装写为 1、卸载恢复 2；完整安装后服务自动启动、Core 管道绑定厂商 PID、UI 可读、`NUCFixCore` 重启后自行重连、`UniwillService.exe.bak` 等于原厂哈希、安装状态记录备份路径与哈希、驱动存储未变、`restore --prune --dry-run` 保留受管 `.bak` 与 `1UniwillConsole.bak`；卸载后门禁 T0 verify match、原厂哈希、NSS Run/Approved 与原生任务状态恢复、无服务/文件/进程/`.bak` 残留；T0 注入损坏后完整 restore 仍退出 2，卸载走降级路径还原二进制、输出 DEGRADED、状态记 `Degraded` 与 `uninstalled-degraded`、`.bak` 被消费；全程无新增 `UniwillService` 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P4 备份闭环修复完成：补丁落位（Patcher `patch`/`place`、安装器 `PatchVendor`）在目标为原厂字节时创建同目录 `<名>.bak`，受管备份按「基名 + 原厂哈希」被 verify/`--prune` 识别并豁免；`restore --degraded` 只消费受管 `.bak` 做点对点还原并返回退出码 4，正常 restore 复核不匹配时只对这些文件再尝试一次 `.bak`；安装器卸载/回滚在 T0 缺失或损坏时自动走降级路径并记录 `Degraded`；快照 manifest 增加 NSS 包身份块（`Installed`/`PackageFullName`/`Version`/`Publisher`/`PackageRoot`/`EntryPoint`/`Healthy`/`BinaryBackedUp=false`/`BackupScope`），`detect` 与预检输出包状态，restore/卸载报告 NSS 边界声明。`tools/e2e/e2e.ps1` 断言 `.bak` 创建、驱动存储不变、verify/prune 豁免与还原后清理。

@@ -64,6 +64,34 @@ public sealed class StartupEntry
     public string ApprovedHex { get; set; }
 }
 
+/// NSS 主程序是 WindowsApps MSIX 包，二进制不在备份范围内；这里只记录身份与边界。
+public sealed class NssInfo
+{
+    public string PackageName { get; set; }
+    public string PackageFullName { get; set; }
+    public string Version { get; set; }
+    public string Publisher { get; set; }
+    public string PackageRoot { get; set; }
+    public string EntryPoint { get; set; }
+    public bool Installed { get; set; }
+    public bool Healthy { get; set; }
+    public string HealthNote { get; set; }
+    public bool BinaryBackedUp { get; set; }
+    public string BackupScope { get; set; }
+
+    public NssInfo()
+    {
+        PackageName = "";
+        PackageFullName = "";
+        Version = "";
+        Publisher = "";
+        PackageRoot = "";
+        EntryPoint = "";
+        HealthNote = "";
+        BackupScope = "";
+    }
+}
+
 /// 启动项采集范围：只记本项目会改动的开机自启值，第三方自启不进基线也不参与还原。
 /// 采集、校验与 .reg 过滤共用这一个判定，避免三处口径分叉。
 public static class StartupScope
@@ -96,10 +124,11 @@ public sealed class Manifest
     public List<RegistryExport> Registry { get; set; }
     public List<DriverExport> Drivers { get; set; }
     public List<StartupEntry> Startup { get; set; }
+    public NssInfo Nss { get; set; }
 
     public Manifest()
     {
-        Schema = 2;
+        Schema = 3;
         Complete = true;
         IncompleteReasons = new List<string>();
         Files = new List<FileEntry>();

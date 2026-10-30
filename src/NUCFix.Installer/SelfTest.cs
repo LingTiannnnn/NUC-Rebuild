@@ -18,6 +18,8 @@ namespace NUCFix.Installer
             StartupHexRoundtrip();
             NssTaskDetectionLogic();
             RollbackStageOrder();
+            PlacementLogic();
+            NssPackageMessages();
             PayloadPresence();
 
             Console.WriteLine(_failures == 0 ? "installer selftest: PASS" : "installer selftest: FAIL (" + _failures + ")");
@@ -59,6 +61,10 @@ namespace NUCFix.Installer
                 state.BackupDir = @"C:\ProgramData\NUCFix\backups\install-test";
                 state.ManifestPath = Path.Combine(state.BackupDir, "manifest.json");
                 state.PatchedSha256 = "abc";
+                state.BackupPath = @"C:\Windows\System32\UniwillService\UniwillService.exe.bak";
+                state.BackupSha256 = "def";
+                state.Degraded = true;
+                state.DegradedReason = "T0 baseline unusable";
                 state.VendorPid = "1234";
                 state.VendorWasRunning = true;
                 state.NssRunPresent = true;
@@ -87,6 +93,9 @@ namespace NUCFix.Installer
                     && loaded.NssApprovedHex == "020000000000000000000000"
                     && loaded.NssTaskPackageInstalled && loaded.NssTaskFound
                     && loaded.NssTaskStatePresent && loaded.NssTaskState == 2
+                    && loaded.BackupPath.EndsWith("UniwillService.exe.bak", StringComparison.OrdinalIgnoreCase)
+                    && loaded.BackupSha256 == "def" && loaded.Degraded
+                    && loaded.DegradedReason == "T0 baseline unusable"
                     && loaded.ShortcutCreated,
                     "state: roundtrip keeps fields");
 
@@ -156,6 +165,84 @@ namespace NUCFix.Installer
             Check(Installer.Reached("installed", "startup"), "rollback: installed includes startup");
             Check(!Installer.Reached("vendor-stopped", "files"), "rollback: stopped service is before files");
             Check(!Installer.Reached("rollback-failed", "patched"), "rollback: unknown stage is not reached");
+        }
+
+        private static void PlacementLogic()
+        {
+            string directory = NewTempDirectory("placement");
+            try
+            {
+                string target = Path.Combine(directory, "target.bin");
+                string staged = Path.Combine(directory, "staged.bin");
+                File.WriteAllText(target, "ORIGINAL");
+                File.WriteAllText(staged, "PATCHED");
+                string originalHash = FilePlacement.Sha256(target);
+                string bak = FilePlacement.BackupPathFor(target);
+
+                PlacementResult first = FilePlacement.Replace(staged, target, originalHash, true, false);
+                Check(first.BackupCreated && File.Exists(bak)
+                    && FilePlacement.SameHash(FilePlacement.Sha256(bak), originalHash),
+                    "placement: creates the managed .bak with the original bytes");
+                Check(File.ReadAllText(target) == "PATCHED",
+                    "placement: the target becomes the staged file");
+
+                File.WriteAllText(staged, "PATCHED-2");
+                PlacementResult second = FilePlacement.Replace(staged, target, originalHash, true, false);
+                Check(second.BackupReused && !second.BackupCreated,
+                    "placement: reuses an existing managed .bak");
+                Check(File.ReadAllText(bak) == "ORIGINAL",
+                    "placement: keeps the managed .bak bytes on a repeated placement");
+
+                string foreign = Path.Combine(directory, "foreign.bin");
+                File.WriteAllText(foreign, "ORIGINAL");
+                File.WriteAllText(FilePlacement.BackupPathFor(foreign), "FOREIGN");
+                File.WriteAllText(staged, "PATCHED-3");
+                string foreignHash = FilePlacement.Sha256(foreign);
+                bool refused = false;
+                try
+                {
+                    FilePlacement.Replace(staged, foreign, foreignHash, true, false);
+                }
+                catch (InvalidOperationException)
+                {
+                    refused = true;
+                }
+                Check(refused && File.ReadAllText(FilePlacement.BackupPathFor(foreign)) == "FOREIGN",
+                    "placement: refuses to overwrite a foreign .bak");
+
+                string consume = Path.Combine(directory, "consume.bin");
+                File.WriteAllText(consume, "PATCHED");
+                File.WriteAllText(FilePlacement.BackupPathFor(consume), "ORIGINAL");
+                FilePlacement.ConsumeBackup(FilePlacement.BackupPathFor(consume), consume);
+                Check(File.ReadAllText(consume) == "ORIGINAL"
+                    && !File.Exists(FilePlacement.BackupPathFor(consume)),
+                    "placement: a degraded restore consumes the .bak");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void NssPackageMessages()
+        {
+            NssPackageInfo missing = new NssPackageInfo();
+            missing.Installed = false;
+            string missingLine = NssPackage.BoundaryLine(missing);
+            Check(missingLine.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0
+                && missingLine.IndexOf("not covered by the backup", StringComparison.OrdinalIgnoreCase) >= 0,
+                "nss package: a missing package reports the backup boundary");
+            Check(NssPackage.Describe(missing).IndexOf("reinstall the package", StringComparison.OrdinalIgnoreCase) >= 0,
+                "nss package: the preflight note tells the user to reinstall");
+
+            NssPackageInfo present = new NssPackageInfo();
+            present.Installed = true;
+            present.Healthy = true;
+            present.Version = "1.44.25758.0";
+            string presentLine = NssPackage.BoundaryLine(present);
+            Check(presentLine.IndexOf("1.44.25758.0", StringComparison.Ordinal) >= 0
+                && presentLine.IndexOf("does not recover", StringComparison.OrdinalIgnoreCase) >= 0,
+                "nss package: an installed package reports the boundary with its version");
         }
 
         private static void PayloadPresence()

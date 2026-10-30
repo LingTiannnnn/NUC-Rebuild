@@ -9,9 +9,15 @@ internal static class RestoreCommand
 {
     private const string ServiceName = "UniwillService";
 
-    public static int Run(string manifestPath, bool dryRun, bool prune, bool stopService, bool startService)
+    public static int Run(string manifestPath, bool dryRun, bool prune, bool stopService, bool startService,
+        bool degraded, string target, string originalSha256)
     {
-        if (!File.Exists(manifestPath))
+        if (degraded)
+        {
+            return RunDegraded(manifestPath, target, originalSha256, dryRun, prune, stopService, startService);
+        }
+
+        if (manifestPath == null || !File.Exists(manifestPath))
         {
             Console.WriteLine("manifest not found: " + manifestPath);
             return 2;
@@ -20,9 +26,7 @@ internal static class RestoreCommand
         Manifest m;
         try
         {
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = int.MaxValue;
-            m = serializer.Deserialize<Manifest>(File.ReadAllText(manifestPath, Encoding.UTF8));
+            m = LoadManifest(manifestPath);
         }
         catch (Exception ex)
         {
@@ -34,6 +38,7 @@ internal static class RestoreCommand
         Console.WriteLine("restore from " + Path.GetFullPath(manifestPath));
         Console.WriteLine("captured at  " + m.CapturedAt);
         Console.WriteLine("mode         : " + (dryRun ? "dry run" : "apply"));
+        PrintNssBoundary(m);
 
         if (m.Files == null || m.Files.Count == 0)
         {
@@ -93,7 +98,18 @@ internal static class RestoreCommand
             return 0;
         }
 
-        int mismatches = VerifyAfter(m);
+        List<FileEntry> failed;
+        int mismatches = VerifyAfter(m, out failed);
+        if (mismatches > 0)
+        {
+            int repaired = RepairFromManagedBackups(failed, dryRun);
+            mismatches -= repaired;
+            if (repaired > 0)
+            {
+                Console.WriteLine("recovered : " + repaired + " file(s) from the managed .bak");
+            }
+        }
+
         if (mismatches > 0)
         {
             Console.WriteLine("result       : restored with " + mismatches + " mismatch(es)");
@@ -111,6 +127,289 @@ internal static class RestoreCommand
 
         Console.WriteLine("result       : restored and verified");
         return 0;
+    }
+
+    private static Manifest LoadManifest(string path)
+    {
+        JavaScriptSerializer serializer = new JavaScriptSerializer();
+        serializer.MaxJsonLength = int.MaxValue;
+        return serializer.Deserialize<Manifest>(File.ReadAllText(path, Encoding.UTF8));
+    }
+
+    private static void PrintNssBoundary(Manifest m)
+    {
+        NssInfo nss = m.Nss;
+        if (nss == null)
+        {
+            Console.WriteLine("nss          : not recorded; NSS binaries are never backed up");
+            return;
+        }
+        if (!nss.Installed)
+        {
+            Console.WriteLine("nss          : " + nss.PackageName
+                + " is not installed; the NSS program is not covered by the backup and must be reinstalled");
+            return;
+        }
+        Console.WriteLine("nss          : " + nss.PackageName + " " + nss.Version
+            + " is not backed up (WindowsApps package); this restore does not recover the NSS program itself");
+    }
+
+    private static int RunDegraded(string manifestPath, string target, string originalSha256,
+        bool dryRun, bool prune, bool stopService, bool startService)
+    {
+        List<FileEntry> targets = new List<FileEntry>();
+        Manifest m = null;
+
+        if (manifestPath != null && File.Exists(manifestPath))
+        {
+            try
+            {
+                m = LoadManifest(manifestPath);
+            }
+            catch (Exception ex)
+            {
+                if (string.IsNullOrEmpty(target))
+                {
+                    Console.WriteLine("manifest unreadable: " + ex.GetType().Name + " " + ex.Message);
+                    return 2;
+                }
+                Console.WriteLine("manifest unreadable, continuing with --target: " + ex.GetType().Name + " " + ex.Message);
+                m = null;
+            }
+            if (m != null && m.Files != null)
+            {
+                foreach (FileEntry entry in m.Files)
+                {
+                    AddTarget(targets, entry.Path, entry.Sha256);
+                }
+            }
+        }
+
+        if (!string.IsNullOrEmpty(target))
+        {
+            if (string.IsNullOrEmpty(originalSha256))
+            {
+                Console.WriteLine("refused      : --target needs --original-sha256");
+                return 2;
+            }
+            AddTarget(targets, target, originalSha256);
+        }
+
+        if (targets.Count == 0)
+        {
+            Console.WriteLine("refused      : degraded restore needs a readable manifest or --target");
+            return 2;
+        }
+
+        Console.WriteLine("restore from : managed .bak only" + (m == null ? " (no manifest)" : " (" + Path.GetFullPath(manifestPath) + ")"));
+        Console.WriteLine("mode         : degraded (T1 .bak only)");
+        if (prune)
+        {
+            Console.WriteLine("prune        : ignored in degraded mode");
+        }
+        if (m != null)
+        {
+            PrintNssBoundary(m);
+        }
+        else
+        {
+            Console.WriteLine("nss          : not recorded; NSS binaries are never backed up");
+        }
+
+        if (!dryRun && !IsAdministrator())
+        {
+            Console.WriteLine("refused      : restore needs elevation, run from an administrator shell");
+            return 2;
+        }
+
+        bool running = IsServiceRunning();
+        bool touchesService = TouchesServiceTargets(targets);
+        Console.WriteLine("service      : " + (running ? "running" : "not running"));
+
+        if (touchesService && running && !stopService)
+        {
+            Console.WriteLine("refused      : service is running, pass --stop-service or stop it first");
+            return 2;
+        }
+
+        if (touchesService && running && stopService && !dryRun)
+        {
+            if (!StopService())
+            {
+                Console.WriteLine("refused      : service did not stop");
+                return 2;
+            }
+        }
+
+        int restored = 0;
+        int already = 0;
+        int skipped = 0;
+        int failed = 0;
+
+        foreach (FileEntry entry in targets)
+        {
+            string bak = FilePlacement.BackupPathFor(entry.Path);
+            if (!File.Exists(bak))
+            {
+                Console.WriteLine("bak --    : missing " + bak);
+                skipped++;
+                continue;
+            }
+
+            if (!FilePlacement.SameHash(FilePlacement.Sha256(bak), entry.Sha256))
+            {
+                Console.WriteLine("bak ~     : corrupt or foreign " + bak);
+                skipped++;
+                continue;
+            }
+
+            bool liveMatches = File.Exists(entry.Path) &&
+                FilePlacement.SameHash(FilePlacement.Sha256(entry.Path), entry.Sha256);
+            if (liveMatches)
+            {
+                Console.WriteLine("bak ok    : live already matches " + entry.Path);
+                already++;
+                continue;
+            }
+
+            if (dryRun)
+            {
+                Console.WriteLine("would restore: " + entry.Path + " from " + bak);
+                restored++;
+                continue;
+            }
+
+            try
+            {
+                FilePlacement.ConsumeBackup(bak, entry.Path);
+                if (FilePlacement.SameHash(FilePlacement.Sha256(entry.Path), entry.Sha256))
+                {
+                    Console.WriteLine("restored  : " + entry.Path + " (from " + bak + ")");
+                    restored++;
+                }
+                else
+                {
+                    Console.WriteLine("failed    : hash mismatch after restore " + entry.Path);
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("failed    : " + entry.Path + " " + ex.GetType().Name + " " + ex.Message);
+                failed++;
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("files        : " + restored + " restored from .bak, " + already + " already original, "
+            + skipped + " skipped");
+
+        if (restored + already == 0)
+        {
+            Console.WriteLine("refused      : no usable .bak found");
+            return 2;
+        }
+
+        if (dryRun)
+        {
+            Console.WriteLine("result       : dry run, nothing written");
+            return 0;
+        }
+
+        if (failed > 0)
+        {
+            Console.WriteLine("result       : degraded restore failed (" + failed + " file(s))");
+            return 1;
+        }
+
+        if (startService)
+        {
+            if (!StartService())
+            {
+                Console.WriteLine("result       : degraded restore done, but service did not start");
+                return 1;
+            }
+        }
+
+        Console.WriteLine("restored: DEGRADED — 服务配置与设备状态未完整恢复（仅还原 " + restored
+            + " 个二进制；注册表/服务配置/启动链未恢复）");
+        return 4;
+    }
+
+    private static void AddTarget(List<FileEntry> targets, string path, string sha256)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(sha256))
+        {
+            return;
+        }
+        foreach (FileEntry entry in targets)
+        {
+            if (string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        FileEntry added = new FileEntry();
+        added.Path = path;
+        added.Sha256 = sha256;
+        targets.Add(added);
+    }
+
+    private static bool TouchesServiceTargets(List<FileEntry> targets)
+    {
+        foreach (FileEntry entry in targets)
+        {
+            if (entry.Path != null &&
+                entry.Path.StartsWith(Native.ServiceDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int RepairFromManagedBackups(List<FileEntry> failed, bool dryRun)
+    {
+        int repaired = 0;
+        foreach (FileEntry entry in failed)
+        {
+            string bak = FilePlacement.BackupPathFor(entry.Path);
+            if (!File.Exists(bak))
+            {
+                continue;
+            }
+            if (!FilePlacement.IsManagedBackup(bak, entry.Path, entry.Sha256))
+            {
+                Console.WriteLine("bak ~     : not a managed backup " + bak);
+                continue;
+            }
+
+            if (dryRun)
+            {
+                Console.WriteLine("would recover: " + entry.Path + " from " + bak);
+                repaired++;
+                continue;
+            }
+
+            try
+            {
+                FilePlacement.ConsumeBackup(bak, entry.Path);
+                if (FilePlacement.SameHash(FilePlacement.Sha256(entry.Path), entry.Sha256))
+                {
+                    Console.WriteLine("recovered : " + entry.Path + " (from " + bak + ")");
+                    repaired++;
+                }
+                else
+                {
+                    Console.WriteLine("recovered !: " + entry.Path + " still mismatched");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("recovered !: " + entry.Path + " " + ex.GetType().Name + " " + ex.Message);
+            }
+        }
+        return repaired;
     }
 
     private static int ValidateBackups(Manifest m, string baseDir)
@@ -351,11 +650,11 @@ internal static class RestoreCommand
 
     private static int PruneExtras(Manifest m, bool dryRun)
     {
-        HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (FileEntry entry in m.Files)
         {
-            known.Add(entry.Path);
+            known[entry.Path] = entry.Sha256;
             string dir = Path.GetDirectoryName(entry.Path);
             if (!string.IsNullOrEmpty(dir))
             {
@@ -373,8 +672,14 @@ internal static class RestoreCommand
 
             foreach (string file in Directory.GetFiles(dir))
             {
-                if (known.Contains(file))
+                if (known.ContainsKey(file))
                 {
+                    continue;
+                }
+
+                if (IsManagedBackup(file, known))
+                {
+                    Console.WriteLine("prune --  : kept managed .bak " + file);
                     continue;
                 }
 
@@ -400,14 +705,31 @@ internal static class RestoreCommand
         return removed;
     }
 
-    private static int VerifyAfter(Manifest m)
+    private static bool IsManagedBackup(string file, Dictionary<string, string> known)
     {
+        if (!file.EndsWith(FilePlacement.BackupSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        string stem = file.Substring(0, file.Length - FilePlacement.BackupSuffix.Length);
+        string sha;
+        if (!known.TryGetValue(stem, out sha))
+        {
+            return false;
+        }
+        return FilePlacement.IsManagedBackup(file, stem, sha);
+    }
+
+    private static int VerifyAfter(Manifest m, out List<FileEntry> failed)
+    {
+        failed = new List<FileEntry>();
         int mismatches = 0;
         foreach (FileEntry entry in m.Files)
         {
             if (!File.Exists(entry.Path))
             {
                 Console.WriteLine("verify -- : missing " + entry.Path);
+                failed.Add(entry);
                 mismatches++;
                 continue;
             }
@@ -415,6 +737,7 @@ internal static class RestoreCommand
             if (Native.Sha256(entry.Path) != entry.Sha256)
             {
                 Console.WriteLine("verify ~  : hash mismatch " + entry.Path);
+                failed.Add(entry);
                 mismatches++;
             }
         }

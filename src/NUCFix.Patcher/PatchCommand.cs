@@ -32,25 +32,45 @@ internal static class PatchCommand
         typeof(ObjectDisposedException)
     };
 
-    public static int Rewrite(string input, string output)
+    public static int Rewrite(string input, string output, string originalSha256)
     {
         AssemblyDefinition asm = AssemblyDefinition.ReadAssembly(input, new ReaderParameters { ReadSymbols = false });
         string temp = output + ".tmp";
         asm.Write(temp, new WriterParameters { WriteSymbols = false });
-        if (File.Exists(output))
+
+        bool managedBackup = !string.IsNullOrEmpty(originalSha256);
+        PlacementResult placement;
+        try
         {
-            File.Replace(temp, output, null);
+            placement = FilePlacement.Replace(temp, output, originalSha256, managedBackup, false);
         }
-        else
+        catch (Exception ex)
         {
-            File.Move(temp, output);
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            Console.WriteLine("refused   : " + ex.Message);
+            return 2;
         }
+
         Console.WriteLine("rewrite   : " + Path.GetFullPath(output));
         Console.WriteLine("sha256    : " + Native.Sha256(output));
+        if (placement.BackupCreated)
+        {
+            Console.WriteLine("backup    : " + placement.BackupPath + " sha256 " + placement.BackupSha256);
+        }
+        else if (placement.BackupReused)
+        {
+            Console.WriteLine("backup    : kept existing " + placement.BackupPath);
+        }
         return 0;
     }
 
-    public static int Run(string input, string output, string specPath)
+    public static PatchSpec ReadSpec(string path)
+    {
+        JavaScriptSerializer serializer = new JavaScriptSerializer();
+        return serializer.Deserialize<PatchSpec>(File.ReadAllText(path, Encoding.UTF8));
+    }
+
+    public static int Run(string input, string output, string specPath, bool noBackup)
     {
         if (!File.Exists(input))
         {
@@ -62,6 +82,7 @@ internal static class PatchCommand
         HashSet<string> targets = new HashSet<string>(DefaultTargets, StringComparer.Ordinal);
         Type[] catchTypes = DefaultCatches;
         int expectedSites = 0;
+        PatchSpec spec = null;
 
         if (specPath != null)
         {
@@ -71,8 +92,7 @@ internal static class PatchCommand
                 return 2;
             }
 
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            PatchSpec spec = serializer.Deserialize<PatchSpec>(File.ReadAllText(specPath, Encoding.UTF8));
+            spec = ReadSpec(specPath);
 
             if (!string.Equals(spec.OriginalSha256, inputHash, StringComparison.OrdinalIgnoreCase))
             {
@@ -188,18 +208,35 @@ internal static class PatchCommand
             return 2;
         }
 
-        if (File.Exists(output))
+        bool managedBackup = spec != null && !noBackup;
+        PlacementResult placement;
+        try
         {
-            File.Replace(temp, output, null);
+            placement = FilePlacement.Replace(temp, output, spec == null ? null : spec.OriginalSha256,
+                managedBackup, false);
         }
-        else
+        catch (Exception ex)
         {
-            File.Move(temp, output);
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            Console.WriteLine("refused   : " + ex.Message);
+            return 2;
         }
 
         Console.WriteLine();
         Console.WriteLine("methods   : " + methodsPatched + " patched, " + methodsSkipped + " already guarded");
         Console.WriteLine("sites     : " + sitesPatched);
+        if (placement.BackupCreated)
+        {
+            Console.WriteLine("backup    : " + placement.BackupPath + " sha256 " + placement.BackupSha256);
+        }
+        else if (placement.BackupReused)
+        {
+            Console.WriteLine("backup    : kept existing " + placement.BackupPath);
+        }
+        else if (managedBackup)
+        {
+            Console.WriteLine("backup    : skipped (" + placement.Note + ")");
+        }
         Console.WriteLine("output    : " + Path.GetFullPath(output));
         Console.WriteLine("sha256    : " + Native.Sha256(output));
         return 0;

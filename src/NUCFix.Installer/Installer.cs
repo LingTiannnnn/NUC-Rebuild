@@ -188,16 +188,15 @@ namespace NUCFix.Installer
             {
                 state.Stage = "uninstalling";
                 SaveState(state, options);
+                InstallerLog.Write(NssPackage.BoundaryLine(NssPackage.Detect()));
 
                 StopNewProcesses();
                 if (ServiceControl.Exists(CoreService)) ServiceControl.Delete(CoreService);
                 StopVendor();
 
-                if (!File.Exists(state.ManifestPath))
-                    throw new FileNotFoundException("backup manifest is missing", state.ManifestPath);
-                ProcessResult restore = PatcherRunner.Restore(options.PayloadDir, state.ManifestPath, 180000);
-                if (restore.ExitCode != 0)
-                    throw new InvalidOperationException("patcher restore failed: " + restore.Output);
+                string restoreError;
+                if (!RestoreVendorBinary(options, state, out restoreError))
+                    throw new InvalidOperationException("restore failed: " + restoreError);
 
                 DeleteInstallDirectory(state.InstallDir);
                 Shortcut.Delete(state.ShortcutPath);
@@ -208,7 +207,17 @@ namespace NUCFix.Installer
                     throw new InvalidOperationException("NSS native startup task did not restore");
 
                 if (state.VendorWasRunning) StartVendorAfterRestore();
-                VerifyUninstall(options, state, startedLocal);
+                VerifyUninstall(options, state, startedLocal, state.Degraded);
+
+                if (state.Degraded)
+                {
+                    state.Stage = "uninstalled-degraded";
+                    state.FinishedUtc = UtcNow();
+                    SaveState(state, options);
+                    InstallerLog.Write("uninstalled (DEGRADED): service configuration and device state "
+                        + "were not fully restored; installer state and backups are kept for inspection");
+                    return 0;
+                }
 
                 InstallStateStore.Delete(options.StatePath);
                 DeleteDirectory(state.BackupDir);
@@ -244,6 +253,7 @@ namespace NUCFix.Installer
         {
             StartupBackup guard = RegistryStartup.Capture();
             NssTaskBackup task = NssStartupTask.Detect();
+            NssPackageInfo package = NssPackage.Detect();
 
             Dictionary<string, object> result = new Dictionary<string, object>();
             result["nssGuardPresent"] = guard.RunPresent;
@@ -255,6 +265,13 @@ namespace NUCFix.Installer
             result["nssTaskState"] = task.State;
             result["nssTaskStateText"] = NssStartupTask.StateText(task.State, task.StatePresent);
             result["nssTaskDisabled"] = NssStartupTask.IsDisabled();
+            result["nssPackageName"] = package.PackageName;
+            result["nssPackageInstalled"] = package.Installed;
+            result["nssPackageFullName"] = package.FullName;
+            result["nssPackageVersion"] = package.Version;
+            result["nssPackageHealthy"] = package.Healthy;
+            result["nssBinaryBackedUp"] = false;
+            result["nssPackageBoundary"] = NssPackage.BoundaryLine(package);
             Console.WriteLine(new JavaScriptSerializer().Serialize(result));
             return 0;
         }
@@ -273,6 +290,17 @@ namespace NUCFix.Installer
         private static void Snapshot(InstallerOptions options, InstallerState state)
         {
             DeleteDirectory(state.BackupDir);
+
+            // a stale managed .bak must not enter T0: it is a T1 artifact created after the
+            // snapshot, and capturing it would make the post-uninstall verify expect it back
+            string original = PatcherRunner.LoadSpec(options.SpecPath).OriginalSha256;
+            string keptReason;
+            FilePlacement.TryDeleteManagedBackup(VendorBinary, original, out keptReason);
+            if (!string.IsNullOrEmpty(keptReason))
+            {
+                InstallerLog.Write("snapshot: " + keptReason);
+            }
+
             ProcessResult result = PatcherRunner.Snapshot(options.PayloadDir, state.BackupDir, 180000);
             if (result.ExitCode != 0)
                 throw new InvalidOperationException("snapshot failed: " + result.Output);
@@ -322,16 +350,91 @@ namespace NUCFix.Installer
                 if (Hashing.Equals(stagedHash, original))
                     throw new InvalidOperationException("patched binary is unchanged");
 
-                File.Replace(staged, live, null, true);
+                PlacementResult placement;
+                try
+                {
+                    placement = FilePlacement.Replace(staged, live, original, true, true);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException("managed backup or placement refused: " + ex.Message);
+                }
+                if (!placement.BackupCreated && !placement.BackupReused)
+                    throw new InvalidOperationException(
+                        "no managed .bak was created for " + live + " (" + placement.Note + ")");
+
                 string liveHash = Hashing.Sha256(live);
                 if (!Hashing.Equals(liveHash, stagedHash))
                     throw new InvalidOperationException("live binary does not match the staged patch");
 
                 state.PatchedSha256 = liveHash;
+                state.BackupPath = placement.BackupPath;
+                state.BackupSha256 = placement.BackupSha256;
+                InstallerLog.Write("backup: " + (placement.BackupCreated ? "created " : "kept ")
+                    + placement.BackupPath + " sha256 " + placement.BackupSha256);
             }
             finally
             {
                 DeleteDirectory(stagingDir);
+            }
+        }
+
+        /// 先按 T0 整体还原；T0 缺失或还原失败时退到显式降级路径，只换 .bak 里的原厂二进制。
+        private static bool RestoreVendorBinary(InstallerOptions options, InstallerState state, out string error)
+        {
+            error = "";
+            string original = PatcherRunner.LoadSpec(options.SpecPath).OriginalSha256;
+
+            if (File.Exists(state.ManifestPath))
+            {
+                ProcessResult restore = PatcherRunner.Restore(options.PayloadDir, state.ManifestPath, 180000);
+                if (restore.ExitCode == 0)
+                {
+                    CleanupManagedBackup(original);
+                    return true;
+                }
+                error = "patcher restore exit " + restore.ExitCode + ": " + restore.Output;
+            }
+            else
+            {
+                error = "backup manifest is missing: " + state.ManifestPath;
+            }
+
+            InstallerLog.Write("restore: " + error);
+            InstallerLog.Write("restore: trying the managed .bak path (degraded)");
+            ProcessResult degraded = PatcherRunner.RestoreDegraded(options.PayloadDir, state.ManifestPath,
+                VendorBinary, original, 180000);
+            LogOutput("degraded", degraded.Output);
+            if (degraded.ExitCode != 4)
+            {
+                error = error + "; degraded restore exit " + degraded.ExitCode;
+                return false;
+            }
+
+            state.Degraded = true;
+            state.DegradedReason = "T0 baseline unusable; only the vendor binary was restored from its managed .bak";
+            InstallerLog.Write("restore: DEGRADED — service configuration and device state were not restored");
+            CleanupManagedBackup(original);
+            return true;
+        }
+
+        private static void CleanupManagedBackup(string originalSha256)
+        {
+            string keptReason;
+            FilePlacement.TryDeleteManagedBackup(VendorBinary, originalSha256, out keptReason);
+            if (!string.IsNullOrEmpty(keptReason))
+            {
+                InstallerLog.Write("backup: " + keptReason);
+            }
+        }
+
+        private static void LogOutput(string prefix, string output)
+        {
+            if (string.IsNullOrEmpty(output)) return;
+            string[] lines = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string line in lines)
+            {
+                InstallerLog.Write(prefix + ": " + line.Trim());
             }
         }
 
@@ -468,13 +571,23 @@ namespace NUCFix.Installer
             Preflight.RequireDeviceOk();
         }
 
-        private static void VerifyUninstall(InstallerOptions options, InstallerState state, DateTime startedLocal)
+        private static void VerifyUninstall(InstallerOptions options, InstallerState state, DateTime startedLocal,
+            bool degraded)
         {
-            if (!File.Exists(state.ManifestPath))
-                throw new FileNotFoundException("backup manifest is missing", state.ManifestPath);
-            ProcessResult verify = PatcherRunner.Verify(options.PayloadDir, state.ManifestPath, 180000);
-            if (verify.ExitCode != 0)
-                throw new InvalidOperationException("baseline verify failed: " + verify.Output);
+            if (!degraded)
+            {
+                if (!File.Exists(state.ManifestPath))
+                    throw new FileNotFoundException("backup manifest is missing", state.ManifestPath);
+                ProcessResult verify = PatcherRunner.Verify(options.PayloadDir, state.ManifestPath, 180000);
+                if (verify.ExitCode != 0)
+                    throw new InvalidOperationException("baseline verify failed: " + verify.Output);
+            }
+            else
+            {
+                string original = PatcherRunner.LoadSpec(options.SpecPath).OriginalSha256;
+                if (!File.Exists(VendorBinary) || !Hashing.Equals(Hashing.Sha256(VendorBinary), original))
+                    throw new InvalidOperationException("degraded uninstall did not restore the vendor binary");
+            }
 
             if (!RegistryStartup.Matches(BuildStartupBackup(state)))
                 throw new InvalidOperationException("NssStartupGuard startup values do not match");
@@ -506,6 +619,7 @@ namespace NUCFix.Installer
         {
             string failedStage = state.Stage ?? "";
             InstallerLog.Write("rollback: stage=" + failedStage + " reason=" + reason);
+            InstallerLog.Write(NssPackage.BoundaryLine(NssPackage.Detect()));
             state.LastError = reason;
             TrySaveState(state, options);
 
@@ -535,17 +649,15 @@ namespace NUCFix.Installer
 
                     if (Reached(failedStage, "patched"))
                     {
-                        if (!File.Exists(state.ManifestPath))
-                            throw new FileNotFoundException("backup manifest is missing", state.ManifestPath);
-                        ProcessResult restore = PatcherRunner.Restore(options.PayloadDir, state.ManifestPath, 180000);
-                        if (restore.ExitCode != 0)
-                            throw new InvalidOperationException("patcher restore failed: " + restore.Output);
+                        string restoreError;
+                        if (!RestoreVendorBinary(options, state, out restoreError))
+                            throw new InvalidOperationException("patcher restore failed: " + restoreError);
                     }
 
                     if (state.VendorWasRunning) StartVendorAfterRestore();
                 }
 
-                if (File.Exists(state.ManifestPath))
+                if (!state.Degraded && File.Exists(state.ManifestPath))
                 {
                     ProcessResult verify = PatcherRunner.Verify(options.PayloadDir, state.ManifestPath, 180000);
                     if (verify.ExitCode != 0)
@@ -560,6 +672,15 @@ namespace NUCFix.Installer
                     throw new InvalidOperationException("install directory still exists");
                 if (ProcessControl.IsRunning("NUCFix.Ui") || ProcessControl.IsRunning("NUCFix.Core"))
                     throw new InvalidOperationException("NUCFix process still running");
+
+                if (state.Degraded)
+                {
+                    state.Stage = "rollback-degraded";
+                    TrySaveState(state, options);
+                    InstallerLog.Write("rollback complete (DEGRADED): only the vendor binary was restored; "
+                        + "installer state and backups are kept for inspection");
+                    return true;
+                }
 
                 InstallStateStore.Delete(options.StatePath);
                 DeleteDirectory(state.BackupDir);

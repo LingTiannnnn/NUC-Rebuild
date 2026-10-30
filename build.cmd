@@ -23,7 +23,7 @@ if errorlevel 1 exit /b 1
   /out:"src\NUCFix.Patcher\bin\NUCFix.Patcher.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /r:System.ServiceModel.dll /r:"tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" ^
-  src\NUCFix.Patcher\*.cs
+  src\Shared\*.cs src\NUCFix.Patcher\*.cs
 if errorlevel 1 exit /b 1
 
 if exist "tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" copy /y "tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" "src\NUCFix.Patcher\bin\Mono.Cecil.dll" >nul
@@ -65,7 +65,7 @@ if not exist "src\NUCFix.Installer\bin" mkdir "src\NUCFix.Installer\bin"
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Installer\bin\NUCFix.Installer.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.Management.dll /r:System.Web.Extensions.dll ^
-  src\NUCFix.Installer\*.cs
+  src\Shared\*.cs src\NUCFix.Installer\*.cs
 if errorlevel 1 exit /b 1
 
 copy /y "src\NUCFix.Core\bin\NUCFix.Core.exe" "src\NUCFix.Installer\bin\NUCFix.Core.exe" >nul

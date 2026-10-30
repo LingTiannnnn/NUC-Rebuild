@@ -58,6 +58,7 @@ namespace NUCFix.Installer
             if (task.PackageInstalled && task.Found && task.StatePresent && task.State == 4)
                 throw new InvalidOperationException("NSS startup task is enabled by policy; disable it in Windows settings");
 
+            notes.Append(NssPackage.Describe(NssPackage.Detect()));
             CheckSecureBoot(notes);
             return notes.ToString();
         }

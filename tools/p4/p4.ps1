@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $staging = Join-Path $root 'staging'
@@ -15,10 +16,13 @@ $installDir = 'C:\Program Files\NUCFix'
 $statePath = 'C:\ProgramData\NUCFix\installer-state.json'
 $shortcut = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk'
 $live = 'C:\Windows\System32\UniwillService\UniwillService.exe'
+$managedBak = $live + '.bak'
+$driverStore = 'C:\Windows\System32\DriverStore\FileRepository\uniwillservice.inf_amd64_98f8981abf71cc43\UniwillService.exe'
 $dump = Join-Path $staging 'p4-ui.json'
 $stages = @('snapshot', 'vendor-stopped', 'patched', 'files', 'service', 'startup', 'vendor-started', 'core-started', 'verified')
 $failures = @()
 $startTime = Get-Date
+$driverHashAtStart = $null
 $nssTaskStateAtStart = $null
 $nssTaskBase = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
 
@@ -53,6 +57,20 @@ function Get-Spec {
 
 function Get-OriginalHash {
     return ([string](Get-Spec).OriginalSha256).ToUpperInvariant()
+}
+
+function Get-Hash([string]$path) {
+    if (-not (Test-Path $path)) { return '' }
+    return (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToUpperInvariant()
+}
+
+function Remove-ManagedBak {
+    if (-not (Test-Path $managedBak)) { return }
+    if ((Get-Hash $managedBak) -eq (Get-OriginalHash)) {
+        try { Remove-Item $managedBak -Force -ErrorAction Stop } catch { Write-Host ('recover: .bak: ' + $_.Exception.Message) }
+    } else {
+        Write-Host ('recover: kept .bak that does not match the original: ' + $managedBak)
+    }
 }
 
 function Get-InstallerStatus {
@@ -256,6 +274,14 @@ function Test-Clean([switch]$Report) {
         if ($Report) { Fail 'vendor binary is missing' }
         $ok = $false
     }
+    if (Test-Path $managedBak) {
+        if ($Report) { Fail ('managed .bak is still present: ' + $managedBak) }
+        $ok = $false
+    }
+    if ($script:driverHashAtStart -ne $null -and (Get-Hash $driverStore) -ne $script:driverHashAtStart) {
+        if ($Report) { Fail ('driver store copy changed: ' + (Get-Hash $driverStore)) }
+        $ok = $false
+    }
     return $ok
 }
 
@@ -309,6 +335,7 @@ function Recover-Baseline {
             Write-Host ('recover: patcher restore: ' + $_.Exception.Message)
         }
     }
+    Remove-ManagedBak
     Set-Nss $manifest
     if ($script:nssTaskStateAtStart -ne $null) {
         try { Set-NssTaskState $script:nssTaskStateAtStart } catch { Write-Host ('recover: nss task: ' + $_.Exception.Message) }
@@ -471,6 +498,9 @@ try {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'elevation required' }
     Write-Host 'elevated : True'
+    $driverHashAtStart = Get-Hash $driverStore
+    Write-Host ('driver    : ' + $driverHashAtStart + ' ' + $driverStore)
+    if ($driverHashAtStart -ne (Get-OriginalHash)) { throw ('driver store copy is not the original: ' + $driverHashAtStart) }
 
     Step 'recover any previous install'
     if (-not (Test-Path $installer) -or -not (Test-Path $patcher)) { throw 'installer or patcher is missing; run build.cmd first' }
@@ -491,6 +521,16 @@ try {
     } else {
         Fail 'NSS startup task detection did not find the installed package task'
     }
+    if ($detect.nssPackageInstalled -eq $true -and [string]$detect.nssPackageVersion -eq '1.44.25758.0' -and $detect.nssBinaryBackedUp -eq $false) {
+        Pass ('detected NSS package identity: ' + [string]$detect.nssPackageFullName + ' binaryBackedUp=' + [string]$detect.nssBinaryBackedUp)
+    } else {
+        Fail ('NSS package detection: installed=' + [string]$detect.nssPackageInstalled + ' version=' + [string]$detect.nssPackageVersion + ' backedUp=' + [string]$detect.nssBinaryBackedUp)
+    }
+    if ([string]$detect.nssPackageBoundary -match 'does not recover the NSS program itself') {
+        Pass 'detect reports the NSS backup boundary'
+    } else {
+        Fail ('detect NSS boundary: ' + [string]$detect.nssPackageBoundary)
+    }
 
     Step 'capture gate baseline'
     if (Test-Path $gateBaseline) { Remove-Item -Path $gateBaseline -Recurse -Force }
@@ -499,6 +539,51 @@ try {
     $gateInfo = Get-Content $gateManifest -Raw | ConvertFrom-Json
     if ($gateInfo.Complete -ne $true) { throw 'gate baseline snapshot is incomplete' }
     Pass 'gate baseline snapshot is complete'
+    if ($gateInfo.Nss -ne $null -and $gateInfo.Nss.Installed -eq $true -and $gateInfo.Nss.BinaryBackedUp -eq $false -and [string]$gateInfo.Nss.Version -eq '1.44.25758.0') {
+        Pass ('gate baseline records the NSS identity and backup boundary: ' + [string]$gateInfo.Nss.PackageFullName)
+    } else {
+        Fail ('gate baseline NSS block: ' + ($gateInfo.Nss | ConvertTo-Json -Compress))
+    }
+
+    Step 'managed .bak placement (fixture)'
+    $fixture = Join-Path $staging 'p4-bak-fixture'
+    if (Test-Path $fixture) { Remove-Item $fixture -Recurse -Force }
+    New-Item -ItemType Directory -Path $fixture | Out-Null
+    try {
+        $fixtureLive = Join-Path $fixture 'live.exe'
+        $fixtureStaged = Join-Path $fixture 'staged.exe'
+        $fixtureStaged2 = Join-Path $fixture 'staged2.exe'
+        $fixtureForeign = Join-Path $fixture 'foreign.exe'
+        Copy-Item $live $fixtureLive -Force
+
+        & $patcher patch --in $fixtureLive --to $fixtureStaged --spec $specPath | Out-Null
+        & $patcher place --in $fixtureStaged --to $fixtureLive --spec $specPath | Out-Null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path ($fixtureLive + '.bak')) -and (Get-Hash ($fixtureLive + '.bak')) -eq (Get-OriginalHash)) {
+            Pass 'place creates the managed .bak with the original hash'
+        } else {
+            Fail 'place did not create a correct .bak'
+        }
+
+        & $patcher patch --in ($fixtureLive + '.bak') --to $fixtureStaged2 --spec $specPath | Out-Null
+        & $patcher place --in $fixtureStaged2 --to $fixtureLive --spec $specPath | Out-Null
+        if ($LASTEXITCODE -eq 0 -and (Get-Hash ($fixtureLive + '.bak')) -eq (Get-OriginalHash)) {
+            Pass 'a repeated place keeps the .bak bytes'
+        } else {
+            Fail 'a repeated place modified the .bak'
+        }
+
+        Copy-Item $live $fixtureForeign -Force
+        [IO.File]::WriteAllText($fixtureForeign + '.bak', 'FOREIGN')
+        & $patcher place --in $fixtureStaged2 --to $fixtureForeign --spec $specPath | Out-Null
+        if ($LASTEXITCODE -eq 2 -and [IO.File]::ReadAllText($fixtureForeign + '.bak') -eq 'FOREIGN') {
+            Pass 'place refuses to overwrite a foreign .bak'
+        } else {
+            Fail ('place foreign .bak: exit ' + $LASTEXITCODE + ' content=' + [IO.File]::ReadAllText($fixtureForeign + '.bak'))
+        }
+    }
+    finally {
+        if (Test-Path $fixture) { Remove-Item $fixture -Recurse -Force }
+    }
 
     if (-not (Test-Clean -Report)) { throw 'environment is not clean before the gate' }
     Pass 'environment is clean before the gate'
@@ -581,6 +666,56 @@ try {
         throw 'full install failed'
     }
 
+    $status = Get-InstallerStatus
+    if ((Test-Path $managedBak) -and (Get-Hash $managedBak) -eq (Get-OriginalHash)) {
+        Pass ('install created the managed .bak with the original hash: ' + $managedBak)
+    } else {
+        Fail 'install did not leave a correct UniwillService.exe.bak'
+    }
+    if ($status -ne $null -and [string]$status.state.BackupPath -eq $managedBak -and ([string]$status.state.BackupSha256).ToUpperInvariant() -eq (Get-OriginalHash)) {
+        Pass 'installer state records the managed backup path and hash'
+    } else {
+        Fail ('installer state backup record: ' + ($status.state | ConvertTo-Json -Compress))
+    }
+    $installManifest = Join-Path ([string]$status.state.BackupDir) 'manifest.json'
+    if (Test-Path $installManifest) {
+        $installT0 = Get-Content $installManifest -Raw | ConvertFrom-Json
+        $t0Baks = @($installT0.Files | Where-Object { $_.Path -match 'UniwillService\.exe\.bak$' })
+        if ($t0Baks.Count -eq 0) { Pass 'installer T0 does not capture the managed .bak' } else { Fail 'installer T0 contains the managed .bak' }
+    } else {
+        Fail ('installer T0 manifest is missing: ' + $installManifest)
+    }
+    if ((Get-Hash $driverStore) -eq $driverHashAtStart) {
+        Pass 'install left the driver store copy unchanged'
+    } else {
+        Fail ('driver store copy changed during install: ' + (Get-Hash $driverStore))
+    }
+    Write-Host ('links live: ' + ((fsutil hardlink list $live) -join '; '))
+    Write-Host ('links bak : ' + ((fsutil hardlink list $managedBak) -join '; '))
+    $liveLinks = @(fsutil hardlink list $live)
+    $bakLinks = @(fsutil hardlink list $managedBak)
+    $driverLinks = @(fsutil hardlink list $driverStore)
+    if ($liveLinks.Count -eq 1 -and $bakLinks.Count -eq 1 -and $driverLinks.Count -eq 1) {
+        Pass 'patched binary, managed .bak and driver store copy are separate entries'
+    } else {
+        Fail ('link counts: live=' + $liveLinks.Count + ' bak=' + $bakLinks.Count + ' driver=' + $driverLinks.Count)
+    }
+
+    $pruneText = @(& $patcher restore --manifest $gateManifest --dry-run --prune --stop-service 2>&1)
+    $pruneCode = $LASTEXITCODE
+    $pruneText | ForEach-Object { Write-Host $_ }
+    if ($pruneCode -eq 0) { Pass 'prune dry-run succeeds with the managed .bak present' } else { Fail ('prune dry-run exit ' + $pruneCode) }
+    if (($pruneText -join "`n") -match 'would prune:.*UniwillService\.exe\.bak') {
+        Fail 'prune would delete the managed .bak'
+    } else {
+        Pass 'prune keeps the managed .bak'
+    }
+    if (($pruneText -join "`n") -match 'would prune:.*1UniwillConsole\.bak') {
+        Fail 'prune would delete 1UniwillConsole.bak'
+    } else {
+        Pass 'prune keeps 1UniwillConsole.bak'
+    }
+
     Step 'uninstall'
     $code = Run-Installer @('uninstall')
     if ($code -eq 0) {
@@ -591,9 +726,95 @@ try {
         } else {
             Fail 'uninstall vendor binary hash mismatch'
         }
+        if (-not (Test-Path $managedBak)) { Pass 'uninstall removed the managed .bak' } else { Fail 'managed .bak survived uninstall' }
     } else {
         Fail ('uninstall returned ' + $code)
     }
+
+    Step 'degraded uninstall with a corrupt T0'
+    $code = Run-Installer @('install', '--no-start-ui')
+    if ($code -eq 0 -and (Test-Installed)) {
+        Pass 'second install verified'
+    } else {
+        Fail ('second install failed: exit ' + $code)
+        Recover-Baseline
+    }
+    if ($code -eq 0) {
+        $installStatus = Get-InstallerStatus
+        $installBackupDir = [string]$installStatus.state.BackupDir
+        $t0Vendor = Join-Path $installBackupDir 'files\system32\UniwillService.exe'
+        $t0Save = $t0Vendor + '.save'
+        if (-not (Test-Path $t0Vendor)) {
+            Fail ('installer T0 vendor copy is missing: ' + $t0Vendor)
+        } else {
+            Copy-Item $t0Vendor $t0Save -Force
+            try {
+                $bytes = [IO.File]::ReadAllBytes($t0Vendor)
+                $bytes[0] = [byte]($bytes[0] -bxor 0xFF)
+                [IO.File]::WriteAllBytes($t0Vendor, $bytes)
+
+                if ((Get-Hash $managedBak) -eq (Get-OriginalHash)) {
+                    Pass 'managed .bak is present before the degraded uninstall'
+                } else {
+                    Fail 'managed .bak is missing before the degraded uninstall'
+                }
+
+                $guard = @(& $patcher restore --manifest (Join-Path $installBackupDir 'manifest.json') --dry-run --stop-service 2>&1)
+                $guardCode = $LASTEXITCODE
+                $guard | ForEach-Object { Write-Host $_ }
+                if ($guardCode -eq 2 -and (($guard -join "`n") -match 'corrupt')) {
+                    Pass 'a corrupt T0 still refuses the full restore (exit 2)'
+                } else {
+                    Fail ('corrupt T0 guard: exit ' + $guardCode)
+                }
+
+                $out = @(& $installer uninstall 2>&1)
+                $code = $LASTEXITCODE
+                $text = $out -join "`n"
+                $out | ForEach-Object { Write-Host $_ }
+                if ($code -eq 0) { Pass 'degraded uninstall exits 0' } else { Fail ('degraded uninstall returned ' + $code) }
+                if ($text -match 'DEGRADED') { Pass 'degraded uninstall reports DEGRADED' } else { Fail 'degraded uninstall did not report DEGRADED' }
+                $status = Get-InstallerStatus
+                if ($status -ne $null -and $status.state.Degraded -eq $true -and [string]$status.state.Stage -eq 'uninstalled-degraded') {
+                    Pass 'installer state records the degraded uninstall'
+                } else {
+                    Fail ('degraded installer state: ' + ($status | ConvertTo-Json -Compress))
+                }
+                if ((Get-Hash $live) -eq (Get-OriginalHash)) {
+                    Pass 'degraded uninstall restored the vendor binary from .bak'
+                } else {
+                    Fail ('degraded vendor hash: ' + (Get-Hash $live))
+                }
+                if (-not (Test-Path $managedBak)) { Pass 'degraded restore consumed the managed .bak' } else { Fail 'managed .bak survived the degraded restore' }
+                if ((Get-Hash $driverStore) -eq $driverHashAtStart) {
+                    Pass 'degraded uninstall left the driver store copy unchanged'
+                } else {
+                    Fail 'driver store copy changed during the degraded uninstall'
+                }
+            }
+            finally {
+                Copy-Item $t0Save $t0Vendor -Force
+                Remove-Item $t0Save -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    # a degraded uninstall keeps state and backups for inspection; clear them before the clean check
+    $status = Get-InstallerStatus
+    $degradedBackupDir = ''
+    if ($status -ne $null) { $degradedBackupDir = [string]$status.state.BackupDir }
+    if (Test-Path $statePath) { Remove-Item $statePath -Force -ErrorAction SilentlyContinue }
+    if ($degradedBackupDir.Length -gt 0 -and (Test-Path $degradedBackupDir)) {
+        Remove-Item $degradedBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($degradedBackupDir.Length -gt 0) {
+        $backupRoot = Split-Path $degradedBackupDir -Parent
+        if ((Test-Path $backupRoot) -and @(Get-ChildItem $backupRoot -Force).Count -eq 0) {
+            Remove-Item $backupRoot -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the fault injection' } else { Fail 'gate baseline is still corrupt after the fault injection' }
+    if (Test-Clean -Report) { Pass 'environment is clean after the degraded uninstall' } else { Fail 'degraded uninstall left residue' }
 
     Step 'event log'
     $crashes = 0
