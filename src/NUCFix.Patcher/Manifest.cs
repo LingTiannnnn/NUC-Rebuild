@@ -64,6 +64,24 @@ public sealed class StartupEntry
     public string ApprovedHex { get; set; }
 }
 
+/// 启动项采集范围：只记本项目会改动的开机自启值，第三方自启不进基线也不参与还原。
+/// 采集、校验与 .reg 过滤共用这一个判定，避免三处口径分叉。
+public static class StartupScope
+{
+    private static readonly string[] Markers = new string[] { "Uniwill", "NucSoftwareStudio" };
+
+    public static bool IsTrackedName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (name.StartsWith("Nss", StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (string marker in Markers)
+        {
+            if (name.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
+    }
+}
+
 public sealed class Manifest
 {
     public int Schema { get; set; }

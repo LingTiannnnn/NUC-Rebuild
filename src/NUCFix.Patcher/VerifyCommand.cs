@@ -203,6 +203,8 @@ internal static class VerifyCommand
 
         foreach (string name in names)
         {
+            if (!StartupScope.IsTrackedName(name)) continue;
+
             StartupEntry e = new StartupEntry();
             e.Hive = hive;
             e.Key = runKey;

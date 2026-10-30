@@ -1,0 +1,85 @@
+# NUCFix.Installer
+
+P4 安装器是独立 C# 控制台，负责把当前控制台从仓库构建产物装到本机、注册后台服务、停用旧 NSS 自启，并在每个阶段失败或进程中断后用 T0 快照回滚。它不修改 WindowsApps 包内文件，不覆盖驱动存储，也不改动 `UniwillService` 之外的 Intel 服务。
+
+## 安装布局
+
+| 位置 | 内容 |
+|---|---|
+| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
+| `%ProgramData%\NUCFix\installer-state.json` | 版本 1 安装状态：阶段、T0 路径、NSS 原值、补丁后哈希、快捷方式 |
+| `%ProgramData%\NUCFix\backups\install-<UTC>` | 安装时生成的 T0 快照（`manifest.json`、files、registry、drivers） |
+| `%ProgramData%\NUCFix\logs` | Core 与 installer 日志；卸载保留 |
+| `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
+
+安装器不把自身复制进安装目录；卸载使用同一份安装器包。UI 不设登录自启，Core 由 SCM 自动启动；用户从开始菜单打开 UI。
+
+安装器输出目录同时作为默认载荷目录：构建把 Core、Contracts、UI、默认值、Patcher、Mono.Cecil 与 `uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`。`--payload` 可指向另一份同布局目录。
+
+## 服务与启动项
+
+- `NUCFixCore`：SCM 服务，`LocalSystem`，自动启动，ImagePath 带引号指向 `C:\Program Files\NUCFix\NUCFix.Core.exe`；服务模式使用默认管道 `NUCFix.Core.v1`、默认端点与 `%ProgramData%\NUCFix\desired.json`。
+NSS 有两条自启链，安装器同时检测：
+
+- 旁加载守卫链：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NssStartupGuard`。安装时记录该值类型/数据与 `StartupApproved\Run` 二进制值，然后删除 Run 值；不修改守卫程序本身。卸载按原值类型、数据和 Approved 字节恢复；原值不存在时保持不存在。
+- 原 NSS 启动任务：包清单声明 `windows.startupTask`，TaskId 为 `NucSoftwareStudioStartupTask`，执行 `NssOnStartupLauncher`。用户状态在 `HKCU\Software\Classes\Local Settings\...\AppModel\SystemAppData\<包族名>\NucSoftwareStudioStartupTask\State`：0/1/3 为禁用，2/4 为启用。安装器检测包是否安装、任务键是否存在及状态；已启用（2）时写为 1，状态缺失时创建禁用状态，启用但被策略锁定（4）时拒绝安装；卸载恢复原 State 值和键存在性。本机是守卫链 + 原任务 `State=1` 的例外状态，其他设备通常没有守卫链、原任务为启用。
+
+`detect` 命令只读输出两条链的当前状态，安装预检也会记录 `nssRun` 与 `nssTask`。安装时停止旧控制台 `NucSoftwareStudio`、旧守卫进程与新 UI/Core，只操作这些白名单进程和 `UniwillService`。
+
+## 流程
+
+安装：
+
+1. 预检：提权、x64、Windows 构建号、`ACPI\INOU0000\0` 状态、`UniwillService` 路径与原始 SHA-256、扩展驱动 INF 版本 1.0.3.11、待重启、旧控制台、已有安装、Secure Boot 状态。旧控制台运行时拒绝安装。
+2. T0 快照：`NUCFix.Patcher snapshot` 写入独立备份目录，清单必须完整。
+3. 停旧 UI/新 UI/Core，停 `UniwillService`，轮询 PID 消失并复查设备。
+4. Patcher 从原文件生成暂存补丁，校验后以 `File.Replace` 落位；驱动存储副本保持原厂字节。
+5. 复制载荷、建开始菜单快捷方式、注册 `NUCFixCore`。
+6. 删除 NSS 守卫 Run 值；原生任务已启用时写为禁用（状态缺失时创建禁用状态）。启动修补后的 `UniwillService`，确认 PID 稳定，再启动 Core 并探测管道连接与设备状态。
+7. 用安装后的 UI 读取一次控制页，检查事件日志，标记 installed；默认最后通过 shell 拉起 UI，门禁用 `--no-start-ui`。
+
+卸载：
+
+1. 停 UI/Core、停止并删除 `NUCFixCore`、停 `UniwillService`。
+2. 用 T0 快照还原文件与服务注册表；删除安装目录与开始菜单快捷方式。
+3. 恢复 NSS 守卫 Run/Approved 原值与原生任务 `State`/键存在性，启动服务，Patcher verify、启动项逐值比对、无残留服务/进程。
+4. 删除安装状态、T0 备份、`desired.json` 与 staging，保留日志。
+
+## 状态与回滚
+
+状态文件原子替换，阶段顺序为 `preflight`、`snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`、`installed`。每个动作前先写阶段标记，动作后写回字段；进程在任意阶段中断后执行 `rollback` 会按标记停服务/进程、删服务与安装目录、恢复 NSS、按 T0 还原并启动服务，最后用 Patcher verify 与启动项比对复核。成功回滚删除状态与备份；失败保留两者并报告。
+
+卸载按同一套还原逻辑执行，但完成后删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，保留日志。
+
+## 命令
+
+```
+NUCFix.Installer.exe install   [--payload <dir>] [--install-dir <dir>] [--state <path>]
+                               [--backup-root <dir>] [--spec <path>] [--no-start-ui] [--dry-run]
+NUCFix.Installer.exe uninstall [--payload <dir>] [--state <path>]
+NUCFix.Installer.exe rollback  [--payload <dir>] [--state <path>]
+NUCFix.Installer.exe status    [--state <path>]
+NUCFix.Installer.exe detect
+NUCFix.Installer.exe selftest
+```
+
+`detect` 只读输出 `nssGuardPresent`、`nssTaskPackageInstalled`、`nssTaskFound`、`nssTaskState`/`nssTaskStateText` 与 `nssTaskDisabled` 的 JSON，不需要提权。
+
+`--fail-at <stage>` 仅用于 P4 门禁，需要同时设置 `NUCFIX_INSTALL_TEST=1`；阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`。注入异常与真实失败走同一回滚路径。
+
+退出码：`0` 成功；`1` 失败（已尝试回滚，预检失败时未写入）；`2` 用法、预检拒绝或无可回滚状态。
+
+## 验收
+
+- `NUCFix.Installer.exe selftest`：23 项，覆盖选项默认值、状态文件往返/损坏/版本、启动项字节格式、NSS 任务状态判定、回滚阶段顺序与载荷完整性。
+- `tools/p4/p4.ps1`（提权，36 项）：先恢复残留安装并生成独立门禁 T0；对 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified` 九个阶段逐一注入失败，断言回滚后 Patcher verify 回到门禁 T0、无 `NUCFixCore`/安装目录/状态/快捷方式、NSS Run/Approved 不变、`UniwillService` 运行且二进制为原厂哈希；再完整安装并检查服务自动启动、ImagePath 引号、管道连接与 vendor PID、文件/快捷方式/状态、UI 控制页、Core 服务重启后重连；最后卸载并复核门禁 T0、原厂哈希、无服务/文件/进程/启动项残留，事件日志无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。门禁另模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备：安装把任务写为 1，卸载恢复到 2，守卫值保持不存在；随后恢复本机的守卫链与 `State=1`。
+- 默认安装路径（不带 `--no-start-ui`）另行验证通过 shell 拉起 `NUCFix.Ui`；门禁使用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
+
+## 边界
+
+- 不做 MSI/MSIX 打包、代码签名、自动更新或静默升级；安装器包需保留到卸载。
+- 不改驱动存储、不重装驱动、不修改 `UniwillService` 的失败恢复策略。
+- 卸载只恢复 T0 记录的 NSS 启动链（守卫 Run/Approved 与原生任务 State）；安装期间由其他程序新增的 Run 值不在处理范围内。
+- 基线的启动项范围由 `Patcher` 的 `StartupScope.IsTrackedName` 单点决定：只跟踪值名命中 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启值；`SnapshotCommand` 写清单、`VerifyCommand` 比现状、`.reg` 导出过滤三处共用这一个判定。安装器若开始管理别的 Run 值名，必须在同一次改动里扩这个名单——否则快照、校验与还原会一致地看不见它，回滚也无从恢复该值。名单之外的第三方自启项既不进基线，也不会被 `restore` 写入或删除。
+- `patcher verify` 不比对 `registry/*.reg` 的内容，这些导出只服务于 `restore`；因此 `HKLM\SOFTWARE\Uniwill` 下随使用与调参变化的值（`Mode`、性能档 `CpuMode_AC`/`CpuMode_DC`、`WhisperMode`、`Custom_ChargeLimit` 等）会被冻进基线，并在每次 `restore` 时整体写回采集当时的值。
+- UI 不设自启；Core 服务是开机后台入口。

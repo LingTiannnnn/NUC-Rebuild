@@ -227,10 +227,10 @@ internal static class SnapshotCommand
         {
             new string[] { @"HKLM\SYSTEM\CurrentControlSet\Services\UniwillService", "hklm_service_uniwillservice.reg" },
             new string[] { @"HKLM\SOFTWARE\Uniwill", "hklm_software_uniwill.reg" },
-            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "hkcu_run.reg" },
-            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "hklm_run.reg" },
-            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hkcu_startupapproved_run.reg" },
-            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hklm_startupapproved_run.reg" }
+            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "hkcu_run.reg", "startup" },
+            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "hklm_run.reg", "startup" },
+            new string[] { @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hkcu_startupapproved_run.reg", "startup" },
+            new string[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "hklm_startupapproved_run.reg", "startup" }
         };
 
         foreach (string[] item in keys)
@@ -238,6 +238,7 @@ internal static class SnapshotCommand
             string key = item[0];
             string file = Path.Combine(dir, item[1]);
             ProcessResult r = Native.Run("reg.exe", "export \"" + key + "\" \"" + file + "\" /y");
+            if (r.ExitCode == 0 && item.Length > 2 && item[2] == "startup") FilterStartupReg(file);
 
             RegistryExport entry = new RegistryExport();
             entry.Key = key;
@@ -251,6 +252,51 @@ internal static class SnapshotCommand
                 m.IncompleteReasons.Add("reg export failed: " + key + " -> " + r.Combined);
             }
         }
+    }
+
+    /// 只保留表头、键名行与本项目跟踪的自启值，让 reg import 不会写回第三方自启项。
+    private static void FilterStartupReg(string file)
+    {
+        byte[] raw = File.ReadAllBytes(file);
+        bool utf16 = raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE;
+        string text;
+        if (utf16) text = Encoding.Unicode.GetString(raw, 2, raw.Length - 2);
+        else if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) text = Encoding.UTF8.GetString(raw, 3, raw.Length - 3);
+        else text = Encoding.UTF8.GetString(raw);
+
+        string[] lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+        List<string> kept = new List<string>();
+        bool keepValue = false;
+        bool inValue = false;
+
+        foreach (string line in lines)
+        {
+            if (inValue)
+            {
+                if (keepValue) kept.Add(line);
+                inValue = line.EndsWith("\\");
+                continue;
+            }
+
+            int sep = line.StartsWith("\"", StringComparison.Ordinal) ? line.IndexOf("\"=", StringComparison.Ordinal) : -1;
+            if (sep > 0)
+            {
+                keepValue = StartupScope.IsTrackedName(line.Substring(1, sep - 1));
+                inValue = line.EndsWith("\\");
+                if (keepValue) kept.Add(line);
+                continue;
+            }
+
+            kept.Add(line);
+        }
+
+        string result = string.Join("\r\n", kept.ToArray());
+        byte[] bom = utf16 ? new byte[] { 0xFF, 0xFE } : new byte[] { 0xEF, 0xBB, 0xBF };
+        byte[] body = utf16 ? Encoding.Unicode.GetBytes(result) : Encoding.UTF8.GetBytes(result);
+        byte[] output = new byte[bom.Length + body.Length];
+        Buffer.BlockCopy(bom, 0, output, 0, bom.Length);
+        Buffer.BlockCopy(body, 0, output, bom.Length, body.Length);
+        File.WriteAllBytes(file, output);
     }
 
     private static void CollectDrivers(string dir, Manifest m)
@@ -366,6 +412,8 @@ internal static class SnapshotCommand
 
         foreach (string name in names)
         {
+            if (!StartupScope.IsTrackedName(name)) continue;
+
             StartupEntry entry = new StartupEntry();
             entry.Hive = hive;
             entry.Key = runKey;
