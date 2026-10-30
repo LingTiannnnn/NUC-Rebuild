@@ -18,15 +18,19 @@ namespace NUCFix.Core
         public System.Collections.Generic.Dictionary<string, object> Snapshot;
     }
 
+    // The vendor service returns key states as a list; a missing entry means the read cannot
+    // confirm a key lock. The UI maps this type name to a localized message.
+    internal sealed class KeyStateNotFoundException : Exception { }
+
     // The only write surface reachable from the pipe: item name -> one setter and one getter.
     // Anything outside this catalog is rejected before the queue, so the UI cannot name an
-    // arbitrary WCF operation.
+    // arbitrary WCF operation. The order matches the capability catalog group order.
     internal static class PerformanceControls
     {
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "batteryMode", "batteryChargeLimit"
+            "profileConfig", "keyWinLock", "keyFnLock", "batteryMode", "batteryChargeLimit"
         };
 
         public static bool TryCanonicalize(string item, object raw, out string canonical, out string error)
@@ -120,7 +124,19 @@ namespace NUCFix.Core
 
         public static bool IsBoolItem(string item)
         {
-            return item == "benchmarkMode" || item == "passiveCooling";
+            return item == "benchmarkMode" || item == "passiveCooling" || IsKeyLockItem(item);
+        }
+
+        private static bool IsKeyLockItem(string item)
+        {
+            return item == "keyWinLock" || item == "keyFnLock";
+        }
+
+        // The vendor service debounces a repeated write of the same key (~800 ms observed),
+        // so two applies of one key lock item must stay a full second apart.
+        public static int ApplyGapMs(string item)
+        {
+            return IsKeyLockItem(item) ? 1000 : 0;
         }
 
         // Disabled is the inverse of passiveCooling; keep the single inversion here.
@@ -133,6 +149,9 @@ namespace NUCFix.Core
         // conflicting writes silently, so the console enforces exclusivity at this boundary.
         public static string Guard(UniwillClient client, string item, string canonical)
         {
+            // Key locks are independent of the performance profile; no exclusivity applies.
+            if (IsKeyLockItem(item)) return "";
+
             if (item == "batteryChargeLimit")
             {
                 // Preset modes are bound to their EC threshold by the vendor service; a level
@@ -205,6 +224,18 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "keyWinLock")
+            {
+                client.EnableKey(KeyType.WinKey, canonical == "true");
+                return;
+            }
+
+            if (item == "keyFnLock")
+            {
+                client.EnableKey(KeyType.FnKey, canonical == "true");
+                return;
+            }
+
             if (item == "batteryMode")
             {
                 client.SetBatteryMode(ParseBattery(canonical));
@@ -234,6 +265,9 @@ namespace NUCFix.Core
                     throw new ProfileNotFoundException();
                 return FormatProfileConfig(requested);
             }
+
+            if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "true" : "false";
+            if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
 
             if (item == "batteryMode") return client.ReadBatteryMode().ToString();
             return client.ReadBatteryCharge().ToString(CultureInfo.InvariantCulture);
@@ -404,10 +438,46 @@ namespace NUCFix.Core
         }
     }
 
+    // Tracks the last apply time per key so the single-writer queue can hold back a write
+    // that would arrive inside the vendor service's debounce window.
+    internal static class WriteGap
+    {
+        private static readonly object Gate = new object();
+        private static readonly Dictionary<string, DateTime> LastApplyUtc =
+            new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        // Returns false when sleeping out the gap would run past the caller's deadline, so the
+        // write is abandoned instead of starting after the caller has been told it timed out.
+        public static bool Wait(string key, int gapMs, DateTime deadlineUtc)
+        {
+            if (string.IsNullOrEmpty(key) || gapMs <= 0) return true;
+
+            int waitMs;
+            lock (Gate)
+            {
+                DateTime last;
+                if (!LastApplyUtc.TryGetValue(key, out last)) return true;
+                double elapsedMs = (DateTime.UtcNow - last).TotalMilliseconds;
+                if (elapsedMs >= gapMs) return true;
+                waitMs = (int)Math.Ceiling(gapMs - elapsedMs);
+            }
+
+            if (DateTime.UtcNow.AddMilliseconds(waitMs + 500) > deadlineUtc) return false;
+            if (waitMs > 0) Thread.Sleep(waitMs);
+            return true;
+        }
+
+        public static void Mark(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            lock (Gate) LastApplyUtc[key] = DateTime.UtcNow;
+        }
+    }
+
     internal static class WriteRunner
     {
         public static WriteResult Run(string item, string requested, Action apply, Func<string> read,
-            int pollMs, int windowMs, DateTime bodyDeadlineUtc)
+            int pollMs, int windowMs, DateTime bodyDeadlineUtc, int applyGapMs = 0, string gapKey = null)
         {
             WriteResult result = new WriteResult();
             result.Item = item;
@@ -424,6 +494,12 @@ namespace NUCFix.Core
 
             Stopwatch timer = Stopwatch.StartNew();
 
+            if (!WriteGap.Wait(gapKey, applyGapMs, bodyDeadlineUtc))
+            {
+                result.Error = "write abandoned";
+                return result;
+            }
+
             try
             {
                 apply();
@@ -433,6 +509,10 @@ namespace NUCFix.Core
                 result.Error = ex.GetType().Name;
                 result.ElapsedMs = timer.ElapsedMilliseconds;
                 return result;
+            }
+            finally
+            {
+                WriteGap.Mark(gapKey);
             }
 
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(windowMs);

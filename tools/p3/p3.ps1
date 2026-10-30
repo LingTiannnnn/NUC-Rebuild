@@ -129,7 +129,7 @@ function Normalize-Bool($value) {
 }
 
 function Get-LiveValue($snapshot, [string]$item) {
-    if ($item -eq 'benchmarkMode' -or $item -eq 'passiveCooling') {
+    if ($item -eq 'benchmarkMode' -or $item -eq 'passiveCooling' -or $item -eq 'keyWinLock' -or $item -eq 'keyFnLock') {
         return (Normalize-Bool $snapshot.$item)
     }
     if ($item -eq 'batteryChargeLimit') { return [string]$snapshot.batteryCharge }
@@ -252,7 +252,8 @@ function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
 }
 
 function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
-    if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps') {
+    if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps' -or
+        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock') {
         return ((Get-LiveValue $snapshot $key) -eq $value)
     }
     if ($key.StartsWith('profileConfig.')) {
@@ -264,7 +265,7 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
 
 function Test-PerfRestored($snapshot) {
     $mismatch = @()
-    foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode')) {
+    foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode', 'keyWinLock', 'keyFnLock')) {
         $expected = [string]$script:perfOriginals[$item]
         $live = Get-LiveValue $snapshot $item
         if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
@@ -336,6 +337,15 @@ function Restore-Perf([string]$pipe = '') {
         if ($targetBenchmark -eq 'true') {
             $response = Invoke-PerfSet benchmarkMode true $pipe
             Write-Host ('restored benchmarkMode=' + [string]$response.observed)
+        }
+
+        $keyNow = (Get-Snap $pipe).snapshot
+        foreach ($keyItem in @('keyWinLock', 'keyFnLock')) {
+            $targetKey = [string]$script:perfOriginals[$keyItem]
+            if ((Get-LiveValue $keyNow $keyItem) -ne $targetKey) {
+                $response = Invoke-PerfSet $keyItem $targetKey $pipe
+                Write-Host ('restored ' + $keyItem + '=' + [string]$response.observed)
+            }
         }
     } catch {
         $ok = $false
@@ -510,6 +520,8 @@ try {
         whisperFps = [string]$perfBefore.whisperFps
         batteryMode = [string]$perfBefore.batteryMode
         batteryCharge = [string]$perfBefore.batteryCharge
+        keyWinLock = Normalize-Bool $perfBefore.keyWinLock
+        keyFnLock = Normalize-Bool $perfBefore.keyFnLock
         profiles = $profileOriginals
     }
 
@@ -523,7 +535,9 @@ try {
         $batteryLevels -notcontains [string]$script:perfOriginals.batteryCharge -or
         $profileOriginals.Count -ne 3 -or
         -not $perfBefore.benchmarkModeKnown -or
-        -not $perfBefore.passiveCoolingKnown) {
+        -not $perfBefore.passiveCoolingKnown -or
+        -not $perfBefore.keyWinLockKnown -or
+        -not $perfBefore.keyFnLockKnown) {
         $script:perfOriginals = $null
         throw 'performance originals are unknown; refusing to write'
     }
@@ -531,7 +545,8 @@ try {
         ' benchmark=' + $script:perfOriginals.benchmarkMode +
         ' passive=' + $script:perfOriginals.passiveCooling +
         ' whisper=' + $script:perfOriginals.whisperMode + '/' + $script:perfOriginals.whisperFps +
-        ' battery=' + $script:perfOriginals.batteryMode + '/' + $script:perfOriginals.batteryCharge)
+        ' battery=' + $script:perfOriginals.batteryMode + '/' + $script:perfOriginals.batteryCharge +
+        ' keys=' + $script:perfOriginals.keyWinLock + '/' + $script:perfOriginals.keyFnLock)
 
     $profileIndex = [Array]::IndexOf($profileTargets, $script:perfOriginals.profile)
     $nextProfile = $profileTargets[($profileIndex + 1) % $profileTargets.Count]
@@ -542,6 +557,10 @@ try {
         $pcTarget = 'Balanced|2|1|2|1'
         $altPcTarget = 'Balanced|2|2|2|2'
     }
+    $keyWinTarget = 'true'
+    if ([string]$script:perfOriginals.keyWinLock -eq 'true') { $keyWinTarget = 'false' }
+    $keyFnTarget = 'true'
+    if ([string]$script:perfOriginals.keyFnLock -eq 'true') { $keyFnTarget = 'false' }
 
     try {
         Step 'core writes new items and enforces benchmark exclusion'
@@ -606,6 +625,49 @@ try {
         $null = Invoke-PerfSetExpectError batteryChargeLimit 80 'battery mode is not custom'
         Pass 'battery mode writes mode only and preserves the stored custom limit'
 
+        $response = Invoke-PerfSet keyWinLock $keyWinTarget
+        # The core measures the same-key gap from the apply call, so start the interval clock as soon
+        # as the first write is confirmed and stop it after the writeback is confirmed.
+        $keyWinTimer = [Diagnostics.Stopwatch]::StartNew()
+        if ([string]$response.observed -ne $keyWinTarget -or (Get-LiveValue (Get-Snap).snapshot 'keyWinLock') -ne $keyWinTarget) {
+            throw ('keyWinLock write did not reach ' + $keyWinTarget)
+        }
+        $response = Invoke-PerfSet keyFnLock $keyFnTarget
+        if ([string]$response.observed -ne $keyFnTarget -or (Get-LiveValue (Get-Snap).snapshot 'keyFnLock') -ne $keyFnTarget) {
+            throw ('keyFnLock write did not reach ' + $keyFnTarget)
+        }
+        Pass ('key locks confirmed by readback: keyWinLock=' + $keyWinTarget + ' keyFnLock=' + $keyFnTarget)
+
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if (-not $stateItems.ContainsKey('keyWinLock') -or $stateItems['keyWinLock'] -ne $keyWinTarget -or
+            -not $stateItems.ContainsKey('keyFnLock') -or $stateItems['keyFnLock'] -ne $keyFnTarget) {
+            throw ('desired state file is missing the confirmed key locks: ' + ($stateItems.Keys -join ','))
+        }
+        Pass 'confirmed key locks are persisted in the desired state file'
+
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $response = Invoke-PerfSet keyWinLock ([string]$script:perfOriginals.keyWinLock)
+        $keyWinWriteBackMs = [int]$sw.ElapsedMilliseconds
+        $keyWinIntervalMs = [int]$keyWinTimer.ElapsedMilliseconds
+        if ([string]$response.observed -ne [string]$script:perfOriginals.keyWinLock -or
+            (Get-LiveValue (Get-Snap).snapshot 'keyWinLock') -ne [string]$script:perfOriginals.keyWinLock) {
+            throw 'keyWinLock writeback did not restore the original value'
+        }
+        if ($keyWinWriteBackMs -lt 700) {
+            throw ('keyWinLock writeback call returned in ' + $keyWinWriteBackMs + ' ms; the same-key gap was not enforced')
+        }
+        $response = Invoke-PerfSet keyFnLock ([string]$script:perfOriginals.keyFnLock)
+        if ([string]$response.observed -ne [string]$script:perfOriginals.keyFnLock -or
+            (Get-LiveValue (Get-Snap).snapshot 'keyFnLock') -ne [string]$script:perfOriginals.keyFnLock) {
+            throw 'keyFnLock writeback did not restore the original value'
+        }
+        Pass ('keyWinLock writeback completed ' + $keyWinIntervalMs + ' ms after the first write (write call ' + $keyWinWriteBackMs + ' ms); keyFnLock restored')
+
         $svcNow = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
         if ($svcNow.Count -ne 1 -or $svcNow[0].Id -ne $servicePid) {
             throw 'UniwillService pid changed during writes'
@@ -630,8 +692,10 @@ try {
         whisperFps = '45'
         batteryMode = 'Custom'
         batteryChargeLimit = '90'
+        keyWinLock = $keyWinTarget
+        keyFnLock = $keyFnTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit')
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -689,11 +753,13 @@ try {
     if ((Get-LiveValue $uiSnap 'batteryMode') -ne [string]$uiTargets.batteryMode) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'batteryChargeLimit') -ne [string]$uiTargets.batteryChargeLimit) { $liveOk = $false }
     if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'keyWinLock') -ne [string]$uiTargets.keyWinLock) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'keyFnLock') -ne [string]$uiTargets.keyFnLock) { $liveOk = $false }
     if ($desiredOk -and $liveOk) {
-        Pass 'ui writes updated desired state, profiles and custom battery limit'
+        Pass 'ui writes updated desired state, profiles, custom battery limit and key locks'
     }
     else {
-        Fail ('ui write state: desiredOk=' + [string]$desiredOk + ' liveOk=' + [string]$liveOk + ' profile=' + [string]$uiSnap.profile + ' whisper=' + [string]$uiSnap.whisperMode + '/' + [string]$uiSnap.whisperFps + ' battery=' + [string]$uiSnap.batteryMode + '/' + [string]$uiSnap.batteryCharge + ' balanced=' + (Get-ProfileValue $uiSnap 'Balanced'))
+        Fail ('ui write state: desiredOk=' + [string]$desiredOk + ' liveOk=' + [string]$liveOk + ' profile=' + [string]$uiSnap.profile + ' whisper=' + [string]$uiSnap.whisperMode + '/' + [string]$uiSnap.whisperFps + ' battery=' + [string]$uiSnap.batteryMode + '/' + [string]$uiSnap.batteryCharge + ' balanced=' + (Get-ProfileValue $uiSnap 'Balanced') + ' keys=' + (Get-LiveValue $uiSnap 'keyWinLock') + '/' + (Get-LiveValue $uiSnap 'keyFnLock'))
     }
 
     if (-not (Restore-Perf)) { throw 'performance restore after ui writes failed' }
@@ -716,11 +782,19 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 4 -and [int]$d1.tileReady -eq 2 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 22 -and [int]$d1.catalogTakenOver -eq 8 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and $d1.profileConfigLocked -eq $false) {
-            Pass 'ui control page shows four pending and two ready groups'
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 3 -and [int]$d1.tileReady -eq 3 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 22 -and [int]$d1.catalogTakenOver -eq 10 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and $d1.profileConfigLocked -eq $false) {
+            Pass 'ui control page shows three pending and three ready groups'
         }
         else {
             Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver)
+        }
+        if ((Normalize-Bool $d1.keyWinLockKnown) -eq 'true' -and (Normalize-Bool $d1.keyFnLockKnown) -eq 'true' -and
+            (Normalize-Bool $d1.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
+            (Normalize-Bool $d1.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock) {
+            Pass ('ui reports shortcut keys known and restored: keyWinLock=' + (Normalize-Bool $d1.keyWinLock) + ' keyFnLock=' + (Normalize-Bool $d1.keyFnLock))
+        }
+        else {
+            Fail ('ui shortcut key state: keyWinLock=' + [string]$d1.keyWinLock + '/' + [string]$d1.keyWinLockKnown + ' keyFnLock=' + [string]$d1.keyFnLock + '/' + [string]$d1.keyFnLockKnown + ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' + [string]$script:perfOriginals.keyFnLock)
         }
         if ([int]$d1.messageCount -ge 1 -and -not [string]::IsNullOrEmpty([string]$d1.lastMessage) -and (@('Ok', 'Wait', 'Error') -contains [string]$d1.lastMessageLevel)) {
             Pass 'ui message bar carries a live backend message'
@@ -1000,6 +1074,8 @@ try {
             @{ key = 'passiveCooling'; value = $passiveTarget }
             @{ key = 'whisperMode'; value = 'Balanced' }
             @{ key = 'whisperFps'; value = '45' }
+            @{ key = 'keyWinLock'; value = $keyWinTarget }
+            @{ key = 'keyFnLock'; value = $keyFnTarget }
         )
         $replay3 = Start-ReplayCore $pipe3 $state3 (Join-Path $staging 'p3-replay3.log')
 

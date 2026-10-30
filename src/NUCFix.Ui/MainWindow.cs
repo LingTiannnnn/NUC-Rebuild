@@ -1088,6 +1088,10 @@ namespace NUCFix.Ui
                 }
                 state["whisperFps"] = _snapshot != null ? UiState.GetInt(_snapshot, "whisperFps") : -1;
                 state["batteryCharge"] = _snapshot != null ? UiState.GetInt(_snapshot, "batteryCharge") : -1;
+                state["keyWinLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLock");
+                state["keyWinLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLockKnown");
+                state["keyFnLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLock");
+                state["keyFnLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLockKnown");
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;

@@ -5,3 +5,4 @@
 | 阶段 | 门 | 提交 | 结论 | PASS | FAIL | 失败项 | 命令 |
 |---|---|---|---|---|---|---|---|
 | P4 | p4 | a76a086 | RESULT: PASS | 36 | 0 | - | tools/gate/launch.ps1 -Phase P4 -Gate p4 |
+| P5.1 | p3 | bc45ef0 | RESULT: PASS | 77 | 0 | - | tools/gate/launch.ps1 -Phase P5.1 -Gate p3 |

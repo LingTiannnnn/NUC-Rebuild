@@ -37,6 +37,7 @@ namespace NUCFix.Core
             ReplayManualWriteAndSkip();
             NullKeyWritesDoNotCoalesce();
             SnapshotLifecycle();
+            KeyLockStateCache();
             EngineLifecycle();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
@@ -133,7 +134,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 8, "catalog: eight control items");
+            Check(PerformanceControls.KnownItems.Length == 10, "catalog: ten control items");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -169,6 +170,22 @@ namespace NUCFix.Core
                 && canonical == "true", "catalog: bool json true canonical");
             Check(PerformanceControls.TryCanonicalize("passiveCooling", "False", out canonical, out error)
                 && canonical == "false", "catalog: bool string false canonical");
+            Check(PerformanceControls.TryCanonicalize("keyWinLock", true, out canonical, out error)
+                && canonical == "true", "catalog: key win lock json true canonical");
+            Check(PerformanceControls.TryCanonicalize("keyWinLock", "false", out canonical, out error)
+                && canonical == "false", "catalog: key win lock string false canonical");
+            Check(PerformanceControls.TryCanonicalize("keyFnLock", false, out canonical, out error)
+                && canonical == "false", "catalog: key fn lock json false canonical");
+            Check(PerformanceControls.TryCanonicalize("keyFnLock", "True", out canonical, out error)
+                && canonical == "true", "catalog: key fn lock string true canonical");
+            Check(!PerformanceControls.TryCanonicalize("keyWinLock", "maybe", out canonical, out error)
+                && error == "invalid value: maybe", "catalog: key win lock rejects non-boolean text");
+            Check(!PerformanceControls.TryCanonicalize("keyFnLock", "maybe", out canonical, out error)
+                && error == "invalid value: maybe", "catalog: key fn lock rejects non-boolean text");
+            Check(PerformanceControls.ApplyGapMs("keyWinLock") == 1000
+                && PerformanceControls.ApplyGapMs("keyFnLock") == 1000
+                && PerformanceControls.ApplyGapMs("profile") == 0,
+                "catalog: key locks hold a one second apply gap");
 
             Check(!PerformanceControls.TryCanonicalize("profile", "performance", out canonical, out error)
                 && error == "invalid value: performance", "catalog: enum case is exact");
@@ -213,6 +230,7 @@ namespace NUCFix.Core
                 }
             }
             Check(itemCount == 22, "catalog: twenty-two entries are exposed");
+            Check(takenOver.Count == 10, "catalog: ten entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems)
                 && string.Join(",", CapabilityCatalog.TakenOverItems) == string.Join(",", PerformanceControls.KnownItems),
                 "catalog: taken-over entries match the write whitelist");
@@ -362,16 +380,18 @@ namespace NUCFix.Core
                     "profileConfig.Balanced", "Balanced|2|1|2|1",
                     "passiveCooling", "true",
                     "whisperMode", "Quiet",
-                    "whisperFps", "45");
+                    "whisperFps", "45",
+                    "keyWinLock", "true");
                 saved.Items["fanTable"] = "x";
                 Check(store.Save(saved, out error), "state: save succeeds");
                 Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
 
                 DesiredState loaded = store.Load(out error);
-                Check(error.Length == 0 && loaded.Items.Count == 5
+                Check(error.Length == 0 && loaded.Items.Count == 6
                     && loaded.Items["profile"] == "Balanced"
                     && loaded.Items["profileConfig.Balanced"] == "Balanced|2|1|2|1"
                     && loaded.Items["whisperFps"] == "45"
+                    && loaded.Items["keyWinLock"] == "true"
                     && !loaded.Items.ContainsKey("fanTable"),
                     "state: roundtrip keeps only replayable items");
 
@@ -437,6 +457,17 @@ namespace NUCFix.Core
             Check(!ReplayItems.TryKeyFor("batteryMode", "AcMode", out key)
                 && !ReplayItems.TryKeyFor("batteryChargeLimit", "80", out key),
                 "replay: battery items stay with the vendor service");
+            Check(ReplayItems.TryKeyFor("keyWinLock", "true", out key) && key == "keyWinLock"
+                && ReplayItems.TryKeyFor("keyFnLock", "false", out key) && key == "keyFnLock",
+                "replay: key locks map to their own keys");
+            Check(ReplayItems.IsReplayableKey("keyWinLock") && ReplayItems.IsReplayableKey("keyFnLock")
+                && ReplayItems.IsReplayableValue("keyWinLock", "true")
+                && ReplayItems.IsReplayableValue("keyFnLock", "false"),
+                "replay: key lock values are boolean");
+            Check(!ReplayItems.IsReplayableValue("keyWinLock", "maybe")
+                && !ReplayItems.IsReplayableValue("keyFnLock", "1")
+                && !ReplayItems.IsReplayableValue("keyWinLock", "True"),
+                "replay: invalid key lock values are rejected");
             Check(!ReplayItems.TryKeyFor("fanTable", "x", out key),
                 "replay: unknown items are rejected");
             Check(!ReplayItems.IsReplayableValue("profileConfig.Balanced", "Performance|1|1|1|1"),
@@ -455,11 +486,13 @@ namespace NUCFix.Core
                 "profile", "Balanced",
                 "passiveCooling", "true",
                 "whisperMode", "Quiet",
-                "whisperFps", "45");
+                "whisperFps", "45",
+                "keyWinLock", "true",
+                "keyFnLock", "false");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 7,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 9,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -479,16 +512,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 7
+                && Convert.ToInt32(status["done"]) == 9
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 7
+                && Convert.ToInt32(status["attempts"]) == 9
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 7,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 9,
                 "replay: a process runs one round");
         }
 
@@ -797,6 +830,34 @@ namespace NUCFix.Core
                 && (bool)known["passiveCoolingKnown"]
                 && (bool)known["auroraEnabledKnown"],
                 "snapshot: disconnect and later errors preserve known flags");
+        }
+
+        private static void KeyLockStateCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> snap = cache.Build();
+            Check(!(bool)snap["keyWinLock"] && !(bool)snap["keyWinLockKnown"]
+                && !(bool)snap["keyFnLock"] && !(bool)snap["keyFnLockKnown"],
+                "snapshot: key locks start off and unknown");
+
+            KeyState win = new KeyState();
+            win.Type = KeyType.WinKey;
+            win.State = true;
+            KeyState fn = new KeyState();
+            fn.Type = KeyType.FnKey;
+            fn.State = true;
+            cache.SetKeyStates(new List<KeyState> { win, fn });
+
+            snap = cache.Build();
+            Check((bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
+                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
+                "snapshot: a key state read confirms both locks");
+
+            cache.SetKeyState(KeyType.WinKey, false);
+            snap = cache.Build();
+            Check(!(bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
+                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
+                "snapshot: a key notification only changes its own key");
         }
 
         private static void EngineLifecycle()

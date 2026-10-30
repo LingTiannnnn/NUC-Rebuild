@@ -27,6 +27,10 @@ namespace NUCFix.Core
         private bool _benchmarkModeKnown;
         private bool _passiveCooling;
         private bool _passiveCoolingKnown;
+        private bool _keyWinLock;
+        private bool _keyWinLockKnown;
+        private bool _keyFnLock;
+        private bool _keyFnLockKnown;
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
@@ -242,6 +246,54 @@ namespace NUCFix.Core
             }
         }
 
+        // A bulk key read confirms both locks at once; other key types are not tracked here.
+        public void SetKeyStates(List<KeyState> keys)
+        {
+            lock (_gate)
+            {
+                if (keys != null)
+                {
+                    foreach (KeyState key in keys)
+                    {
+                        if (key == null) continue;
+                        if (key.Type == KeyType.WinKey)
+                        {
+                            _keyWinLock = key.State;
+                            _keyWinLockKnown = true;
+                        }
+                        else if (key.Type == KeyType.FnKey)
+                        {
+                            _keyFnLock = key.State;
+                            _keyFnLockKnown = true;
+                        }
+                    }
+                }
+                MarkRead();
+            }
+        }
+
+        public void SetKeyState(KeyType type, bool state)
+        {
+            lock (_gate)
+            {
+                if (type == KeyType.WinKey)
+                {
+                    _keyWinLock = state;
+                    _keyWinLockKnown = true;
+                }
+                else if (type == KeyType.FnKey)
+                {
+                    _keyFnLock = state;
+                    _keyFnLockKnown = true;
+                }
+                else
+                {
+                    return;
+                }
+                MarkRead();
+            }
+        }
+
         // Only a confirmed write becomes desired state; every terminal attempt is observable
         // through lastWrite, including mismatches and timeouts.
         public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
@@ -322,6 +374,10 @@ namespace NUCFix.Core
                 snap["benchmarkModeKnown"] = _benchmarkModeKnown;
                 snap["passiveCooling"] = _passiveCooling;
                 snap["passiveCoolingKnown"] = _passiveCoolingKnown;
+                snap["keyWinLock"] = _keyWinLock;
+                snap["keyWinLockKnown"] = _keyWinLockKnown;
+                snap["keyFnLock"] = _keyFnLock;
+                snap["keyFnLockKnown"] = _keyFnLockKnown;
                 snap["batteryCharge"] = _batteryCharge;
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;

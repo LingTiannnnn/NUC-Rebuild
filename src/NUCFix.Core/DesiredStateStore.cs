@@ -19,11 +19,12 @@ namespace NUCFix.Core
         public const string ProfileConfigPrefix = "profileConfig.";
 
         // Replay order is fixed: configurations first, then the active profile, then the
-        // settings that a profile application can reset.
+        // settings that a profile application can reset. Key locks follow because they are
+        // independent of the profile and also belong to the cross-process desired state.
         public static readonly string[] Order =
         {
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
-            "profile", "passiveCooling", "whisperMode", "whisperFps"
+            "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock"
         };
 
         public static string BaseItem(string key)
@@ -42,12 +43,13 @@ namespace NUCFix.Core
                 return name == "Performance" || name == "Balanced" || name == "BatterySaver";
             }
             return key == "profile" || key == "passiveCooling"
-                || key == "whisperMode" || key == "whisperFps";
+                || key == "whisperMode" || key == "whisperFps"
+                || key == "keyWinLock" || key == "keyFnLock";
         }
 
         // Maps a confirmed console write to the key used by the persisted replay set.
-        // Returns false for items that must not be replayed (transient state and the
-        // battery pair that the vendor service replays from the registry itself).
+        // Key locks also enter the cross-process desired state; benchmark mode stays
+        // transient and the battery pair is replayed by the vendor service from its registry.
         public static bool TryKeyFor(string item, string canonical, out string key)
         {
             key = null;
@@ -64,7 +66,8 @@ namespace NUCFix.Core
             }
 
             if (item == "profile" || item == "passiveCooling"
-                || item == "whisperMode" || item == "whisperFps")
+                || item == "whisperMode" || item == "whisperFps"
+                || item == "keyWinLock" || item == "keyFnLock")
             {
                 key = item;
                 return true;

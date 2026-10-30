@@ -261,7 +261,8 @@ namespace NUCFix.Core
                             write = WriteRunner.Run(item, canonical,
                                 delegate { PerformanceControls.Apply(bound, item, canonical); },
                                 delegate { return PerformanceControls.Read(bound, item, canonical); },
-                                ConfirmPollMs, ConfirmWindowMs, bodyDeadlineUtc);
+                                ConfirmPollMs, ConfirmWindowMs, bodyDeadlineUtc,
+                                PerformanceControls.ApplyGapMs(item), item);
                         }
                     }
                 }
@@ -415,7 +416,8 @@ namespace NUCFix.Core
                 WriteResult write = WriteRunner.Run(item.Key, item.Value,
                     delegate { PerformanceControls.Apply(client, baseItem, item.Value); },
                     delegate { return PerformanceControls.Read(client, baseItem, item.Value); },
-                    ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs));
+                    ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs),
+                    PerformanceControls.ApplyGapMs(item.Key), item.Key);
 
                 if (!write.Confirmed && !IsConnected())
                 {

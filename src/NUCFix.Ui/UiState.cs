@@ -280,6 +280,8 @@ namespace NUCFix.Ui
                 case "whisperFps": return "Whisper 目标帧率";
                 case "batteryMode": return "充电上限";
                 case "batteryChargeLimit": return "自定义充电上限";
+                case "keyWinLock": return "Windows 键锁定";
+                case "keyFnLock": return "Fn 锁定";
                 default: return item;
             }
         }
@@ -296,6 +298,8 @@ namespace NUCFix.Ui
                 case "batteryChargeLimit": return value + "%";
                 case "benchmarkMode":
                 case "passiveCooling":
+                case "keyWinLock":
+                case "keyFnLock":
                     if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "开";
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
                     return value;
@@ -327,6 +331,7 @@ namespace NUCFix.Ui
                 case "whisper mode is off": return "NVIDIA Whisper Mode 未开启";
                 case "passive cooling is on": return "被动散热已开启，请先关闭";
                 case "battery mode is not custom": return "充电上限未设为自定义";
+                case "KeyStateNotFoundException": return "设备未报告该按键状态";
                 default: return error;
             }
         }

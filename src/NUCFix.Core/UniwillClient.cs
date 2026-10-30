@@ -149,6 +149,16 @@ namespace NUCFix.Core
 
             try
             {
+                _cache.SetKeyStates(_proxy.GetCurrentKeyStates());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "keys " + ex.GetType().Name;
+            }
+
+            try
+            {
                 _cache.SetAurora(_proxy.GetProjectAuroraState());
                 anySucceeded = true;
             }
@@ -200,6 +210,14 @@ namespace NUCFix.Core
             RequireProxy().UpdateProfile(index, ac, dc);
         }
 
+        public void EnableKey(KeyType type, bool state)
+        {
+            KeyState key = new KeyState();
+            key.Type = type;
+            key.State = state;
+            RequireProxy().EnableKey(key);
+        }
+
         public PerformanceProfile[] ReadProfiles()
         {
             PerformanceProfile[] profiles = RequireProxy().GetCurrentProfiles().ToArray();
@@ -241,6 +259,22 @@ namespace NUCFix.Core
             BatteryMode mode = RequireProxy().GetBatteryMode();
             _cache.SetBattery(level, mode);
             return level;
+        }
+
+        public bool ReadKeyState(KeyType type)
+        {
+            List<KeyState> keys = RequireProxy().GetCurrentKeyStates();
+            _cache.SetKeyStates(keys);
+
+            if (keys != null)
+            {
+                foreach (KeyState key in keys)
+                {
+                    if (key != null && key.Type == type) return key.State;
+                }
+            }
+
+            throw new KeyStateNotFoundException();
         }
 
         private IUniwillService RequireProxy()
@@ -336,7 +370,7 @@ namespace NUCFix.Core
         public void CurrentKeyboardLedProfileNotification(KeyboardLedProfile CurrentProfile) { }
         public void KeyboardBrightnessNotification(int Ac, int Dc) { }
         public void CurrentLightbarProfileNotification(LightbarProfile CurrentProfile) { }
-        public void KeyStateNotification(KeyState State) { }
+        public void KeyStateNotification(KeyState State) { Safe(delegate { _cache.SetKeyState(State.Type, State.State); }); }
         public void CurrentProfile(ProfileIndex Index) { Safe(delegate { _cache.SetProfile(Index); }); }
         public void ProfileSetting(PerformanceProfile Profile) { Safe(delegate { _cache.SetProfile(Profile); }); }
         public void BenchmarkMode(bool On) { Safe(delegate { _cache.SetBenchmark(On); }); }

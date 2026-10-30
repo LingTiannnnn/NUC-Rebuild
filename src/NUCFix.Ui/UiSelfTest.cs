@@ -257,6 +257,7 @@ namespace NUCFix.Ui
             ControlPageTest(report, ref failures);
             CatalogStateTest(report, ref failures);
             SettingsPageTest(report, ref failures);
+            ShortcutsPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
             SetOnceTest(report, ref failures);
             NavigationTest(report, ref failures);
@@ -807,6 +808,8 @@ namespace NUCFix.Ui
                 UiState.ItemText("whisperFps") == "Whisper 目标帧率" &&
                 UiState.ItemText("batteryMode") == "充电上限" &&
                 UiState.ItemText("batteryChargeLimit") == "自定义充电上限" &&
+                UiState.ItemText("keyWinLock") == "Windows 键锁定" &&
+                UiState.ItemText("keyFnLock") == "Fn 锁定" &&
                 UiState.ItemText("fanTable") == "fanTable",
                 "messages: item names are stable");
             Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "均衡" &&
@@ -816,7 +819,9 @@ namespace NUCFix.Ui
                 UiState.ItemValueText("whisperFps", "45") == "45 帧" &&
                 UiState.ItemValueText("batteryMode", "AcMode") == "100%" &&
                 UiState.ItemValueText("batteryMode", "BestBattery") == "65%" &&
-                UiState.ItemValueText("batteryChargeLimit", "80") == "80%",
+                UiState.ItemValueText("batteryChargeLimit", "80") == "80%" &&
+                UiState.ItemValueText("keyWinLock", "true") == "开" &&
+                UiState.ItemValueText("keyFnLock", "false") == "关",
                 "messages: item values reuse the display names");
             Check(report, ref failures, UiState.WriteErrorText("readback mismatch") == "回读不一致" &&
                 UiState.WriteErrorText("readback timeout") == "回读超时" &&
@@ -824,7 +829,8 @@ namespace NUCFix.Ui
                 UiState.WriteErrorText("not connected") == "控制服务未连接" &&
                 UiState.WriteErrorText("write timeout") == "写入超时" &&
                 UiState.WriteErrorText("unknown item: fanTable") == "未知项目（fanTable）" &&
-                UiState.WriteErrorText("invalid value: 9") == "无效值（9）",
+                UiState.WriteErrorText("invalid value: 9") == "无效值（9）" &&
+                UiState.WriteErrorText("KeyStateNotFoundException") == "设备未报告该按键状态",
                 "messages: write errors are localized");
         }
 
@@ -875,20 +881,23 @@ namespace NUCFix.Ui
         private static void CatalogStateTest(StringBuilder report, ref int failures)
         {
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
-            snapshot["features"] = "WhisperMode";
+            snapshot["features"] = "WhisperMode,KeyWinLock,KeyFnLock";
             snapshot["catalog"] = FakeCatalog();
 
             CatalogModel catalog = CatalogModel.Parse(snapshot);
-            Check(report, ref failures, catalog.Present && catalog.ItemCount == 4 && catalog.TakenOverCount == 3,
+            Check(report, ref failures, catalog.Present && catalog.ItemCount == 6 && catalog.TakenOverCount == 5,
                 "catalog: groups and item counts parse");
 
             HashSet<string> features = CatalogModel.FeatureSet(snapshot);
-            Check(report, ref failures, features.Count == 1 && features.Contains("WhisperMode"),
+            Check(report, ref failures, features.Count == 3 && features.Contains("WhisperMode") &&
+                features.Contains("KeyWinLock") && features.Contains("KeyFnLock"),
                 "catalog: the feature string parses");
             Check(report, ref failures, catalog.GroupState("performance", features, true) == "ready" &&
                 catalog.GroupState("fan", features, true) == "unsupported" &&
                 catalog.GroupState("lighting", features, true) == "pending" &&
-                catalog.GroupState("shortcuts", features, true) == "unknown",
+                catalog.GroupState("shortcuts", features, true) == "ready" &&
+                catalog.GroupState("display", features, true) == "pending" &&
+                catalog.GroupState("battery", features, true) == "pending",
                 "catalog: group states follow takeover and feature support");
 
             MessageLog log = new MessageLog();
@@ -900,13 +909,20 @@ namespace NUCFix.Ui
                 page.TileBadgeText(1) == "设备不支持" &&
                 page.TileState("lighting") == "pending" &&
                 page.TileBadgeText(2) == "未接管" &&
-                page.TileState("shortcuts") == "unknown" &&
-                page.TileBadgeText(3) == "目录未知",
-                "catalog: the six tiles render all four states");
-            Check(report, ref failures, page.ReadyTileCount == 1 && page.UnsupportedTileCount == 1 &&
-                page.PendingTileCount == 3 && page.UnknownTileCount == 1 &&
-                page.CatalogItems == 4 && page.CatalogTakenOver == 3,
+                page.TileState("shortcuts") == "ready" &&
+                page.TileBadgeText(3) == "已接管" &&
+                page.TileState("display") == "pending" &&
+                page.TileState("battery") == "pending",
+                "catalog: the six tiles render the takeover, unsupported and pending states");
+            Check(report, ref failures, page.ReadyTileCount == 2 && page.UnsupportedTileCount == 1 &&
+                page.PendingTileCount == 3 && page.UnknownTileCount == 0 &&
+                page.CatalogItems == 6 && page.CatalogTakenOver == 5,
                 "catalog: tile and catalog counts are exposed");
+
+            ControlPage bare = new ControlPage(new MessageLog());
+            bare.SetCatalog(CatalogModel.Parse(Snapshot(true, true, "")), features, true);
+            Check(report, ref failures, bare.UnknownTileCount == 6 && bare.TileBadgeText(0) == "目录未知",
+                "catalog: an absent directory renders every tile as unknown");
 
             ControlPage offline = new ControlPage(new MessageLog());
             offline.SetCatalog(catalog, features, false);
@@ -929,6 +945,11 @@ namespace NUCFix.Ui
             groups.Add(FakeCatalogGroup("lighting", new object[]
             {
                 FakeCatalogItem("chassisLed", "ChassisLed", false)
+            }));
+            groups.Add(FakeCatalogGroup("shortcuts", new object[]
+            {
+                FakeCatalogItem("keyWinLock", "KeyWinLock", true),
+                FakeCatalogItem("keyFnLock", "KeyFnLock", true)
             }));
             groups.Add(FakeCatalogGroup("display", new object[0]));
             groups.Add(FakeCatalogGroup("battery", new object[0]));
@@ -1120,6 +1141,66 @@ namespace NUCFix.Ui
                 "settings: the last custom limit survives a preset round trip");
         }
 
+        private static void ShortcutsPageTest(StringBuilder report, ref int failures)
+        {
+            List<CatalogItem> items = new List<CatalogItem>();
+            items.Add(new CatalogItem("shortcuts", "keyWinLock", "KeyWinLock", true));
+            items.Add(new CatalogItem("shortcuts", "keyFnLock", "KeyFnLock", true));
+
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["keyWinLock"] = true;
+            snapshot["keyWinLockKnown"] = true;
+            snapshot["keyFnLock"] = false;
+            snapshot["keyFnLockKnown"] = true;
+
+            HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
+            features.Add("KeyWinLock");
+            features.Add("KeyFnLock");
+
+            SettingsPage page = new SettingsPage();
+            page.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, snapshot, features, true);
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 2 &&
+                page.RowLabel(0) == "Windows 键锁定" && page.RowLabel(1) == "Fn 锁定" &&
+                page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
+                page.RowCurrent(0) == "当前：开" && page.RowCurrent(1) == "当前：关",
+                "shortcuts: the two key locks render their live state");
+
+            Check(report, ref failures, page.SelectValue("keyWinLock", "false") &&
+                page.SelectValue("keyFnLock", "true") &&
+                page.PendingChanges().Count == 2 &&
+                page.PendingChanges()[0].Key == "keyWinLock" &&
+                page.PendingChanges()[0].Value == "false" &&
+                page.PendingChanges()[1].Key == "keyFnLock" &&
+                page.PendingChanges()[1].Value == "true" &&
+                page.ApplyButton.IsEnabled,
+                "shortcuts: staged key locks keep the fixed order and enable apply");
+
+            Dictionary<string, object> unread = Snapshot(true, true, "");
+            SettingsPage unreadPage = new SettingsPage();
+            unreadPage.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, unread, features, true);
+            Check(report, ref failures, unreadPage.RowCount == 2 &&
+                unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
+                !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) &&
+                !unreadPage.SelectValue("keyWinLock", "true") &&
+                unreadPage.PendingChanges().Count == 0,
+                "shortcuts: an unread key state stays unknown and read-only");
+
+            HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
+            SettingsPage unsupported = new SettingsPage();
+            unsupported.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, snapshot, noFeatures, true);
+            Check(report, ref failures, unsupported.RowCount == 2 &&
+                unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
+                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) &&
+                !unsupported.SelectValue("keyFnLock", "true") &&
+                unsupported.PendingChanges().Count == 0,
+                "shortcuts: a missing key lock feature is unsupported and read-only");
+
+            Check(report, ref failures, ControlSpec.CanonicalValue("keyWinLock", "True") == "true" &&
+                ControlSpec.CanonicalValue("keyFnLock", "FALSE") == "false" &&
+                ControlSpec.CanonicalValue("keyWinLock", "maybe") == null,
+                "shortcuts: key lock values canonicalize as booleans");
+        }
+
         private static void ProfileConfigPageTest(StringBuilder report, ref int failures)
         {
             ProfileConfigPage page = new ProfileConfigPage();
@@ -1219,6 +1300,10 @@ namespace NUCFix.Ui
 
                 Dictionary<string, object> snapshot = Snapshot(true, true, "");
                 snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
+                snapshot["keyWinLock"] = true;
+                snapshot["keyWinLockKnown"] = true;
+                snapshot["keyFnLock"] = false;
+                snapshot["keyFnLockKnown"] = true;
                 Dictionary<string, object> fan = new Dictionary<string, object>();
                 fan["ageMs"] = 1200;
                 fan["fields"] = new Dictionary<string, object> { { "fan0", "2400" } };
@@ -1230,6 +1315,11 @@ namespace NUCFix.Ui
                     UiState.ParseUtc(dump, "lastReadUtc") != DateTime.MinValue &&
                     UiState.GetString(dump, "footer").IndexOf("快照 1 条", StringComparison.Ordinal) >= 0,
                     "navigation: snapshots keep updating while the monitor page is hidden");
+                Check(report, ref failures, UiState.GetBool(dump, "keyWinLock") &&
+                    UiState.GetBool(dump, "keyWinLockKnown") &&
+                    !UiState.GetBool(dump, "keyFnLock") &&
+                    UiState.GetBool(dump, "keyFnLockKnown"),
+                    "navigation: key lock snapshot fields are dumped");
 
                 CallWindow(window, "BackToControl");
                 dump = ReadDump(dumpPath);

@@ -86,6 +86,7 @@ build.cmd               csc 构建入口
 | P3.3 启动恢复 | 开机后不依赖 UI 恢复已确认状态 | Core 的期望状态、稳定窗口检测、启动回放 | 无 UI 时服务稳定 30 秒后按上次确认状态回放；回读一致；失败不覆盖最后有效状态 |
 | P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线；p4 73 项全 PASS |
 | P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；接管只把对应格子由占位转为可用，不改一级页版式；未接管格子显式标注不可用 |
+| P5.1 快捷开关 | 接管 Windows 键与 Fn 锁定，建立 P5 的取证与回放模板 | 两项白名单写命令、键状态缓存、1 秒同键间隔、期望状态文件与回放、快捷开关设置页 | 两项经真机写入/回读/还原；同键快速回写被间隔保护；状态文件与启动回放可见；p3 77 项全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -437,7 +438,7 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 
 原版 NSS 的托盘启动不完成状态同步：`tray` 分支发布 `SubscribeEvent(false)` 后跳过主窗口显示，监控客户端因此执行 `StopMonitoringAsync`；性能、键盘灯等模块为 OnDemand，仅以 `tray` 启动且未打开窗口的进程中没有 `MobilePerformanceSettingsMgr` 或 `KeyboardProfileManager`；主窗口打开后才构造，键盘配置此时才应用，性能状态此时才读取。新实现不复刻这条依赖：恢复由 Core 在服务稳定后完成，UI 是否打开不影响结果。
 
-- **期望状态来源。** 只记录用户通过新控制台确认过的项：P3.2.1 的写命令在回读一致后更新 Core 的内存期望状态并同步保存到状态文件；没有记录的项不写。写入失败或回读不一致不覆盖上一条有效状态。文件默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 可覆盖；版本 1，条目为 `{key,value}`，只含三档 `profileConfig.<档位>`、`profile`、`passiveCooling`、`whisperMode` 与 `whisperFps`。保存先写同目录临时文件并刷盘，再原子替换；损坏、版本未知或任一条目非法时按空状态处理并记录。`benchmarkMode` 与电池项不进入文件。
+- **期望状态来源。** 只记录用户通过新控制台确认过的项：P3.2.1 的写命令在回读一致后更新 Core 的内存期望状态并同步保存到状态文件；没有记录的项不写。写入失败或回读不一致不覆盖上一条有效状态。文件默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 可覆盖；版本 1，条目为 `{key,value}`，含三档 `profileConfig.<档位>`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps` 以及 P5.1 起的 `keyWinLock`、`keyFnLock`。保存先写同目录临时文件并刷盘，再原子替换；损坏、版本未知或任一条目非法时按空状态处理并记录。`benchmarkMode` 与电池项不进入文件。
 - **稳定窗口。** Core 启动并连上 `UniwillService` 后（开机自启由 P4 固化），连接连续 30 秒无重连、服务可响应且首轮刷新完成，才进入恢复；任何断连重置计时。恢复每个 Core 进程只执行一轮；回放项在进程启动时固定，回放开始前由控制台新确认的写从本轮移除并保存给下一次进程。一轮中断后在下一个稳定窗口继续剩余项，已确认项不重复。UI 的打开、关闭、刷新都不触发恢复。旧控制台 `NucSoftwareStudio` 运行时不写，等它退出。
 - **执行方式。** 恢复项经 Core 单写者队列逐项发送，每项先读 live，相等即完成，否则走与 `set` 相同的守卫与回读确认。顺序固定为三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`；存档 Whisper 为 `Off` 或缺失时跳过帧率。瞬时状态（Benchmark、OSD、临时显示模式等）不恢复；风扇表等未在 P5 验证的写操作不进入恢复范围。单项失败按 1 秒、3 秒退避最多尝试 3 次，超过上限记录并继续其余项，整轮标记为部分失败，不无限循环；断连与 `not connected` 不消耗尝试，等下一个稳定窗口继续。P4 安装器负责禁用旧控制台自启；P3.3 验收时停止旧控制台进程。
 - **可观测性。** Core 快照增加 `restore`：`state`（`none`/`waiting`/`replaying`/`complete`/`partial`）、`error`、`savedUtc`、`startedUtc`、`finishedUtc`、`total`、`done`、`failed`、`pending`、`attempts` 与逐项 `items`（`key`、`value`、`state`、`attempts`）。UI 监控页只展示，不作为触发方。P3.3 的验收范围是 P3.2.5 收窄后的可回放项（三档性能配置、活动档位、被动散热、Whisper 风量与帧率）；电池模式与存档上限由厂商服务按注册表重放，不进入 Core 回放；Benchmark 属瞬时状态不恢复；P5 每接管一个功能，必须同时补齐保存、恢复和回读断言后才能纳入。
@@ -466,6 +467,27 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 - **卸载。** 停新 UI/Core/服务并注销 → 停 `UniwillService` → 按 T0 还原；T0 缺失或校验失败时走 `restore --degraded`，只还原厂商二进制并输出 DEGRADED 报告 → 删除安装目录/快捷方式 → 恢复 NSS 启动项 → 启动服务 → Patcher verify（降级时改为直接核对原厂哈希）、启动项逐值比对、无残留服务/进程 → 删除受管 `.bak`；完整卸载删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，降级卸载保留状态与备份，保留日志。
 - **故障注入。** `--fail-at <stage>` 仅在 `NUCFIX_INSTALL_TEST=1` 时生效，阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`；注入与真实异常走同一回滚路径。
 - **验收门。** `build.cmd` 返回 0；安装器 `--selftest` 覆盖状态文件、版本/损坏、启动项备份、回滚计划与落位/`.bak` 规则；`tools/p4/p4.ps1`（提权）先恢复任何残留安装，再对每个阶段注入失败并断言 Patcher verify 回到基线、无 `NUCFixCore`/安装目录/启动项变化；随后校验落位夹具（创建、复用、拒绝覆盖外来 `.bak`）、完整安装并断言服务自动启动、管道连接、UI 可读、文件/快捷方式/NSS 禁用正确、受管 `.bak` 与原厂哈希、驱动存储未变、`--prune` 保留受管 `.bak` 与 `1UniwillConsole.bak`；卸载后断言 baseline 哈希、服务配置、Run/Approved 全部回到起点、`.bak` 已清理；再模拟 T0 损坏：完整 restore 仍退出 2，卸载降级还原并记录 `Degraded`；事件日志无新增 1026 与涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P5.1 快捷开关
+
+P5 的首个切片只接管快捷开关组里的两个键锁，先把「取证 → 写路径 → 期望状态 → 回放 → 门禁」这条 P5 模板走通；风扇、灯效、显示与数字键盘/OSD 仍不接管。
+
+- **真机取证。** 本机 `GetSupportedFeatures` 报告 `KeyWinLock`、`KeyFnLock`、`KeyNumPad`、`KeyOSD`；`GetCurrentKeyStates` 返回 `WinKey`、`FnKey`、`NumPad` 与 `DisableTouchPadToggle` 的布尔状态。写入探针确认 WinKey/FnKey 可写、可回读、可还原；WinKey 同一键连续写入存在约 800 ms 去抖，间隔不足时第二次写被丢弃。`keyNumPad` 的写入在 KEY85 键盘上始终不生效（无数字键盘），不满足「写入/回读断言齐」；`keyOSD` 只有返回布尔结果的 `EnableOnScreenDisplay`，没有 getter，不进入接管。
+- **Core 写路径。** 白名单增加 `keyWinLock`、`keyFnLock`（布尔，规范串 `true`/`false`），写入 `EnableKey` 后按 100 ms 轮询 `GetCurrentKeyStates` 回读，最多 2 秒。两个键在单写者队列内按 item 强制 1 秒 apply 间隔；间隔不足时等待，等待会越过 body 截止时间则返回 `write abandoned` 且不写硬件。键状态随 `refresh` 与 `KeyStateNotification` 更新；快照增加 `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`。读取列表缺少对应键时返回 `KeyStateNotFoundException`。
+- **期望状态。** 只有回读确认的键锁写更新 `desired` 并进入状态文件；回放顺序在 `whisperFps` 之后追加 `keyWinLock`、`keyFnLock`。键锁与性能项一样受稳定窗口、重试上限与断连续跑约束；厂商服务重启后若 live 与存档不同，由 Core 回放回用户确认值。`benchmarkMode` 仍是瞬时状态，电池项仍由厂商服务按注册表重放。
+- **UI。** 能力目录 shortcuts 组的两项改为已接管，目录仍为 22 项/10 项已接管；一级页变更为 3 个 `ready`（性能、快捷开关、电池）与 3 个 `pending`（风扇、灯效、显示）。快捷开关设置页提供「Windows 键锁定」与「Fn 锁定」两行开关，暂存后按固定顺序应用；键状态未知或特性不支持时行禁用。键锁不进入 `console-defaults.json`：默认文件仍为性能与电池的 10 项，恢复默认值不重置用户的键位偏好。
+- **门禁。** Core 自检覆盖规范串、目录计数、状态缓存与回放键映射；UI 自检覆盖快捷开关页、暂存顺序、未知/不支持状态与 dump 字段；p3 增加真实写入、状态文件落盘、同键快速回写、UI `--set-once`、一级页 3/3 结构与启动回放追加项断言。`keyNumPad` 与 `keyOSD` 继续由目录标记为未接管，UI 只显示「本组其余 2 项尚未接管」。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（172 项）；UI `--selftest` 全绿（180 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（77 项）：
+
+- 启动 Core 后键状态 known，写 `keyWinLock`/`keyFnLock` 到相反值后应答 `confirmed`、快照 live 与 `desired` 一致。
+- confirmed 键锁出现在 `--state` 状态文件的 `items` 中。
+- 立即写回 `keyWinLock` 时调用耗时体现 1 秒同键间隔，且回读确认。
+- UI 经 `--set-once` 写入两键并回读；一级页 3 ready/3 pending，目录 22/10。
+- 启动回放的 `state3` 追加两键，杀服务后继续剩余项，最终 `done=total`。
+- 结束时两键回到门禁开始值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
 ## 补丁规格
 
@@ -619,3 +641,5 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P4 完成：新增 `src/NUCFix.Installer` 事务化安装器；预检检查 Windows 构建、ACPI 设备、`UniwillService` 路径/扩展驱动 1.0.3.11/原始哈希、待重启与旧控制台；T0 快照、阶段状态文件、复制受管 `.bak` 后 `File.Replace` 落位补丁、安装载荷与开始菜单快捷方式、注册 `NUCFixCore`（LocalSystem/自动/带引号 ImagePath）、备份并删除 `NssStartupGuard` Run 值、检测原 NSS `NucSoftwareStudioStartupTask`（启用时写为 1，卸载恢复原 State）、启动修补服务与 Core、UI/管道/事件日志验证；失败按阶段自动回滚，T0 失效时降级到受管 `.bak`。卸载按 T0 还原并恢复两条 NSS 启动链。安装器自检 32 项，p4 门禁 73 项全 PASS。
 - P4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：九个阶段逐一注入失败均回到门禁 T0，无服务/目录/状态/启动项残留；落位夹具验证受管 `.bak` 的创建、复用与拒绝覆盖外来备份；模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备时安装写为 1、卸载恢复 2；完整安装后服务自动启动、Core 管道绑定厂商 PID、UI 可读、`NUCFixCore` 重启后自行重连、`UniwillService.exe.bak` 等于原厂哈希、安装状态记录备份路径与哈希、驱动存储未变、`restore --prune --dry-run` 保留受管 `.bak` 与 `1UniwillConsole.bak`；卸载后门禁 T0 verify match、原厂哈希、NSS Run/Approved 与原生任务状态恢复、无服务/文件/进程/`.bak` 残留；T0 注入损坏后完整 restore 仍退出 2，卸载走降级路径还原二进制、输出 DEGRADED、状态记 `Degraded` 与 `uninstalled-degraded`、`.bak` 被消费；全程无新增 `UniwillService` 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P4 备份闭环修复完成：补丁落位（Patcher `patch`/`place`、安装器 `PatchVendor`）在目标为原厂字节时创建同目录 `<名>.bak`，受管备份按「基名 + 原厂哈希」被 verify/`--prune` 识别并豁免；`restore --degraded` 只消费受管 `.bak` 做点对点还原并返回退出码 4，正常 restore 复核不匹配时只对这些文件再尝试一次 `.bak`；安装器卸载/回滚在 T0 缺失或损坏时自动走降级路径并记录 `Degraded`；快照 manifest 增加 NSS 包身份块（`Installed`/`PackageFullName`/`Version`/`Publisher`/`PackageRoot`/`EntryPoint`/`Healthy`/`BinaryBackedUp=false`/`BackupScope`），`detect` 与预检输出包状态，restore/卸载报告 NSS 边界声明。`tools/e2e/e2e.ps1` 断言 `.bak` 创建、驱动存储不变、verify/prune 豁免与还原后清理。
+- P5.1 完成：白名单新增 `keyWinLock`、`keyFnLock`，键状态随 `refresh` 与 `KeyStateNotification` 写入快照（`keyWinLock`/`keyWinLockKnown`/`keyFnLock`/`keyFnLockKnown`）；同一 item 的两次 apply 间隔 1 秒，回读缺失返回 `KeyStateNotFoundException`；confirmed 键锁进入 `desired` 与状态文件，启动回放顺序在 `whisperFps` 之后追加两键。能力目录 22 项/10 项已接管，快捷键组转为可用；快捷开关设置页提供两行开关，默认值文件仍为性能与电池的 10 项。真机探针确认 WinKey 去抖约 800 ms、FnKey 无去抖、`keyNumPad` 在 KEY85 上写入不生效、`keyOSD` 无 getter，后两者未接管。Core 自检 172、UI 自检 180、p3 77 全 PASS。
+- P5.1 验收通过（`tools/p3/p3.ps1`，提权，77 项全 PASS）：键状态 known 后写入两键到相反值并回读确认；confirmed 键锁出现在状态文件；立即写回 `keyWinLock` 的调用耗时 962 ms，证明同键间隔生效；UI `--set-once` 写入 9 项并回读，一级页 3 ready/3 pending、目录 22/10；启动回放 `state3` 追加两键，杀服务后继续剩余项并以 9/9 完成；结束还原两键原值、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入快捷开关页并截图确认。

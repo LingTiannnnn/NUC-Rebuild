@@ -69,7 +69,7 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 
 写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额立刻释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞只影响它自己的会话。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。`set` 会占用管道读线程最多约 5 秒；watch 帧继续推送，但同一连接的 `status`/`cancel` 排在它后面。
 
-写命令有八个白名单 item：`profile`（`Performance`/`Balanced`/`BatterySaver`）、`benchmarkMode`（`true`/`false`）、`passiveCooling`（`true`/`false`，快照与 `desired` 都是「启用」语义）、`whisperMode`（`Off`/`Quieter`/`Quiet`/`Balanced`）、`whisperFps`（`60`/`45`/`30`）、`profileConfig`（`<档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>`，档位为 `Performance`/`Balanced`/`BatterySaver`，模式为 1–3）、`batteryMode`（`AcMode`/`Custom`/`BestBattery`）与 `batteryChargeLimit`（`50`–`100`，步长 10）。白名单外返回 `unknown item`；枚举名精确匹配，布尔项接受 JSON bool 或 `"true"`/`"false"`，数值项接受字符串或 JSON 整数。
+写命令有十个白名单 item：`profile`（`Performance`/`Balanced`/`BatterySaver`）、`benchmarkMode`（`true`/`false`）、`passiveCooling`（`true`/`false`，快照与 `desired` 都是「启用」语义）、`whisperMode`（`Off`/`Quieter`/`Quiet`/`Balanced`）、`whisperFps`（`60`/`45`/`30`）、`profileConfig`（`<档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>`，档位为 `Performance`/`Balanced`/`BatterySaver`，模式为 1–3）、`keyWinLock`（`true`/`false`，Windows 键锁定启用语义）、`keyFnLock`（`true`/`false`，Fn 锁定启用语义）、`batteryMode`（`AcMode`/`Custom`/`BestBattery`）与 `batteryChargeLimit`（`50`–`100`，步长 10）。白名单外返回 `unknown item`；枚举名精确匹配，布尔项接受 JSON bool 或 `"true"`/`"false"`，数值项接受字符串或 JSON 整数。
 
 `profileConfig` 的 CPU 模式 1/2/3 对应性能/平衡/省电，风扇模式 1/2/3 对应性能/标准/噪声低；写入时 dGPU 模式跟随 CPU 模式。CPU 模式为 1 时风扇 3（噪声低）被拒绝。写入后回读整套 profile 表；若目标档位是当前活动档位，Core 再调用 `ApplyProfile` 让硬件立即生效。
 
@@ -77,31 +77,31 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 
 基准模式互斥由 Core 写入口强制：基准开启时拒绝 `profile`、`passiveCooling`、`whisperMode`、`whisperFps` 与 `profileConfig`（返回 `benchmark mode is on`）；开启基准要求 Whisper 已关闭且被动散热已关闭（分别返回 `whisper mode is on` / `passive cooling is on`）。`benchmarkMode=false` 始终允许。被动散热的厂商参数是 `Disable`，取反只在 Core 内一处完成。
 
-写执行在 worker 线程上：调用 one-way setter 后每 100 ms 读一次对应 getter，最多 2 秒；只有规范串相等才更新 `desired` 并确认写入。setter 或 getter 的异常保留类型名；读到过值但不相等返回 `readback mismatch`，从未读到值返回 `readback timeout`。调用方等待上限 5 秒，worker body 截止 4.5 秒，剩余不足 500 ms 时返回 `write abandoned` 且不调用 setter。调用方超时返回 `write timeout`；worker 之后仍可能落定并在 `lastWrite` 中留下结果，快照是最终事实。
+写执行在 worker 线程上：调用 one-way setter 后每 100 ms 读一次对应 getter，最多 2 秒；只有规范串相等才更新 `desired` 并确认写入。setter 或 getter 的异常保留类型名；读到过值但不相等返回 `readback mismatch`，从未读到值返回 `readback timeout`。调用方等待上限 5 秒，worker body 截止 4.5 秒，剩余不足 500 ms 时返回 `write abandoned` 且不调用 setter。调用方超时返回 `write timeout`；worker 之后仍可能落定并在 `lastWrite` 中留下结果，快照是最终事实。`keyWinLock` 与 `keyFnLock` 在同一 item 的两次 apply 之间强制 1 秒间隔（真机 WinKey 去抖约 800 ms），等待会越过 body 截止时同样返回 `write abandoned`；回读列表缺少对应键时返回 `KeyStateNotFoundException`。
 
 ## 启动恢复
 
-Core 启动时从状态文件加载回放集：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖。只保存通过 Core 回读确认的可回放项：三档 `profileConfig`（键 `profileConfig.<档位>`）、`profile`、`passiveCooling`、`whisperMode` 与 `whisperFps`。`benchmarkMode` 是瞬时状态；电池模式与存档上限由厂商服务按注册表重放，都不进入文件。
+Core 启动时从状态文件加载回放集：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖。只保存通过 Core 回读确认的可回放项：三档 `profileConfig`（键 `profileConfig.<档位>`）、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`、`keyWinLock` 与 `keyFnLock`。`benchmarkMode` 是瞬时状态；电池模式与存档上限由厂商服务按注册表重放，都不进入文件。
 
 文件是版本 1 的 JSON：`{"version":1,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}]}`。保存先写同目录临时文件并刷盘，再原子替换。缺失文件按空状态处理；JSON 损坏、版本未知或任一条目非法（未知键、值不合法、`profileConfig` 键与档位不符）都丢弃整份状态并记录，不删除原文件。写入确认后同步保存；保存失败只记日志，不回滚已确认的硬件写入。
 
 稳定窗口：连接成功、订阅完成且首轮刷新收到设备数据后开始计时，连接连续 30 秒无断连才回放；任何断连或重连重置计时。旧控制台 `NucSoftwareStudio` 在运行时暂不写入，等它退出。每个 Core 进程只执行一轮；回放开始前由控制台新确认的写会从本轮移除，并保存给下一次进程。
 
-回放顺序固定为三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`。`whisperFps` 在存档的 Whisper 模式为 `Off` 或缺失时标记跳过。每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。失败按 1 秒、3 秒退避最多尝试 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续剩余项。已完成项在重连后不重复。回放通过工作线程的单写者队列执行，与 UI 写入串行。
+回放顺序固定为三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`、`keyWinLock`、`keyFnLock`。`whisperFps` 在存档的 Whisper 模式为 `Off` 或缺失时标记跳过。每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。失败按 1 秒、3 秒退避最多尝试 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续剩余项。已完成项在重连后不重复。回放通过工作线程的单写者队列执行，与 UI 写入串行。
 
 快照 `restore` 为 `{ state, error, savedUtc, startedUtc, finishedUtc, total, done, failed, pending, attempts, items }`；`state` 为 `none`/`waiting`/`replaying`/`complete`/`partial`，`items` 每项含 `key`、`value`、`state`（`pending`/`writing`/`done`/`skipped`/`failed`）与 `attempts`。UI 只显示，不触发回放。
 
-snapshot 字段：`schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features`、`catalog`、`profile`、`profiles`、`benchmarkMode`、`benchmarkModeKnown`、`passiveCooling`、`passiveCoolingKnown`、`batteryCharge`、`batteryMode`、`whisperMode`、`whisperFps`、`auroraEnabled`、`auroraEnabledKnown`、`notifications`、`desired`、`lastWrite`、`restore`、`metrics`。`timeUtc` 是快照构建时刻；`lastReadUtc` 是最后一次收到设备数据的时间（轮询读取或通知推送任一），从未收到为空串。`connected` 为 false 时 `connectedSinceUtc` 输出空串；`everConnected` 表示进程启动以来是否成功连接过后端，为 false 且 `lastError` 为空时表示首次连接尚未完成。
+snapshot 字段：`schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features`、`catalog`、`profile`、`profiles`、`benchmarkMode`、`benchmarkModeKnown`、`passiveCooling`、`passiveCoolingKnown`、`keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`、`batteryCharge`、`batteryMode`、`whisperMode`、`whisperFps`、`auroraEnabled`、`auroraEnabledKnown`、`notifications`、`desired`、`lastWrite`、`restore`、`metrics`。`timeUtc` 是快照构建时刻；`lastReadUtc` 是最后一次收到设备数据的时间（轮询读取或通知推送任一），从未收到为空串。`connected` 为 false 时 `connectedSinceUtc` 输出空串；`everConnected` 表示进程启动以来是否成功连接过后端，为 false 且 `lastError` 为空时表示首次连接尚未完成。
 
 `profiles` 是三档性能配置的当前值，每项为 `{ index, ac: { cpuMode, dGpuMode, fanMode }, dc: { ... } }`；连接和 refresh 时从 `GetCurrentProfiles` 读取，`ProfileSetting` 通知按档位更新。`batteryCharge` 是 `GetBatteryChargingLevel` 返回的存档自定义上限，不是电池当前电量，也不是 EC 生效阈值；预设档位下该字段保持不变。
 
-`benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown` 分别表示对应布尔字段是否曾成功取得，初始均为 false。`benchmarkModeKnown` 可由轮询读取或 `BenchmarkMode` 通知确认，`auroraEnabledKnown` 可由轮询读取或 `ProjectAuroraStateNotification` 通知确认；`passiveCoolingKnown` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送尚未消费。确认后，后续读取失败或断连不会清除标志，对应布尔字段保留上次有效值。`ApplySysMon` 只推进 `lastReadUtc` 和指标，不确认这三个字段。
+`benchmarkModeKnown`、`passiveCoolingKnown`、`keyWinLockKnown`、`keyFnLockKnown`、`auroraEnabledKnown` 分别表示对应布尔字段是否曾成功取得，初始均为 false。`benchmarkModeKnown` 可由轮询读取或 `BenchmarkMode` 通知确认，`auroraEnabledKnown` 可由轮询读取或 `ProjectAuroraStateNotification` 通知确认；`passiveCoolingKnown` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送尚未消费。两个键锁的 known 可由 `refresh` 的键列表读取、写入回读或 `KeyStateNotification` 确认。确认后，后续读取失败或断连不会清除标志，对应布尔字段保留上次有效值。`ApplySysMon` 只推进 `lastReadUtc` 和指标，不确认这些字段。
 
-三个 known 键是必需的有效性契约：消费方遇到缺键必须按 unknown 处理，不得回退到 false 或全局 `lastReadUtc`；新 UI + 旧 Core 因缺少这些键而显示 `—` 是预期降级。
+五个 known 键是必需的有效性契约：消费方遇到缺键必须按 unknown 处理，不得回退到 false 或全局 `lastReadUtc`；新 UI + 旧 Core 因缺少这些键而显示 `—` 是预期降级。
 
-`catalog` 是随快照下发的静态能力目录，不读硬件：`groups` 为 `performance`、`fan`、`lighting`、`shortcuts`、`display`、`battery` 六组，每组 `items` 条目含 `id`、`feature`（`FeatureType` 名，空串表示无特性门）与 `takenOver`。当前 22 项、8 项已接管（`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`batteryMode`、`batteryChargeLimit`），其余为 P5 规划项；`cpuPower`/`dGpuPower` 等仍按各自 `FeatureType` 标记。UI 用快照 `features` 判断设备支持并把目录映射到六格；Core 不用目录拒绝写入，白名单 `set` 与互斥守卫仍是唯一写入口。
+`catalog` 是随快照下发的静态能力目录，不读硬件：`groups` 为 `performance`、`fan`、`lighting`、`shortcuts`、`display`、`battery` 六组，每组 `items` 条目含 `id`、`feature`（`FeatureType` 名，空串表示无特性门）与 `takenOver`。当前 22 项、10 项已接管（`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`keyWinLock`、`keyFnLock`、`batteryMode`、`batteryChargeLimit`），其余为 P5 规划项；`cpuPower`/`dGpuPower` 等仍按各自 `FeatureType` 标记。UI 用快照 `features` 判断设备支持并把目录映射到六格；Core 不用目录拒绝写入，白名单 `set` 与互斥守卫仍是唯一写入口。
 
-`desired` 是当前进程内通过 `set` 回读确认过的项，值为规范串；`passiveCooling` 使用启用语义。`profileConfig` 按档位覆盖，最后确认的一档保留；`whisperFps` 与 `batteryChargeLimit` 即使随后切到 `Off` 或预设档位也会保留最后确认值，消费方必须按当前 Whisper/电池模式判断是否适用。跨进程的期望状态是「启动恢复」的版本化文件与快照 `restore`；`desired` 不因重启自动恢复。`lastWrite` 是最近一次通过 item/value 校验的写尝试终态，字段 `item`、`requested`、`observed`、`confirmed`、`error`、`atUtc`，失败也会更新；未写过时 `item` 与 `atUtc` 为空串、`confirmed` 为 false。外部改动或服务重启会让 live 值与 `desired` 不同，Core 不视为错误。
+`desired` 是当前进程内通过 `set` 回读确认过的项，值为规范串；`passiveCooling` 使用启用语义。`profileConfig` 按档位覆盖，最后确认的一档保留；`whisperFps` 与 `batteryChargeLimit` 即使随后切到 `Off` 或预设档位也会保留最后确认值，消费方必须按当前 Whisper/电池模式判断是否适用。两个键锁按最近一次确认值保留。跨进程的期望状态是「启动恢复」的版本化文件与快照 `restore`；`desired` 不因重启自动恢复。`lastWrite` 是最近一次通过 item/value 校验的写尝试终态，字段 `item`、`requested`、`observed`、`confirmed`、`error`、`atUtc`，失败也会更新；未写过时 `item` 与 `atUtc` 为空串、`confirmed` 为 false。外部改动或服务重启会让 live 值与 `desired` 不同，Core 不视为错误。
 
 `metrics` 以 `SysMonType` 名为键（`Cpu`、`Memory`、`dGpu`、`Fan`、`Battery` 等），值为对象：`fields` 是原始 `SystemMonitorData.Data` 键值对，`updatedUtc` 是采集时间，`ageMs` 是快照生成时的年龄。数值不做单位换算，单位保留在值里（如 `1137`、`44`、`1290 Mhz`）。
 
@@ -131,6 +131,8 @@ tools\core-cli\bin\CoreCli.exe set profile Balanced NUCFix.Core.v1   写入并�
 tools\core-cli\bin\CoreCli.exe set profileConfig "Balanced|2|2|2|2" NUCFix.Core.v1   写入三档配置中的一档并回读
 tools\core-cli\bin\CoreCli.exe set batteryMode Custom NUCFix.Core.v1
 tools\core-cli\bin\CoreCli.exe set batteryChargeLimit 80 NUCFix.Core.v1   仅 Custom 档位接受
+tools\core-cli\bin\CoreCli.exe set keyWinLock true NUCFix.Core.v1   写入键锁并回读确认；同键连续写至少间隔 1 秒
+tools\core-cli\bin\CoreCli.exe set keyFnLock false NUCFix.Core.v1
 tools\p2\launch.ps1                        提权全流程：装补丁 → Core 验收 → 还原
 ```
 
@@ -140,7 +142,7 @@ tools\p2\launch.ps1                        提权全流程：装补丁 → Core 
 
 ## 当前边界
 
-- 写：提供八项白名单写命令（`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`batteryMode`、`batteryChargeLimit`），经同一工作线程执行并回读确认；基准模式互斥与自定义充电上限规则在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图，不直接接触硬件。
-- 期望状态：确认写同步保存到版本化状态文件；Core 在连接稳定 30 秒后按固定顺序回放，电池与基准不进入回放。启动回放期间检测旧控制台 `NucSoftwareStudio`。
+- 写：提供十项白名单写命令（`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`keyWinLock`、`keyFnLock`、`batteryMode`、`batteryChargeLimit`），经同一工作线程执行并回读确认；基准模式互斥、自定义充电上限规则与键锁 1 秒同键间隔在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图，不直接接触硬件。
+- 期望状态：确认写同步保存到版本化状态文件；Core 在连接稳定 30 秒后按固定顺序回放，电池与基准不进入回放；键锁在 `whisperFps` 之后回放。启动回放期间检测旧控制台 `NucSoftwareStudio`。
 - P4 安装器在安装前检测旧控制台，备份并删除 `NssStartupGuard` 的 HKCU Run 值，同时检测 NSS 包声明的 `NucSoftwareStudioStartupTask`，启用时写为禁用并恢复原 State；卸载恢复两条链。不接管 NSS 的 `tray` 拉起，也不改 WindowsApps 包内文件。
 - 服务模式由 `NUCFix.Installer` 注册为 `NUCFixCore`（LocalSystem、自动启动、ImagePath 带引号），卸载时注销；测试脚本仍可用 `sc.exe` 建临时实例。

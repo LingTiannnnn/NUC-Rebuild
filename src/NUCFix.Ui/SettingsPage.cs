@@ -45,7 +45,11 @@ namespace NUCFix.Ui
             new ControlSpec("batteryMode", "battery", "充电上限",
                 new string[] { "BestBattery", "Custom", "AcMode" }, UiState.BatteryModeText),
             new ControlSpec("batteryChargeLimit", "battery", "自定义充电上限",
-                new string[] { "70", "80", "90" }, PercentLabel)
+                new string[] { "70", "80", "90" }, PercentLabel),
+            new ControlSpec("keyWinLock", "shortcuts", "Windows 键锁定",
+                new string[] { "false", "true" }, BoolLabel),
+            new ControlSpec("keyFnLock", "shortcuts", "Fn 锁定",
+                new string[] { "false", "true" }, BoolLabel)
         };
 
         public static ControlSpec Find(string item)
@@ -65,7 +69,8 @@ namespace NUCFix.Ui
             ControlSpec spec = Find(item);
             if (spec == null) return null;
 
-            if (item == "benchmarkMode" || item == "passiveCooling")
+            if (item == "benchmarkMode" || item == "passiveCooling"
+                || item == "keyWinLock" || item == "keyFnLock")
             {
                 if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
                 if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
@@ -334,6 +339,11 @@ namespace NUCFix.Ui
                     string limit = StagedValue("batteryChargeLimit");
                     if (IsValidLimit(limit)) changes.Add(Change("batteryChargeLimit", limit));
                 }
+            }
+            else if (CurrentGroup == "shortcuts")
+            {
+                AddStaged(changes, "keyWinLock");
+                AddStaged(changes, "keyFnLock");
             }
 
             return changes;
@@ -796,6 +806,18 @@ namespace NUCFix.Ui
             {
                 if (!UiState.GetBool(snapshot, "passiveCoolingKnown")) return false;
                 value = UiState.GetBool(snapshot, "passiveCooling") ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "keyWinLock")
+            {
+                if (!UiState.GetBool(snapshot, "keyWinLockKnown")) return false;
+                value = UiState.GetBool(snapshot, "keyWinLock") ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "keyFnLock")
+            {
+                if (!UiState.GetBool(snapshot, "keyFnLockKnown")) return false;
+                value = UiState.GetBool(snapshot, "keyFnLock") ? "true" : "false";
                 return true;
             }
             if (spec.Item == "whisperFps")
