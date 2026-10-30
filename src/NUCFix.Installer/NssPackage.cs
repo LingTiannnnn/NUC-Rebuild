@@ -91,8 +91,8 @@ namespace NUCFix.Installer
         {
             if (info == null || !info.Installed)
             {
-                return "nssPackage=missing; the NSS program itself is not covered by the backup "
-                    + "and cannot be restored from it; reinstall the package to recover it; ";
+                return "nssPackage=absent; NSS is not part of the backup and its absence "
+                    + "does not affect the driver-side restore; ";
             }
             if (!info.Healthy)
             {
@@ -106,7 +106,7 @@ namespace NUCFix.Installer
             if (info == null || !info.Installed)
             {
                 return "nss       : " + Name
-                    + " is not installed; the NSS program is not covered by the backup and must be reinstalled";
+                    + " is not installed; nothing to restore for NSS (driver-side restore is unaffected)";
             }
             return "nss       : " + info.PackageName + " " + info.Version
                 + " is not backed up (WindowsApps package); this restore does not recover the NSS program itself";

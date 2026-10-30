@@ -65,7 +65,7 @@ NUCFix.Installer.exe detect
 NUCFix.Installer.exe selftest
 ```
 
-`detect` 只读输出 `nssGuardPresent`、`nssTaskPackageInstalled`、`nssTaskFound`、`nssTaskState`/`nssTaskStateText`、`nssTaskDisabled`，以及 `nssPackageName`、`nssPackageInstalled`、`nssPackageFullName`、`nssPackageVersion`、`nssPackageHealthy`、`nssBinaryBackedUp`（恒为 `false`）与 `nssPackageBoundary` 的 JSON，不需要提权。预检把同一包状态写入日志；包缺失时明确报告 NSS 本体不在备份范围、需要重装该包。
+`detect` 只读输出 `nssGuardPresent`、`nssTaskPackageInstalled`、`nssTaskFound`、`nssTaskState`/`nssTaskStateText`、`nssTaskDisabled`，以及 `nssPackageName`、`nssPackageInstalled`、`nssPackageFullName`、`nssPackageVersion`、`nssPackageHealthy`、`nssBinaryBackedUp`（恒为 `false`）与 `nssPackageBoundary` 的 JSON，不需要提权。预检把同一包状态写入日志；包缺失按普通状态记录：NSS 本体不在备份范围，但没有 NSS 不影响驱动侧还原。
 
 `--fail-at <stage>` 仅用于 P4 门禁，需要同时设置 `NUCFIX_INSTALL_TEST=1`；阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`。注入异常与真实失败走同一回滚路径。
 
@@ -83,7 +83,7 @@ NUCFix.Installer.exe selftest
 - 不改驱动存储、不重装驱动、不修改 `UniwillService` 的失败恢复策略。
 - 卸载只恢复 T0 记录的 NSS 启动链（守卫 Run/Approved 与原生任务 State）；安装期间由其他程序新增的 Run 值不在处理范围内。
 - 受管 `.bak` 是 T1 降级源：与目标同目录、字节等于补丁规格的原厂哈希，只读不写；`verify` 与 `restore --prune` 按「基名 + 原厂哈希」识别并豁免，卸载成功或降级消费后清理。`1UniwillConsole.bak` 是 T0 内的既有文件，不参与该约定。
-- NSS 主程序的二进制不在备份范围内：`AppUp.IntelNUCSoftwareStudio` 是 WindowsApps MSIX 包，包目录 ACL 受限，安装器不复制、不修改包内文件。「一键备份」的实义是驱动侧文件与服务注册表完整、NSS 身份与启动链可查；NSS 本体的兜底是包本身始终安装着，包缺失时只能重装，任何还原报告都不承诺恢复它。
+- NSS 主程序的二进制不在备份范围内：`AppUp.IntelNUCSoftwareStudio` 是 WindowsApps MSIX 包，包目录 ACL 受限，安装器不复制、不修改包内文件。「一键备份」的实义是驱动侧文件与服务注册表完整、NSS 身份与启动链可查；NSS 是否安装不影响驱动侧还原，没有 NSS 就是没有，不作异常上报，也不承诺恢复它。
 - 基线的启动项范围由 `Patcher` 的 `StartupScope.IsTrackedName` 单点决定：只跟踪值名命中 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启值；`SnapshotCommand` 写清单、`VerifyCommand` 比现状、`.reg` 导出过滤三处共用这一个判定。安装器若开始管理别的 Run 值名，必须在同一次改动里扩这个名单——否则快照、校验与还原会一致地看不见它，回滚也无从恢复该值。名单之外的第三方自启项既不进基线，也不会被 `restore` 写入或删除。
 - `patcher verify` 不比对 `registry/*.reg` 的内容，这些导出只服务于 `restore`；因此 `HKLM\SOFTWARE\Uniwill` 下随使用与调参变化的值（`Mode`、性能档 `CpuMode_AC`/`CpuMode_DC`、`WhisperMode`、`Custom_ChargeLimit` 等）会被冻进基线，并在每次 `restore` 时整体写回采集当时的值。
 - UI 不设自启；Core 服务是开机后台入口。

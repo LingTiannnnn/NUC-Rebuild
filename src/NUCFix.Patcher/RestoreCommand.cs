@@ -147,7 +147,7 @@ internal static class RestoreCommand
         if (!nss.Installed)
         {
             Console.WriteLine("nss          : " + nss.PackageName
-                + " is not installed; the NSS program is not covered by the backup and must be reinstalled");
+                + " is not installed; nothing to restore for NSS (driver-side restore is unaffected)");
             return;
         }
         Console.WriteLine("nss          : " + nss.PackageName + " " + nss.Version

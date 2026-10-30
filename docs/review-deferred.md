@@ -62,10 +62,6 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 安装器没有收紧 `\\.\pipe\NUCFix.Core.v1` 的 ACL，仍是创建者与 `LocalSystem` 完全控制、`BuiltinUsers` 读写。按安装用户收紧需要 Core 读取允许的 SID 配置；WCF 端点本身无认证，ACL 不构成机密边界，收紧延后。
 
-## P4：NSS 包缺失只有文案级覆盖
-
-`detect`、预检与还原/卸载报告在 NSS 包缺失时的文案由安装器自检覆盖；WindowsApps 包无法在不破坏用户环境的前提下临时移除，因此没有真机「包缺失」演练。该路径只读、不改系统，风险限于报告文案。
-
 ## P4：回滚降级路径未单独注入
 
 卸载在 T0 损坏时的降级路径由 p4 门禁实测；回滚与卸载共用 `RestoreVendorBinary` 分支，但门禁没有在安装中途同时破坏安装器自己的 T0 再触发回滚。注入需要改写 snapshot 之后、失败之前的 T0，暂无独立用例。

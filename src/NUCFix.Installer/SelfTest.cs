@@ -230,10 +230,12 @@ namespace NUCFix.Installer
             missing.Installed = false;
             string missingLine = NssPackage.BoundaryLine(missing);
             Check(missingLine.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0
-                && missingLine.IndexOf("not covered by the backup", StringComparison.OrdinalIgnoreCase) >= 0,
-                "nss package: a missing package reports the backup boundary");
-            Check(NssPackage.Describe(missing).IndexOf("reinstall the package", StringComparison.OrdinalIgnoreCase) >= 0,
-                "nss package: the preflight note tells the user to reinstall");
+                && missingLine.IndexOf("nothing to restore", StringComparison.OrdinalIgnoreCase) >= 0
+                && missingLine.IndexOf("unaffected", StringComparison.OrdinalIgnoreCase) >= 0,
+                "nss package: an absent package is reported as a neutral boundary");
+            Check(NssPackage.Describe(missing).IndexOf("does not affect", StringComparison.OrdinalIgnoreCase) >= 0
+                && NssPackage.Describe(missing).IndexOf("reinstall", StringComparison.OrdinalIgnoreCase) < 0,
+                "nss package: an absent package does not affect the restore and needs no fix");
 
             NssPackageInfo present = new NssPackageInfo();
             present.Installed = true;
