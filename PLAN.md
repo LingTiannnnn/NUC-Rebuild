@@ -41,21 +41,25 @@ src/NUCFix.Ui           WPF 前端，只发意图，不写硬件
 src/NUCFix.Contracts    WCF 客户端契约克隆（IntelSDK DTO、WCFService 接口）
 src/NUCFix.Installer    事务化安装 / 卸载状态机
 patches/                声明式补丁规格
-baseline/               快照产物：manifest、文件副本、注册表导出、驱动包导出
+baseline/               快照产物：manifest、文件副本、注册表导出、驱动包导出；启动项只记 Uniwill/NSS 相关值
 staging/                补丁工作区：产物与探针，可随时重建
-tools/inspect           元数据、IL 与契约形状阅读器（Cecil）
-tools/repro             崩溃探针、契约对拍、订阅压测客户端
+tools/inspect           元数据、IL 与契约形状阅读器（Cecil）；Inspector.exe 由 build.cmd 产出
+tools/repro             崩溃探针、契约对拍、订阅压测客户端；ReproClient.exe 由 build.cmd 产出
 tools/core-cli          管道命令行客户端
 tools/p2                Core 提权验收脚本
 tools/p3                UI 提权验收脚本
-docs/                   取证报告、Core 与 UI 接口文档
-tests/                  单元测试与还原一致性测试
+tools/p4                安装器提权验收脚本
+tools/e2e               真机端到端验收脚本
+tools/p*/launch.ps1     提权入口：要求 pwsh 7，以管理员运行同目录脚本并回传退出码
+tools/gate              验收串联入口：按 PLAN 顺序跑 build.cmd 与指定阶段门，结果追加到 docs/gate-runs.md
+--selftest              进程内检查：Core、UI、安装器三个 exe 内置
+docs/                   取证报告、Core 与 UI 接口文档、阶段验收记录
 build.cmd               csc 构建入口
 ```
 
 ## 阶段与验收门
 
-任何阶段未通过验收门，不进入下一阶段。
+任何阶段未通过验收门，不进入下一阶段。执行方式：`tools/gate/launch.ps1 -Phase <阶段> -Gate <p2|p3|p4|e2e>`，它先跑 `build.cmd`，失败即停且不执行阶段门，通过后运行该阶段的门脚本并把结果追加到 `docs/gate-runs.md`。
 
 | 阶段 | 目标 | 产出 | 验收门 |
 |---|---|---|---|
@@ -73,10 +77,15 @@ build.cmd               csc 构建入口
 | P3.1.4 刷新结果与字段有效性 | 阻断 watch 清除请求结果，补齐布尔未知态与门断言 | `lastRefreshOutcome`、三个字段有效位、MainWindow 时间推进回归、busy 文案 | 推送推进 `lastReadUtc` 后刷新结果仍保留；真实/探针门无条件断言；Core/UI 自检与 p3 全 PASS |
 | P3.1.5 刷新尝试收口 | 让持久终态可判断新旧，并让未发出的刷新可观测 | `lastRefreshUtc`、历史口径、无连接刷新记账、健康样本等待、Core 自检门 | 时间与发送失败均有断言；真实门等到健康样本；Core 50 项与 p3 31 项全 PASS |
 | P3.1.6 仓库字节与门禁收口 | 保证干净克隆可还原，并消除门禁与文案误报 | `.gitattributes`、baseline 重新入库、Core 项数下限、`--refresh-once` 有界重试、busy 文案、死分支与门禁文档 | 克隆哈希一致且 `restore --dry-run` 为 0；p3 31 项；验收后提交且工作树干净 |
-| P3.2 性能控制 | 一级页经 Core 单写者队列 | 性能控制面板、控制命令、确认与回读、持久化的期望状态 | 写命令只从 Core 发出；UI 只发意图；每项真机回读一致 |
+| P3.1.7 重试与基线哨兵 | 只修两条 P1：partial fresh 可重试、仓库 baseline 持续校验 | 未健康才补发、装补丁前 `restore --dry-run --stop-service` | `fresh + lastError` 能补发且健康后停止；p3 32 项全 PASS |
+| P3.2.1 Core 写路径 | 五项白名单命令经 Core 单写者队列 | `set` 协议、按项回读、内存期望状态、`CoreCli set` | 写只从 Core 发出；五项真机回读一致；p3 写段 PASS |
+| P3.2.2 控制台一级页外壳 | 页面宿主、六格占位与三底栏 | 页面宿主与导航、六格占位、消息条与历史、恢复默认值骨架、监控二级页返回、dump/自检 | UI 不引用 Contracts/WCF；六格进入只读占位；无设置控件与写路径；p3 全 PASS |
+| P3.2.3 能力目录与分组控件 | 按能力分组的模块网格，性能/电池转可用 | 能力目录消费、四态占位、五项控件、请求关联与超时、真实默认值、UI 写段 | UI 不引用 Contracts/WCF；五项经 UI 写入并回读一致；未接管与设备不支持的格子不可操作；p3 52 项全 PASS |
+| P3.2.4 性能语义修正与性能配置页 | 基准互斥、Whisper 双控制、三档性能配置、充电上限 | 基准锁灰与 Core 守卫、Whisper 风量/帧率、三级性能档位高级设置页、自定义充电上限、默认值 v2、目录 22/8 | 后端接受冲突写入但互斥由 UI/Core 双层拒绝；非自定义档位不发送自定义上限；p3 58 项全 PASS |
+| P3.2.5 电池模式与上限语义修正 | 按厂商后端修正 Core/UI/门禁对电池模式与上限关系的理解 | 去掉 Core 预设联动与二次校验、UI 存档值显示与记忆、p3 恢复与断言、文档口径、P3.3 范围收窄 | 模式写入只改 Mode 并保留存档上限；自定义只在 Custom 下写入；门禁结束恢复 AcMode + 存档原值 |
 | P3.3 启动恢复 | 开机后不依赖 UI 恢复已确认状态 | Core 的期望状态、稳定窗口检测、启动回放 | 无 UI 时服务稳定 30 秒后按上次确认状态回放；回读一致；失败不覆盖最后有效状态 |
-| P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线 |
-| P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；未完成功能在 UI 中显式标注不可用 |
+| P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线；p4 36 项全 PASS |
+| P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；接管只把对应格子由占位转为可用，不改一级页版式；未接管格子显式标注不可用 |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -172,9 +181,9 @@ P3 直接消费 Core 的管道与队列语义，这些不变量先固定下来�
 
 ## P3.1 监控面板（二级页）
 
-WPF 纯代码（无 XAML、无 MSBuild），只消费 Core 的管道快照；工程不引用 `NUCFix.Contracts` 或 `System.ServiceModel`，UI 进程没有硬件写路径。窗口标题为「NUC控制台」，当前页面为「监控面板」；性能控制面板（一级页）在 P3.2 接入，届时监控面板作为二级页。`NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
+WPF 纯代码（无 XAML、无 MSBuild），只消费 Core 的管道快照；工程不引用 `NUCFix.Contracts` 或 `System.ServiceModel`，UI 进程没有硬件写路径。窗口标题为「NUC控制台」，当前一级页为六格控制台，监控面板作为二级页保留；分组控件与能力目录在 P3.2.3 接入。`NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
 
-- **窗口。** 连接状态、服务进程、重连次数、性能配置、性能模式、被动散热、电池、静音模式、灯效、功能项、最近问题与全部运行数据；刷新按钮只发 `refresh`。
+- **窗口。** 连接状态、服务进程、重连次数、性能配置、基准模式、被动散热、充电上限、NVIDIA Whisper Mode、灯效、功能项、最近问题与全部运行数据；刷新按钮只发 `refresh`。
 - **管道客户端。** 单连接订阅 `watch`（默认 1 秒），后台读线程 + 写锁；`busy` 退避 10 秒，断线按 1/2/4/8/10 秒重连；关闭窗口释放唯一名额。
 - **首屏。** 无快照且管道连接中为「正在连接控制服务」；管道已连但服务未连上且无错误为「正在读取设备状态」；`everConnected=false` 且有 `lastError` 时显示用户可读的故障原因；曾有连接后断开为「设备连接中断，重试中」；`busy` 为「控制服务正忙，稍后重试」。
 - **可测性。** `--selftest` 覆盖状态分类与 JSON 解析；`--dump-state <path>` 每秒写当前状态；`--pipe` 指定管道用于探针 Core。
@@ -197,7 +206,7 @@ P3.1 的 UI 已能连接 Core 并显示快照，但 `stale`、`metrics` 形状�
 - **优雅关闭。** p3 的最后一步改用 `CloseMainWindow()`，断言 UI 在 3 秒内退出、Core 在 10 秒内回答 `status`、服务 PID 不变；强杀只保留在「第二个 UI 接管」步骤。`docs/ui.md` 的「关闭 UI」由此成为已执行的断言。
 - **busy 竞态。** watch 写入失败时先尝试读取首行；读到 `busy` 仍按 10 秒退避，读不到才按断连退避。Core 的拒绝路径不改，不为拒绝连接增加等待。
 - **请求级错误。** 订阅期间收到 `ok:false` 只更新页脚提示，不结束会话、不触发重连；`stopped` 仍按订阅结束处理。`CorePipeClient` 用 `UiState.IsRequestError` 区分请求错误与连接错误，UI `--selftest` 覆盖该分类；`docs/ui.md` 写明两者的区别。
-- **未知值。** `Unknown` 在 `UiState.Field` 归一为 `—`；电池与 Whisper 在模式未知时只显示数值。`ProfileIndex` 是枚举名（`Balanced` 等），不是数字索引；中文显示名在 P3.1.2 统一建立，P3.2 复用。
+- **未知值。** `Unknown` 在 `UiState.Field` 归一为 `—`；电池与 Whisper 在模式未知时只显示数值。`ProfileIndex` 是枚举名（`Balanced` 等），不是数字索引；中文显示名在 P3.1.2 统一建立，P3.2.3 的控制集合复用。
 - **门的算术。** 第二个 UI 的接管等待从 25 秒放宽到 30 秒；`otherRuntime` 改为按消息排除 `UniwillService` 与 `NUCFix`，不再用 1026 数量与全部事件数相减。
 
 ### 验收门
@@ -223,7 +232,7 @@ P3.1 的 UI 已能连接 Core 并显示快照，但 `stale`、`metrics` 形状�
 - **请求错误可观测。** 订阅期间 `ok:false` 只记为请求错误：更新「最近问题」与 dump 的 `requestError`、`refreshCount`，不改变连接阶段、不触发重连；下一次刷新应答清除。连接层面的 `lastError` 仍由快照提供，两者不混用。
 - **错误名称小字。** 「最近问题」主行保持用户可读文案（设备服务异常/不可达/超时），主行下方增加一行灰色小字显示原始错误名称或 `lastError`（如 `TimeoutException`、`EndpointNotFoundException`、`InvalidOperationException`）；无错误时隐藏。正常用户看到中文句子，排障时能看到真实类型。
 - **写入释放。** UI 的 `StreamWriter` 不再由 `using` 在循环线程无条件释放；退出时先清 `_writer`，再以 500 ms 的 `TryEnter` 尝试释放，取不到就留给进程回收，避免与 UI 线程的 `Refresh` 写并发。Core 侧的 `DisposeWriterIfIdle` 语义在 UI 侧对齐。
-- **显示名。** `ProfileIndex`/`BatteryMode`/`WhisperModeType` 的显示名统一放在 `UiState`：高性能/均衡/省电；交流电/自定义/最佳续航；关闭/更安静/安静/均衡。P3.2 的控制集合复用同一张表；未知值仍为 `—`。
+- **显示名。** `ProfileIndex`/`BatteryMode`/`WhisperModeType` 的显示名统一放在 `UiState`：高性能/均衡/省电；65%/自定义/100%；关闭/更低噪声/低噪声/平衡。控制集合、监控页与消息条复用同一张表；未知值仍为 `—`。
 - **范围。** 不改 WCF 契约、不新增控制命令、不改变页面结构；新增 `lastReadUtc` 字段、错误明细行、`--refresh-once` 测试参数与对应断言。
 
 ### 验收门
@@ -244,7 +253,7 @@ P3.1.2 的 `lastReadUtc` 已贯穿 Core，但 UI 的提示语义还有三处未�
 - **stale 文案分叉。** `UiState.ErrorPrimary` 增加 `hasRead`；stale 且已有读取历史时说「本次刷新未读取设备，显示上次读取的数据」，从未读到时说「本次刷新未读取设备，也没有可用的历史数据」。调用侧用 `lastReadUtc != DateTime.MinValue`。
 - **优先级与持久性。** 「最近问题」主行顺序为 请求错误 > 设备错误（`lastError`） > 刷新注记 > 无；刷新终态与请求错误不被 watch 帧或 `lastReadUtc` 推进清除，只由下一次刷新尝试覆盖。
 - **错误来源可断言。** dump 增加 `errorSource`：`request` / `backend` / `stale` / `none`，由与 `ErrorPrimary` 相同的分支判定；p3 探针段断言 `lastRefreshOutcome=stale` 且 `errorSource=backend`，证明注记终态仍保留但主行让位给真实设备错误。
-- **布尔格 gate。** 性能模式、被动散热、灯效改用 `UiState.BoolText(value, hasRead)`；从未读取时显示 `—`，不再把默认 false 显示成 `关`。自检用 `lastReadUtc` 为空 + `benchmarkMode=true` 的 fixture 钉住。
+- **布尔格 gate。** 基准模式、被动散热、灯效改用 `UiState.BoolText(value, hasRead)`；从未读取时显示 `—`，不再把默认 false 显示成 `关`。自检用 `lastReadUtc` 为空 + `benchmarkMode=true` 的 fixture 钉住。
 - **读取口径。** `docs/core.md` 将 `lastReadUtc` 改为「最后一次收到设备数据的时间（轮询读取或通知推送任一）」，保留与 `timeUtc` 的区别；Core 自检补两件事实：新建缓存为空串，仅 `ApplySysMon` 也能产生可解析的 ISO 时间。
 - **stale 自检。** UI 假管道在 watch 后先回一次 `{ok:true,stale:true,snapshot}`，再回 `ok:false`，使 `CorePipeClient` 的 `isRefresh=true/stale=true` 分发与请求错误后的继续读取在秒级自检中覆盖；`MainWindow` 的锁存/过期由 `UiState` 自检与 p3 覆盖，随后仍能收到 snapshot。
 - **去别名。** dump 只保留 `lastRefreshStale`，删除 `stale`；`docs/ui.md` 的 dump 键名同步。
@@ -292,7 +301,7 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 - **清理。** dump 删除派生别名 `lastRefreshStale`，只保留 `lastRefreshOutcome`；p3、UI 自检与 `docs/ui.md` 同步。首次页脚占位改为 `UiState.FooterText(DateTime.MinValue, 0)`，不再出现「上次更新 · 更新 N 次」。
 - **回归。** MainWindow 自检改用 `OnSnapshot` 驱动，覆盖 Dispatcher 跳转；在现有时间推进序列上断言 `lastRefreshUtc` 随终态更新、历史文案带时刻、stale/error 仍不被 watch 清除。另在未连接窗口调用 `RequestRefresh()`，断言本地发送失败也落终态、计数和 dump。`--refresh-once` 的 false 分支由同一方法覆盖。
 - **门禁。** `p3.ps1` 在装补丁前执行 `NUCFix.Core.exe --selftest`，失败直接终止；p3 增加一项固定 PASS，总项由 30 变为 31。P3.1.4 状态记录中的 Core 数由 47 校准为实测 50。
-- **明确不做。** 不增加 `staleCount`、`lastStaleUtc` 或组合历史；`lastRefreshOutcome` 只表示最近一次尝试，不是审计日志。不解决“已发出但始终无应答”的请求关联/超时，留到 P3.2 的写命令请求标识设计；不为 refresh-busy 增加管道分支。
+- **明确不做。** 不增加 `staleCount`、`lastStaleUtc` 或组合历史；`lastRefreshOutcome` 只表示最近一次尝试，不是审计日志。不解决“已发出但始终无应答”的请求关联/超时；P3.2.1 已让 Core 回显可选整数 id，UI 的 pending map 与超时在 P3.2.3 接入；不为 refresh-busy 增加管道分支。
 
 ### 验收门
 
@@ -327,25 +336,136 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 - 提交后 `git status` 干净，HEAD 包含 `.gitattributes`、renormalize 后的 baseline 和 P3.1.4–P3.1.6 改动。
 - 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P3.1.7 重试与基线哨兵
+
+只处理两条 P1，保持现有终态、错误优先级与页面结构不变。其余 P2/P3 统一记录在 `docs/review-deferred.md`，本阶段不实施；`.gitattributes` 与 baseline 内容由侧边任务负责。
+
+- **partial fresh 可重试。** `RefreshOnceDue` 改为按是否健康判断：pending 或 `connected=false` 不补发；`fresh + lastError` 为空停止；其余 `fresh + lastError` 非空、stale、error 在 `connected=true` 时均可随下一 watch 补发，总尝试数仍最多 3 次。UI 自检补 `fresh + refresh partial` 后补发并递增计数的回归。
+- **baseline 回归哨兵。** p3 在装补丁前执行 `restore --manifest <manifest> --dry-run --stop-service`，退出 0 才继续，否则抛出一次错误。该步骤校验仓库 baseline 与 manifest 哈希，不写盘、不停服务；p3 总数由 31 增为 32，`docs/ui.md` 同步。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 与 UI `--selftest` 全绿；`tools/p3/p3.ps1`（提权）32 项全 PASS：
+
+- UI 自检复现 `fresh + lastError` 后能在健康快照上补发，达到 fresh 健康终态后停止；三次上限、pending 不补发、未连接只发一次保持。
+- p3 在装补丁前出现 baseline dry-run PASS；损坏仓库 baseline 会阻止后续写路径。
+- 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.2.1 Core 写路径
+
+只做 Core 的五项白名单写命令与回读确认，不改 UI。控制集合固定为 `profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`batteryMode`；风扇表、DGpu 温度、显示模式、键鼠/灯条、充电上限与 Aurora 不在本阶段，白名单外一律返回 `unknown item`。
+
+- **协议。** 新增 `set` op，字段 `item`、`value`、可选整数 `id`；所有请求应答回显 id，watch 快照帧不回显。`ok` 与 `confirmed` 同值；应答带 `item`、`requested`、`observed`、`elapsedMs` 与 `snapshot`，失败带 `error`。校验顺序为 item → value → 连接状态。
+- **确认。** worker 线程调用 one-way setter，每 100 ms 读一次对应 getter，最多 2 秒；规范串相等才确认。调用方等待 5 秒，body 截止 4.5 秒，剩余不足 500 ms 返回 `write abandoned` 且不写硬件。异常保留类型名；读到过值但不相等为 `readback mismatch`，从未读成功为 `readback timeout`。
+- **期望状态。** 只有 confirmed 写更新内存 `desired`；所有通过校验的终态更新 `lastWrite`。快照新增 `desired`（item → 规范串）与 `lastWrite`（item/requested/observed/confirmed/error/atUtc）。外部改动或重启造成的 live 与 desired 差异不视为错误；状态文件、版本、原子替换、损坏处理与启动回放见 P3.3。
+- **安全边界。** 未连接不入队、不写硬件；写命令用 null key 入队，不与其它写合并；被动散热的 `Disable` 取反只在 `PerformanceControls` 一处完成。p3 写段前停止旧控制台进程 `NucSoftwareStudio`，写段结束后按原值恢复，再启动 UI。二进制还原会重启服务并按注册表存档值重放设置（`batteryMode` 回到注册表里上次写入的 Mode，不是复位），p3 在最终服务重启后用 `--exit-after-ms` 的临时 Core 再恢复一次并断言服务 PID 不变。
+- **命令与观测。** `CoreCli set <item> <value> [pipe]` 打印原始应答，仅 `ok && confirmed` 退出 0；`--exit-after-ms` 是仅 console 的测试参数，让临时 Core 到点优雅停止。Core 自检覆盖目录/规范化、被动散热取反、回读六种终态、desired/lastWrite、null-key 队列与私有管道 id 回声。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（实测 88 项，门禁只要求 ≥50）；`tools/p3/p3.ps1`（提权）在 P3.1.7 基础上新增写段并全 PASS：
+
+- Core 连接真实后端后停止旧控制台，读取五项原值；原值未知即拒绝写入。
+- 五项逐项写入并断言应答 `confirmed`、`observed`、快照 live、`desired`、fresh `status` 与 `lastWrite`；服务 PID 不变。
+- 不论写入是否确认，按 profile → whisper → battery → benchmark → passive 恢复原值，恢复后五项 live 与 `desired` 全等。
+- 二进制还原重启服务后，用临时 Core 再恢复一次五项原值并断言服务 PID 不变。
+- 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件；p3 总 PASS 为 43。
+
+## P3.2.2 控制台一级页外壳
+
+一级页落地为页面宿主 + 六格占位 + 三底栏；监控面板作为二级页保留。各分组内容、能力目录与真实写入在 P3.2.3 接入。UI 仍只读，不改 Core、WCF 契约或管道协议。
+
+- **页面宿主。** `MainWindow` 增加页头与内容宿主；现有监控内容抽成 `MonitorPage`，新增 `ControlPage` 与共享 `PlaceholderPage`。一级页和占位页显示期间监控页仍消费快照并更新 dump，切换页面不暂停订阅。
+- **六格占位。** 性能、风扇、灯效、快捷开关、显示设置、电池六格全部为「未接管」；每格是标题 + 态徽标 + 一行摘要 + 进入，六格都进入同一个只读占位页，占位页不出现设置控件、不发请求。设备不支持与已接管三态真值在 P3.2.3 由能力目录与 `features` 决定。
+- **底栏。** 左侧消息条显示最新真实状态，点击展开最近 100 条历史；消息来自连接阶段、刷新终态与 `lastWrite` 变化，首个快照只记写入基线。中间恢复默认值只弹确认窗并提示尚未接入，不建默认文件、不发写请求。右侧进入监控面板；监控页页脚增加「返回控制台」。
+- **观测与门禁。** dump 增加 `page`、`group`、`tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`messageCount`、`lastMessage`、`lastMessageLevel`、`defaultsState`、`defaultsConfirmations`、`lastDefaultsUtc`；新增 `--page control|monitor`。UI 自检 115 项覆盖消息、导航、隐藏监控页快照、默认值确认/取消与控件页接线；p3 共 48 项，增加一级页结构、消息条、默认值占位与 busy/接管页断言。
+- **范围。** UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`，没有硬件写路径；原有 `id`/pending map/超时、`--set-once`、五项控件、真实默认文件与 p3 UI 写段移入 P3.2.3。
+
+### 验收门
+
+`build.cmd` 返回 0；UI `--selftest` 全绿（115 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（48 项）且包含一级页结构、消息条与默认值占位断言；六格进入只读占位且无设置控件与写路径；结束时还原基线、服务运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.2.3 能力目录与分组控件
+
+一级页已有页面宿主、六格占位、消息条、默认值骨架与监控二级页；本阶段把性能与电池两格转为可用，其余四格由目录驱动占位。UI 只发意图，写仍由 Core 的白名单 `set` 执行。
+
+- **能力目录。** 快照新增 `catalog`，不读硬件：六组 `performance`、`fan`、`lighting`、`shortcuts`、`display`、`battery`，共 20 项；每项带 `id`、`feature`（`FeatureType` 名或空串）与 `takenOver`。当前接管的五项为 `profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`batteryMode`；`cpuPower`/`dGpuPower`、`fanPower`、键盘灯/灯条/机箱灯、按键锁定、显示、`batteryChargeLimit`/`batteryChargeRate` 仍是 P5 规划项。目录改动不改动 P3.2.1 的写路径与协议。
+- **四态渲染。** 格子状态由目录与 `features` 计算：`ready`（已接管）、`pending`（未接管）、`unsupported`（设备不支持）、`unknown`（目录未知）。只有 `ready` 进设置页；其余进入只读占位页并显示原因，不出现控件。目录必须区分「设备不支持」与「目录未知」，两者都不渲染成可用。
+- **转可用判据。** 三项同时成立才把格子转为可用：能力目录标记已接管、`features` 支持该项、保存/恢复/回读断言齐。P5 接管一个功能只改目录状态与控件，不改一级页版式。
+- **分组控件。** 性能页接入 `profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`，电池页接入 `batteryMode`；复用 `UiState` 的显示名，采用暂存后页面级应用，顺序 profile → benchmark → passive → whisper → battery。profile 确认后等待 3 秒稳定窗再写其余项，给其重置 benchmark/passive 的副作用留出空间。未知当前值、设备不支持和目录未知的行禁用；应用期间控件禁用并逐项显示进度。其余分组仍进入占位页。
+- **请求关联。** `CorePipeClient` 的 `set` 带单调 id、pending map、单飞行与 10 秒超时；读线程先按 id 路由，再按 event/refresh 分发，避免把写应答当成 fresh 刷新。超时后清除 pending 并重新读状态，迟到应答忽略；断连立即完成 pending；快照与 `lastWrite` 是最终事实。
+- **真实默认值。** 新增 `config\console-defaults.json`，构建复制到 UI 输出目录：版本 1，五项有序条目 `profile=Balanced`、`benchmarkMode=false`、`passiveCooling=false`、`whisperMode=Off`、`batteryMode=AcMode`。确认弹窗列出目标值；确认后逐项写入并逐项报消息，单项失败继续、超时或断连停止并重读；文件缺失/非法或不支持项不写硬件。默认文件与恢复流程属于 UI 侧配置与调用，不改动 P3.2.1 的 Core 写路径与协议。
+- **观测。** dump 增加 `page`、`group`、`groupState`、目录与格子计数、`desired`/`lastWrite*`、`message*`、默认值状态、`write*` 与 `setOnce*`；新增 `--defaults` 与可重复的 `--set-once <item>=<value>`，让 p3 无需 UI 自动化即可验证「UI 只发意图」。
+- **profile 副作用。** `profile` 应用后真机可能把 `benchmarkMode` 从刚确认的 `true` 回落为 `false`，`passiveCooling` 也可能被之后的 profile 重新应用改写；`desired` 仍保留写入意图。UI 后续快照显示实际 live，门禁把逐项确认与 desired 作为判据、把 live 回落记录在通过项中，并在末尾按记录原值恢复。恢复之后由服务/旧控制台再次应用 profile 造成的漂移不在门禁范围内。
+- **门禁。** UI 自检 145 项覆盖三态、设置页暂存/顺序、默认值、set 请求体/id/confirmed/mismatch/timeout/断连/单飞行/迟到应答；p3 共 52 项，增加 UI 五项写段、目录状态、默认值文件与 benchmark 回落记录。P3.2.4 完成前 P3.2 整体不关闭。
+
+### 验收门
+
+`build.cmd` 返回 0；UI `--selftest` 全绿（145 项）；Core `--selftest` 全绿（92 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（52 项）：UI 经 `--set-once` 写入五项并逐项回读，desired 全等、其余四项 live 全等，benchmark live 回落被记录；一级页 2 ready/4 pending/0 unsupported/0 unknown、目录 20/5；默认值文件 ready 且 5 条；未接管与设备不支持的格子不出现控件；结束时还原基线、服务运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.2.4 性能语义修正与性能配置页
+
+用户校准性能控制台语义：基准模式与所有其他性能项互斥；Whisper 拆成风量与目标帧率两个控制；性能配置增加三级页；电池档位改为充电上限并增加自定义上限。后端探针确认：基准开启后后端仍接受 profile、`UpdateProfile` 与被动散热写入且不关闭基准；只有写 Whisper 会关闭基准。互斥因此不能依赖后端。
+
+- **基准模式。** 改名并作为性能页唯一保留可操作项；开启时锁灰性能配置、档位选择、被动散热与 Whisper 风量/帧率。Whisper 或被动散热开启时不能打开基准。Core 写入口同步拒绝：基准开启时 `profile`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig` 返回 `benchmark mode is on`；`benchmarkMode=true` 在 Whisper/被动散热开启时分别返回 `whisper mode is on` / `passive cooling is on`。
+- **NVIDIA Whisper Mode。** 风扇风量四选一（关闭/平衡/低噪声/更低噪声，`Balanced`/`Quiet`/`Quieter`），目标最低帧率三选一（60/45/30）。后端 `Get/SetWhisperModeFps` 存在且接受任意整数，UI 限制三档；后端设置模式类型会把 FPS 重置为默认值（平衡 60、低噪声 40、更低噪声 30），所以 UI 固定按「先类型、后帧率」发送，关闭时不发送帧率。`whisperFps` 只在 Whisper 已启用时由 Core 接受。
+- **性能档位高级设置页。** 三档（性能/平衡/省电）各一块，右侧分「外接电源」「电池」两列，用与设置页一致的分段按钮编辑电源模式（1/2/3 = 性能/平衡/省电）与风扇模式（1/2/3 = 性能/标准/噪声低）；不提供活动档位切换，活动档位仍由性能页「性能配置」行选择。dGPU 模式跟随 CPU；电源为性能时风扇不能选噪声低。暂存后只写各档 `profileConfig`；返回性能页。基准开启时整页只读。
+- **充电上限。** 电池页改为「充电上限」：65%（`BestBattery`）/ 自定义（`Custom`）/ 100%（`AcMode`）。厂商后端在 `SetBatteryMode` 内按模式写 EC（`AcMode`→100、`BestBattery`→65、`Custom`→存档上限），Core 只写模式；`GetBatteryChargingLevel` 是存档的自定义上限字段，不是 EC 阈值。自定义上限页面提供 70/80/90 三档，只在自定义档位可操作；切到预设或非自定义时 UI 灰置、清除暂存且不发送自定义值，Core 对非自定义档位的 `batteryChargeLimit` 返回 `battery mode is not custom`。
+- **目录与协议。** 目录扩为 22 项/8 项已接管（新增 `whisperFps`、`profileConfig`，`batteryChargeLimit` 转已接管）；快照增加 `profiles` 三档配置表。`profileConfig` 规范串为 `<档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>`，写入后回读整套表；目标档位为活动档位时再 `ApplyProfile`。
+- **默认值 v2。** 默认文件改为版本 2、10 项：三档 `profileConfig`、`profile=Balanced`、`benchmarkMode=false`、`passiveCooling=false`、`whisperMode=Off`、`whisperFps=60`、`batteryMode=AcMode`、`batteryChargeLimit=80`。Whisper 关闭时跳过 FPS，充电上限非自定义时跳过自定义上限；确认弹窗列出全部目标并标注不适用项。
+- **观测。** dump 增加 `profiles`/`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`/`Staged`/`Locked`、`defaultsSkipped`；`page` 增加 `profileConfig`。UI 自检 165 项、Core 自检 104 项、p3 58 项。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（104 项）；UI `--selftest` 全绿（165 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（58 项）：新写项 `whisperFps`/`profileConfig`/`batteryChargeLimit` 经 Core 回读确认，Whisper/被动散热开启时拒绝基准，基准开启时拒绝其他性能项，非自定义档位拒绝自定义上限，`AcMode` 只写模式并保留存档上限，UI `--set-once` 按兼容顺序写入 7 项并回读；一级页 4 pending/2 ready/0 unsupported/0 unknown、目录 22/8、profile 表 3 行、默认文件 10 条；结束时按原值恢复 profile 表与五项状态、还原基线、服务运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P3.2.5 电池模式与上限语义修正
+
+厂商服务 `UWBatteryCharging` 的 IL 已用 `Inspector.exe` 复核，baseline 与安装版一致：`SetBatteryMode` 内部按模式写 EC，`AcMode`→100、`BestBattery`→65、`Custom`→`_data.ChargeLimit`；`GetBatteryChargingLevel` 返回存档字段，不是 EC 生效阈值；服务 `Init()` 读取注册表 Mode/ChargeLimit 后调用 `ApplyCurrentSetting()` 按 Mode 重放。WCF 链 `UWManager.SetBatteryMode` 固定 `Saved=true`，模式写入会落注册表。
+
+- **Core。** `batteryMode` 只调用 `SetBatteryMode`，删除预设档额外 `SetBatteryCharge`；删除 `BatteryPresetLevel`、`VerifyExpected`、`ReadSecondary`、`WriteRunner` 的二次校验重载与 Engine 对应分支，确认口径改为 `GetBatteryMode` 回读等于目标枚举名。保留 `batteryChargeLimit` 的 Custom 档守卫：非 Custom 写入 level 会立即改写 EC、解除预设档绑定。`desired`/`lastWrite` 语义不变；快照 `batteryCharge` 明确为存档的自定义上限。
+- **UI。** 预设档只发 `batteryMode`，自定义档才发 `batteryChargeLimit`；自定义行显示「存档：N%」而不是「当前：N%」；`_lastCustomLimit` 从存档值初始化/更新，不依赖当前档位。70/80/90 三档与锁定行为保持不变；存档值不在三档内时只读显示，不自动改写。
+- **门禁。** `batteryMode` 写入后只断言 Mode 回读，存档上限保持不变；Custom 下写 90 断言存档值 90；非 Custom 拒绝。恢复顺序改为「需要时先切 Custom → 写回原存档上限 → 恢复原 Mode」，`Test-PerfRestored` 始终校验 `batteryCharge` 等于门禁开始时的存档值；原始存档值不在 Core 允许范围时拒绝写入。门禁不得把用户存档的 80 留成 90。
+- **文档。** 实施时改写 `docs/core.md` 的电池耦合、二次校验与 `batteryCharge` 口径，`docs/ui.md` 的充电上限说明与 p3 描述，删除 `docs/review-deferred.md` 中基于错误前提的两条；`PLAN.md` 的电池口径已按本节修正。补充「EC 生效阈值不可经现有契约读回，门禁只验证 Mode 与存档字段」。
+- **P3.3。** 电池项不进入 Core 启动回放：服务 `Init()` + `ApplyCurrentSetting()` 已按注册表重放 Mode，且在非 Custom 档写 level 会覆盖存档值。P3.3 范围收窄为三档 `profileConfig`、活动档位、被动散热、Whisper 风量与帧率；电池保持厂商自管。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（104 项）；UI `--selftest` 全绿（165 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（58 项）：模式写入只回读 Mode、切换预设保留存档上限、Custom 下上限写入与拒绝规则通过；结束时 `batteryMode` 与 `batteryCharge` 均回到门禁开始时的原值（当前机器为 AcMode/80），还原基线、服务运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件；UI 冒烟检查电池页「存档」文案与 70/80/90 三档。
+
 ## P3.3 启动状态恢复
 
 原版 NSS 的托盘启动不完成状态同步：`tray` 分支发布 `SubscribeEvent(false)` 后跳过主窗口显示，监控客户端因此执行 `StopMonitoringAsync`；性能、键盘灯等模块为 OnDemand，仅以 `tray` 启动且未打开窗口的进程中没有 `MobilePerformanceSettingsMgr` 或 `KeyboardProfileManager`；主窗口打开后才构造，键盘配置此时才应用，性能状态此时才读取。新实现不复刻这条依赖：恢复由 Core 在服务稳定后完成，UI 是否打开不影响结果。
 
-- **期望状态来源。** 只记录用户通过新控制台确认过的项：P3.2 的写命令在回读一致后更新 Core 的持久化期望状态；没有记录的项不写。写入失败或回读不一致不覆盖上一条有效状态。状态文件版本化、原子替换，损坏或版本未知时按空状态处理并记录。
-- **稳定窗口。** Core 启动并连上 `UniwillService` 后（开机自启由 P4 固化），连接连续 30 秒无重连、服务可响应且特性枚举完成，才进入恢复；任何断连重置计时。恢复每个 Core 进程只执行一轮；一轮中断后在下一个稳定窗口继续剩余项，已确认项不重复。UI 的打开、关闭、刷新都不触发恢复。
-- **执行方式。** 恢复项经 Core 单写者队列逐项发送，每项写后回读；瞬时状态（Benchmark、OSD、临时显示模式等）不恢复；风扇表等未在 P5 验证的写操作不进入恢复范围。单项失败按有界退避重试，超过上限记录并继续其余项，整轮标记为部分失败，不无限循环。旧控制台主窗口打开或服务不稳定时不写；P4 负责禁用旧控制台自启，P3.3 验收时临时停用该自启。
-- **可观测性。** Core 快照增加恢复状态（等待稳定 / 正在恢复 / 已完成 / 部分失败）与最后错误；UI 只展示，不作为触发方。P3.3 的验收范围是 P3.2 的性能配置；P5 每接管一个功能，必须同时补齐保存、恢复和回读断言后才能纳入。
+- **期望状态来源。** 只记录用户通过新控制台确认过的项：P3.2.1 的写命令在回读一致后更新 Core 的内存期望状态并同步保存到状态文件；没有记录的项不写。写入失败或回读不一致不覆盖上一条有效状态。文件默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 可覆盖；版本 1，条目为 `{key,value}`，只含三档 `profileConfig.<档位>`、`profile`、`passiveCooling`、`whisperMode` 与 `whisperFps`。保存先写同目录临时文件并刷盘，再原子替换；损坏、版本未知或任一条目非法时按空状态处理并记录。`benchmarkMode` 与电池项不进入文件。
+- **稳定窗口。** Core 启动并连上 `UniwillService` 后（开机自启由 P4 固化），连接连续 30 秒无重连、服务可响应且首轮刷新完成，才进入恢复；任何断连重置计时。恢复每个 Core 进程只执行一轮；回放项在进程启动时固定，回放开始前由控制台新确认的写从本轮移除并保存给下一次进程。一轮中断后在下一个稳定窗口继续剩余项，已确认项不重复。UI 的打开、关闭、刷新都不触发恢复。旧控制台 `NucSoftwareStudio` 运行时不写，等它退出。
+- **执行方式。** 恢复项经 Core 单写者队列逐项发送，每项先读 live，相等即完成，否则走与 `set` 相同的守卫与回读确认。顺序固定为三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`；存档 Whisper 为 `Off` 或缺失时跳过帧率。瞬时状态（Benchmark、OSD、临时显示模式等）不恢复；风扇表等未在 P5 验证的写操作不进入恢复范围。单项失败按 1 秒、3 秒退避最多尝试 3 次，超过上限记录并继续其余项，整轮标记为部分失败，不无限循环；断连与 `not connected` 不消耗尝试，等下一个稳定窗口继续。P4 安装器负责禁用旧控制台自启；P3.3 验收时停止旧控制台进程。
+- **可观测性。** Core 快照增加 `restore`：`state`（`none`/`waiting`/`replaying`/`complete`/`partial`）、`error`、`savedUtc`、`startedUtc`、`finishedUtc`、`total`、`done`、`failed`、`pending`、`attempts` 与逐项 `items`（`key`、`value`、`state`、`attempts`）。UI 监控页只展示，不作为触发方。P3.3 的验收范围是 P3.2.5 收窄后的可回放项（三档性能配置、活动档位、被动散热、Whisper 风量与帧率）；电池模式与存档上限由厂商服务按注册表重放，不进入 Core 回放；Benchmark 属瞬时状态不恢复；P5 每接管一个功能，必须同时补齐保存、恢复和回读断言后才能纳入。
 
 ### 验收门
 
-`build.cmd` 返回 0；Core `--selftest` 覆盖期望状态的保存、版本与损坏处理、恢复状态机；`tools/p3/p3.ps1`（提权）在 P3.2 基础上补：
+`build.cmd` 返回 0；Core `--selftest` 覆盖状态文件的往返、版本与损坏处理、原子替换、回放顺序、稳定窗口、重试上限、断连续跑与部分失败；UI `--selftest` 覆盖启动恢复文案与 dump 映射；`tools/p3/p3.ps1`（提权）在 P3.2.4 基础上补：
 
-- 预置已确认的性能配置，启动 Core 但不打开 UI：30 秒内无恢复写；连续稳定 30 秒后配置被应用且回读一致。
-- 第 10/20 秒断开服务连接：计时重置，恢复前不写；重新稳定后只应用剩余项。
-- 恢复中强杀服务：重连稳定后继续，不重复已确认项，不循环。
-- 写入失败或回读不一致：期望状态保留上一条有效值，快照报告部分失败；写入次数有上界。
-- 打开/关闭 UI 不触发重复恢复；关闭 UI 后状态不回退。
+- 所有 Core 启动带独立 `--state`，不读写生产状态文件。
+- 预置已确认的 `profile`，启动 Core 但不打开 UI：10/20 秒时仍为等待稳定且 live 未变；连续稳定 30 秒后配置被应用且回读一致，attempts 为 1。
+- 第 10 秒与重连后第 10 秒各断开一次服务：每次断开后 Core 先报告断连，重连后计时重置，恢复前不写；最终稳定后只应用剩余项。
+- 恢复中强杀服务：断连时记录已完成项，重连稳定后继续剩余项；已完成项的 attempts 不增加，最终 done 等于 total、failed 为 0，完成后不再重试。
+- 基准开启时回放被守卫拒绝：每项尝试 3 次后整轮为 `partial`，错误含 `benchmark mode is on`；再等 8 秒 attempts 不变。
+- 打开/关闭 UI 不触发重复恢复；关闭 UI 后 live 与 restore 计数不回退。
 - 结束时还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P4 安装 / 卸载状态机
+
+安装器是独立 C# 控制台 `src/NUCFix.Installer`，默认安装到 `C:\Program Files\NUCFix`，Core 以标准 SCM 服务 `NUCFixCore`（自动启动、LocalSystem、带引号 ImagePath）运行；UI 不设开机自启，只创建开始菜单快捷方式。原 NSS 自启有两条链：`HKCU\...\Run\NssStartupGuard` 与包清单声明的 `NucSoftwareStudioStartupTask`。安装时逐值备份并删除守卫 Run 值；同时读取任务 `State`（2/4 启用，0/1/3 禁用），启用时写为 1，状态缺失时创建禁用状态，策略启用（4）则拒绝。卸载恢复守卫原值与任务 `State`/键存在性。本机是守卫链 + 原生 `State=1` 的例外，其他设备通常没有守卫链、原生任务为启用。不改 WindowsApps 包内文件。
+
+- **载荷。** 构建把 Core、Contracts、UI、默认值、Patcher、Mono.Cecil 与补丁规格复制到安装器输出目录；安装器从 `--payload`（默认自身目录）取件。装到安装目录的文件逐项核对来源存在与目标哈希。安装器不安装自身；卸载使用同一份安装器包。
+- **预检。** 提权、x64、Windows 构建号、`ACPI\INOU0000\0` 设备状态、`UniwillService` 路径与原始 SHA-256（补丁规格）、驱动版本、待重启、旧控制台是否运行、`NUCFixCore`/安装目录/安装状态是否存在、Secure Boot 状态记录。旧控制台运行时阻止安装；已有安装时拒绝覆盖，要求先卸载。
+- **状态与备份。** 状态文件 `%ProgramData%\NUCFix\installer-state.json` 版本 1，原子替换；记录阶段、安装目录、T0 备份目录、NSS Run/Approved 原值、快捷方式、补丁后哈希与错误。T0 用 `NUCFix.Patcher snapshot` 生成到 `%ProgramData%\NUCFix\backups\<UTC>`，要求清单完整。每个阶段写入状态后再继续；进程中断后可用 `rollback` 按状态回滚。
+- **安装顺序。** 预检 → T0 快照 → 停旧 UI/新 UI/Core → 停 `UniwillService` 并轮询 PID 消失、复查设备 → Patcher 生成暂存补丁并校验 → `File.Replace` 落位 → 复制载荷、建快捷方式 → 注册并启动 `NUCFixCore` → 备份并删除 NSS Run 值 → 启动修补后的 `UniwillService` 并确认 PID 稳定 → 探测 Core 管道连接与设备状态 → 临时启动 UI 读取一次 → 检查事件日志 → 标记 installed；默认最后拉起 UI，门禁用 `--no-start-ui`。
+- **回滚。** 任一阶段失败自动：停新 UI/Core、停并删除 `NUCFixCore`、停 `UniwillService`、删安装目录/快捷方式、恢复 NSS Run/Approved、按 T0 用 Patcher 还原文件与服务注册表、启动服务、复核 Patcher verify 与启动项；成功回滚删除备份与状态，失败保留状态与备份并报告。
+- **卸载。** 停新 UI/Core/服务并注销 → 停 `UniwillService` → 按 T0 还原 → 删安装目录/快捷方式 → 恢复 NSS 启动项 → 启动服务 → Patcher verify、启动项逐值比对、无残留服务/进程 → 删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，保留日志。
+- **故障注入。** `--fail-at <stage>` 仅在 `NUCFIX_INSTALL_TEST=1` 时生效，阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`；注入与真实异常走同一回滚路径。
+- **验收门。** `build.cmd` 返回 0；安装器 `--selftest` 覆盖状态文件、版本/损坏、启动项备份与回滚计划；`tools/p4/p4.ps1`（提权）先恢复任何残留安装，再对每个阶段注入失败并断言 Patcher verify 回到基线、无 `NUCFixCore`/安装目录/启动项变化；随后完整安装并断言服务自动启动、管道连接、UI 可读、文件/快捷方式/NSS 禁用正确、事件日志干净；最后卸载并断言 baseline 哈希、服务配置、Run/Approved 全部回到起点、服务运行、无新增 1026 与涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
 ## 补丁规格
 
@@ -470,7 +590,7 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P3.1.1 验收通过（`tools/p3/p3.ps1`，提权，25 项全 PASS）：UI 自检 28 项、Core 自检 32 项 → 装补丁 → UI 显示 10 类指标且 `firstMetricValue` 非空 → 第二个 UI 进入 busy → 强杀首个 UI 后 30 秒内接管、服务 PID 不变 → 探针 Core 显示设备服务不可达 → `CloseMainWindow` 98 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。另以不可达后端探针 Core 在 UI 中触发刷新：dump `stale=true`，页脚提示未读取设备，快照计数未推进。
 - P3.1.2 完成：Core 快照增加 `lastReadUtc`，设备数据成功读取时更新；`Engine.Refresh` 用 `RefreshOutcome` 返回实际读取结果，合并请求不再误报 stale；队列异常保留内层类型；UI 页脚改为「上次读取 · 快照 N 条」，stale 提示与请求错误留在「最近问题」，主行显示中文文案、下方小字显示原始错误名；`dump` 增加 `lastReadUtc`、`refreshCount`、`lastRefreshStale`、`requestError`、`errorPrimary`、`errorDetail`；`StreamWriter` 释放改为 500 ms `TryEnter`；三种枚举显示中文名；新增 `--refresh-once`。
 - P3.1.2 验收通过（`tools/p3/p3.ps1`，提权，28 项全 PASS）：Core 自检 39 项、UI 自检 43 项（含假管道 request-error）→ 真实服务 UI `read` 非空、`refresh=1`、`lastRefreshStale=false` → 探针 Core 刷新后 `lastReadUtc` 为空、stale 持续超过 watch 帧、明细为 `EndpointNotFoundException` → `CloseMainWindow` 87 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
-- P3.1.3 完成：stale 文案按 `hasRead` 分叉；「最近问题」优先级改为请求错误 > 设备错误 > 刷新注记，watch 的 `lastReadUtc` 前进时清除 `_lastRefreshStale` 与 `_requestError`；dump 增加 `errorSource`、删除 `stale` 别名；性能模式/被动散热/灯效未读时显示 `—`；`docs/core.md` 的 `lastReadUtc` 口径改为收到设备数据（轮询或推送）；假管道覆盖 stale 成功应答后再请求错误。
+- P3.1.3 完成：stale 文案按 `hasRead` 分叉；「最近问题」优先级改为请求错误 > 设备错误 > 刷新注记，watch 的 `lastReadUtc` 前进时清除 `_lastRefreshStale` 与 `_requestError`；dump 增加 `errorSource`、删除 `stale` 别名；基准模式/被动散热/灯效未读时显示 `—`；`docs/core.md` 的 `lastReadUtc` 口径改为收到设备数据（轮询或推送）；假管道覆盖 stale 成功应答后再请求错误。
 - P3.1.3 验收通过（`tools/p3/p3.ps1`，提权，30 项全 PASS）：Core 自检 40、UI 自检 60 → 真实服务 `read` 非空、`refresh=1`、`lastRefreshStale=false`、`errorSource=none` → 探针 Core `errorSource=backend`、`lastRefreshStale=true`、`lastReadUtc` 为空，2 秒后锁存仍在且主行仍为 backend，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 92 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P3.1.4 完成：UI 以 `lastRefreshOutcome`（`none/fresh/stale/error`）记录最近一次刷新终态，watch 与 `lastReadUtc` 推进不再清除 stale 或请求错误；dump 使用 `lastRefreshOutcome` 表示终态，终态时刻由 P3.1.5 的 `lastRefreshUtc` 提供。Core 增加 `benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown`，三格按字段有效性显示；`busy:` 映射为可重试文案。MainWindow 自检覆盖推进时间的 watch 后 stale/error 仍保留、fresh 才清除；真实后端门要求 `lastError` 为空且 `errorSource=none`。
 - P3.1.4 验收通过（`tools/p3/p3.ps1`，提权，30 项全 PASS）：Core 自检 50、UI 自检 66（含 8 项 MainWindow 状态序列）→ 真实服务 `lastRefreshOutcome=fresh`、`refresh=1`、`lastReadUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`errorSource=backend`，2 秒后终态仍在，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 92 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
@@ -478,4 +598,15 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P3.1.5 验收通过（`tools/p3/p3.ps1`，提权，31 项全 PASS）：Core 自检 50、UI 自检 71（含 10 项 MainWindow 状态序列）→ 真实服务 `lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`errorSource=backend`，2 秒后终态与时刻仍在，dump 无 `lastRefreshStale`，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 99 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P3.1.6 完成：新增 `.gitattributes` 固定 `baseline` 与 `patches` 的 `-text` 字节表示，重新入库后干净克隆的两个 INF 恢复为 `f241efaf…`，克隆构建成功且 `restore --dry-run --stop-service` 返回 0。p3 的 Core 自检改为至少 50 项且失败只记录一次；`--refresh-once` 增加最多 3 次的有界重试，只在终态 stale/error 且快照健康时补发；busy 本地刷新记录 `busy: local` 并显示正确主行与页脚；无时刻兜底分支和旧参数名已移除，P3.1.2–P3.1.4 的现行门禁口径已同步。
 - P3.1.6 验收通过（`tools/p3/p3.ps1`，提权，31 项全 PASS）：Core 自检 50、UI 自检 77（含重试上限、stale/error 补发、fresh 停止、busy 本地失败）→ 真实服务 `lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`errorSource=backend`，2 秒后终态与时刻仍在，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 81 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
-- 下一步：P3.2——性能控制面板（一级页）经 Core 单写者队列接入，监控面板作为二级页；先定控制集合与确认/回读语义，写成功项同时更新期望状态，供 P3.3 的启动恢复使用。
+- P3.1.7 完成：`RefreshOnceDue` 改为未达健康状态才补发，`fresh + lastError` 非空时也能重试，fresh 且错误清空后停止；最多 3 次、pending 与未连接不补发的边界不变。p3 在装补丁前新增 `restore --dry-run --stop-service` 哨兵，持续校验仓库 baseline 与 manifest 哈希；其余 P2/P3 统一记录在 `docs/review-deferred.md`，未修改 `.gitattributes` 或 baseline。
+- P3.1.7 验收通过（`tools/p3/p3.ps1`，提权，32 项全 PASS）：Core 自检 50、UI 自检 79（新增 fresh partial 后补发断言）→ baseline dry-run PASS → 真实服务 `lastRefreshOutcome=fresh`、`lastRefreshUtc` 非空、`lastError` 为空、`errorSource=none` → 探针 Core `lastRefreshOutcome=stale`、`errorSource=backend`，2 秒后终态与时刻仍在，`errorDetail=EndpointNotFoundException` → `CloseMainWindow` 115 ms 退出、Core 仍可 `status`、服务 PID 不变 → 还原基线、`UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P3.2.1 完成：Core 增加五项白名单 `set`（`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`batteryMode`），`PerformanceControls` 固定目录、规范串与被动散热取反；worker 调用 one-way setter 后每 100 ms 回读、最多 2 秒，confirmed 才更新内存 `desired`；快照增加 `desired` 与 `lastWrite`，所有请求应答回显可选整数 id；`CoreCli` 增加 `set`；Core 自检 88 项。
+- P3.2.1 验收通过（`tools/p3/p3.ps1`，提权，43 项全 PASS）：Core 自检 88 → 装补丁 → 真实后端逐项写入 `profile=Balanced`、`benchmarkMode=true`、`passiveCooling=true`、`whisperMode=Quieter`、`batteryMode=BestBattery`（87–848 ms）→ 应答 `confirmed/observed`、快照 live、`desired`、fresh `status` 与 `lastWrite` 全等 → 服务 PID 不变 → 按 profile → whisper → battery → benchmark → passive 恢复原值且 live/`desired` 全等 → UI 监控与既有断言保持 → 还原基线 → 最终服务重启后再恢复一次五项原值、临时 Core 优雅退出且服务 PID 不变 → `UniwillService` 运行、无新增 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件；独立只读回读为 `Performance/false/false/Off/AcMode`。
+- P3.2.2 完成：页面宿主、六格占位、消息条/历史、恢复默认值骨架、监控二级页返回；UI 自检 115、p3 48 全 PASS。
+- P3.2.3 完成：Core 能力目录 20 项/5 项已接管；性能与电池设置页（暂存应用，profile 后 3 秒稳定窗）；set 请求带 id、pending map、单飞行与 10 秒超时；默认值文件五项；UI 自检 145、Core 自检 92、p3 52 全 PASS；benchmark 真机回落按风险记录。
+- P3.2.4 完成：目录 22 项/8 项已接管；基准模式改名并由 UI 锁灰 + Core 写入口双层拒绝其他性能写入；Whisper 拆为风量/目标帧率并固定先类型后帧率；新增三档性能档位高级设置页（每档一块，AC/DC 两列电源与风扇模式、不切换活动档位、dGPU 跟随 CPU、性能电源禁用噪声低风扇）；电池页改为 65%/自定义/100% 充电上限，厂商后端在模式写入内联动 EC，Core 只写 Mode，非自定义档位拒绝自定义值，自定义上限页面提供 70/80/90；默认值 v2 覆盖 10 项并跳过不适用项；快照增加 `profiles`；UI 自检 165、Core 自检 104、p3 58 全 PASS。
+- P3.2.5 完成：`batteryMode` 只写模式并保留存档上限；Core 删除预设档额外写与二次校验；电池页显示「存档」值并保留自定义记忆；p3 恢复顺序为 Custom → 原存档上限 → 原模式；门禁 58 项全 PASS。
+- P3.3 完成：新增版本化状态文件（`%ProgramData%\NUCFix\desired.json`，`--state` 可覆盖，原子替换、损坏/未知版本按空状态）与回放状态机；只保存三档 `profileConfig`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps`，电池与基准不进入；连接稳定 30 秒且旧控制台退出后经单写者队列回放，先读 live、相等跳过，失败按 1/3 秒退避最多 3 次，断连续跑且已完成项不重复；快照增加 `restore`，监控页只展示；Core 自检 156、UI 自检 173、p3 73 全 PASS。
+- P3.3 验收通过（`tools/p3/p3.ps1`，提权，73 项全 PASS）：所有 Core 带独立 `--state`；预置 `profile` 后 20 秒内无写、稳定 30 秒后应用且 attempts=1；两次服务断开重置计时，恢复前不写；回放中强杀服务后只继续剩余项、已完成项 attempts 不变且不循环；基准开启时每项 3 次后 `partial`；UI 开关不重复恢复；结束还原基线、`UniwillService` 运行、无 1026、无涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P4 完成：新增 `src/NUCFix.Installer` 事务化安装器；预检检查 Windows 构建、ACPI 设备、`UniwillService` 路径/扩展驱动 1.0.3.11/原始哈希、待重启与旧控制台；T0 快照、阶段状态文件、`File.Replace` 落位补丁、安装载荷与开始菜单快捷方式、注册 `NUCFixCore`（LocalSystem/自动/带引号 ImagePath）、备份并删除 `NssStartupGuard` Run 值、检测原 NSS `NucSoftwareStudioStartupTask`（启用时写为 1，卸载恢复原 State）、启动修补服务与 Core、UI/管道/事件日志验证；失败按阶段自动回滚。卸载按 T0 还原并恢复两条 NSS 启动链。安装器自检 23 项，p4 门禁 36 项全 PASS。
+- P4 验收通过（`tools/p4/p4.ps1`，提权，36 项全 PASS）：九个阶段逐一注入失败均回到门禁 T0，无服务/目录/状态/启动项残留；模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备时安装写为 1、卸载恢复 2；完整安装后服务自动启动、Core 管道绑定厂商 PID、UI 可读、`NUCFixCore` 重启后自行重连；卸载后门禁 T0 verify match、原厂哈希、NSS Run/Approved 与原生任务状态恢复、无服务/文件/进程残留；全程无新增 `UniwillService` 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
