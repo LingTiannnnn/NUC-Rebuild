@@ -57,5 +57,23 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
   src\NUCFix.Ui\*.cs
 if errorlevel 1 exit /b 1
 
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"tools\inspect\Inspector.exe" ^
+  /r:System.dll /r:System.Core.dll ^
+  /r:"tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" ^
+  tools\inspect\Inspector.cs
+if errorlevel 1 exit /b 1
+copy /y "tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" "tools\inspect\Mono.Cecil.dll" >nul
+if errorlevel 1 exit /b 1
+
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"tools\repro\ReproClient.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.ServiceModel.dll ^
+  /r:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
+  tools\repro\ReproClient.cs
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" "tools\repro\NUCFix.Contracts.dll" >nul
+if errorlevel 1 exit /b 1
+
 popd
 exit /b 0

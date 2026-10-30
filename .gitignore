@@ -6,7 +6,7 @@
 /staging/
 
 # 临时调试工具的输出；同目录的 .cs 与 .exe 保持跟踪
-# （门脚本直接依赖 tools/inspect/Inspector.exe 与 tools/repro/ReproClient.exe，build.cmd 不产出它们）
+# （门脚本直接依赖 tools/inspect/Inspector.exe 与 tools/repro/ReproClient.exe，由 build.cmd 编译产出）
 /tools/repro/*.log
 /tools/inspect/il_dump.txt
 
