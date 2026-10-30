@@ -5,8 +5,15 @@
 # 脚手架、门运行日志与解转储的落盘区
 /staging/
 
-# 临时调试工具的输出；同目录的 .cs 与 .exe 保持跟踪
-# （门脚本直接依赖 tools/inspect/Inspector.exe 与 tools/repro/ReproClient.exe，由 build.cmd 编译产出）
+# 门脚本工具的本地产物：由 build.cmd 从同目录 .cs 编译产出，不入库
+# （这里的 csc 不支持 /deterministic，每次编译都写入链接时间戳；跟踪它们会让
+#   源码零改动的构建把工作树弄脏，也就无法用「工作树干净」当作验收条件）
+/tools/inspect/Inspector.exe
+/tools/inspect/Mono.Cecil.dll
+/tools/repro/ReproClient.exe
+/tools/repro/NUCFix.Contracts.dll
+
+# 临时调试工具的落盘输出
 /tools/repro/*.log
 /tools/inspect/il_dump.txt
 
