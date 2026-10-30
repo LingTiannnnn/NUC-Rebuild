@@ -14,11 +14,24 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         if (args.Length < 1)
         {
-            Console.WriteLine("usage: CoreCli <status|refresh|watch|watchcancel|stall|busy|ping> [pipe] [seconds]");
+            Console.WriteLine("usage: CoreCli <status|refresh|watch|watchcancel|stall|busy|ping|set> [pipe] [seconds]");
+            Console.WriteLine("       CoreCli set <item> <value> [pipe]");
             return 2;
         }
 
         string op = args[0];
+
+        if (op == "set")
+        {
+            if (args.Length < 3)
+            {
+                Console.WriteLine("usage: CoreCli set <item> <value> [pipe]");
+                return 2;
+            }
+            string setPipe = args.Length > 3 ? args[3] : DefaultPipe;
+            return Set(setPipe, args[1], args[2]);
+        }
+
         string pipe = args.Length > 1 ? args[1] : DefaultPipe;
 
         if (op == "busy") return Busy(pipe);
@@ -251,6 +264,57 @@ internal static class Program
 
         Console.WriteLine("snapshots=" + snapshots);
         return snapshots > 0 ? 0 : 1;
+    }
+
+    private static int Set(string pipe, string item, string value)
+    {
+        try
+        {
+            using (NamedPipeClientStream client = Connect(pipe))
+            using (StreamReader reader = new StreamReader(client, new UTF8Encoding(false)))
+            using (StreamWriter writer = new StreamWriter(client, new UTF8Encoding(false)))
+            {
+                writer.AutoFlush = true;
+
+                Dictionary<string, object> request = new Dictionary<string, object>();
+                request["op"] = "set";
+                request["item"] = item;
+                request["value"] = Value(value);
+                writer.WriteLine(new JavaScriptSerializer().Serialize(request));
+
+                string line = reader.ReadLine();
+                if (line == null)
+                {
+                    Console.WriteLine("no response");
+                    return 2;
+                }
+                Console.WriteLine(line);
+
+                Dictionary<string, object> response =
+                    new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;
+                if (response == null) return 1;
+
+                object ok;
+                object confirmed;
+                response.TryGetValue("ok", out ok);
+                response.TryGetValue("confirmed", out confirmed);
+                bool okFlag = ok is bool && (bool)ok;
+                bool confirmedFlag = confirmed is bool && (bool)confirmed;
+                return okFlag && confirmedFlag ? 0 : 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("FAIL " + ex.GetType().Name + ": " + ex.Message);
+            return 2;
+        }
+    }
+
+    private static object Value(string text)
+    {
+        bool parsed;
+        if (bool.TryParse(text, out parsed)) return parsed;
+        return text;
     }
 
     private static int Summarize(string line)

@@ -31,12 +31,21 @@ namespace NUCFix.Core
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
         private int _whisperFps = -1;
+        private readonly List<Dictionary<string, object>> _profiles = new List<Dictionary<string, object>>();
         private bool _auroraEnabled;
         private bool _auroraEnabledKnown;
         private long _notifications;
         private DateTime _connectedSinceUtc;
         private DateTime _lastReadUtc;
         private readonly Dictionary<string, MetricEntry> _metrics = new Dictionary<string, MetricEntry>();
+        private readonly Dictionary<string, string> _desired = new Dictionary<string, string>();
+        private Dictionary<string, object> _restore = EmptyRestore();
+        private string _lastWriteItem = "";
+        private string _lastWriteRequested = "";
+        private string _lastWriteObserved = "";
+        private bool _lastWriteConfirmed;
+        private string _lastWriteError = "";
+        private DateTime _lastWriteUtc;
 
         private void MarkRead()
         {
@@ -98,6 +107,74 @@ namespace NUCFix.Core
             }
         }
 
+        public void SetProfiles(List<PerformanceProfile> profiles)
+        {
+            lock (_gate)
+            {
+                _profiles.Clear();
+                if (profiles != null)
+                {
+                    foreach (PerformanceProfile profile in profiles)
+                    {
+                        if (profile != null) _profiles.Add(ProfileMap(profile));
+                    }
+                }
+                MarkRead();
+            }
+        }
+
+        public void SetProfile(PerformanceProfile profile)
+        {
+            if (profile == null) return;
+            lock (_gate)
+            {
+                string key = profile.Index.ToString();
+                for (int i = 0; i < _profiles.Count; i++)
+                {
+                    if (Convert.ToString(_profiles[i]["index"], CultureInfo.InvariantCulture) == key)
+                    {
+                        _profiles[i] = ProfileMap(profile);
+                        MarkRead();
+                        return;
+                    }
+                }
+                _profiles.Add(ProfileMap(profile));
+                MarkRead();
+            }
+        }
+
+        private static Dictionary<string, object> ProfileMap(PerformanceProfile profile)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["index"] = profile.Index.ToString();
+            map["ac"] = ModeMap(profile.Ac);
+            map["dc"] = ModeMap(profile.Dc);
+            return map;
+        }
+
+        private static Dictionary<string, object> ModeMap(PerformanceMode mode)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["cpuMode"] = mode == null ? 0 : mode.CpuMode;
+            map["dGpuMode"] = mode == null ? 0 : mode.DGpuMode;
+            map["fanMode"] = mode == null ? 0 : mode.FanMode;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> CopyProfiles(List<Dictionary<string, object>> profiles)
+        {
+            List<Dictionary<string, object>> copy = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> profile in profiles)
+            {
+                Dictionary<string, object> clone = new Dictionary<string, object>();
+                clone["index"] = profile["index"];
+                clone["ac"] = new Dictionary<string, object>((Dictionary<string, object>)profile["ac"]);
+                clone["dc"] = new Dictionary<string, object>((Dictionary<string, object>)profile["dc"]);
+                copy.Add(clone);
+            }
+            return copy;
+        }
+
         public void SetBenchmark(bool on)
         {
             lock (_gate)
@@ -113,6 +190,15 @@ namespace NUCFix.Core
             lock (_gate)
             {
                 if (charge >= 0) _batteryCharge = charge;
+                _batteryMode = mode.ToString();
+                MarkRead();
+            }
+        }
+
+        public void SetBatteryMode(BatteryMode mode)
+        {
+            lock (_gate)
+            {
                 _batteryMode = mode.ToString();
                 MarkRead();
             }
@@ -156,6 +242,45 @@ namespace NUCFix.Core
             }
         }
 
+        // Only a confirmed write becomes desired state; every terminal attempt is observable
+        // through lastWrite, including mismatches and timeouts.
+        public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
+        {
+            lock (_gate)
+            {
+                _lastWriteItem = item ?? "";
+                _lastWriteRequested = requested ?? "";
+                _lastWriteObserved = observed ?? "";
+                _lastWriteConfirmed = confirmed;
+                _lastWriteError = error ?? "";
+                _lastWriteUtc = DateTime.UtcNow;
+                if (confirmed && !string.IsNullOrEmpty(item))
+                    _desired[item] = observed ?? "";
+            }
+        }
+
+        public void SetRestore(Dictionary<string, object> status)
+        {
+            lock (_gate) _restore = status ?? EmptyRestore();
+        }
+
+        private static Dictionary<string, object> EmptyRestore()
+        {
+            Dictionary<string, object> status = new Dictionary<string, object>();
+            status["state"] = "none";
+            status["error"] = "";
+            status["savedUtc"] = "";
+            status["startedUtc"] = "";
+            status["finishedUtc"] = "";
+            status["total"] = 0;
+            status["done"] = 0;
+            status["failed"] = 0;
+            status["pending"] = 0;
+            status["attempts"] = 0;
+            status["items"] = new List<Dictionary<string, object>>();
+            return status;
+        }
+
         public void ApplySysMon(SystemMonitorData data)
         {
             lock (_gate)
@@ -191,6 +316,7 @@ namespace NUCFix.Core
                     : _connectedSinceUtc.ToString("o", CultureInfo.InvariantCulture);
                 snap["featureCount"] = _featureCount;
                 snap["features"] = _featureTypes;
+                snap["catalog"] = CapabilityCatalog.Build();
                 snap["profile"] = _profile;
                 snap["benchmarkMode"] = _benchmark;
                 snap["benchmarkModeKnown"] = _benchmarkModeKnown;
@@ -200,9 +326,23 @@ namespace NUCFix.Core
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;
                 snap["whisperFps"] = _whisperFps;
+                snap["profiles"] = CopyProfiles(_profiles);
                 snap["auroraEnabled"] = _auroraEnabled;
                 snap["auroraEnabledKnown"] = _auroraEnabledKnown;
                 snap["notifications"] = _notifications;
+                snap["desired"] = new Dictionary<string, string>(_desired);
+                snap["restore"] = _restore;
+
+                Dictionary<string, object> lastWrite = new Dictionary<string, object>();
+                lastWrite["item"] = _lastWriteItem;
+                lastWrite["requested"] = _lastWriteRequested;
+                lastWrite["observed"] = _lastWriteObserved;
+                lastWrite["confirmed"] = _lastWriteConfirmed;
+                lastWrite["error"] = _lastWriteError;
+                lastWrite["atUtc"] = _lastWriteUtc == default(DateTime)
+                    ? ""
+                    : _lastWriteUtc.ToString("o", CultureInfo.InvariantCulture);
+                snap["lastWrite"] = lastWrite;
 
                 Dictionary<string, object> metrics = new Dictionary<string, object>();
                 DateTime now = DateTime.UtcNow;

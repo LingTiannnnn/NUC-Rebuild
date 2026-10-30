@@ -1,8 +1,47 @@
 # NUCFix.Ui
 
-监控面板（当前只读）：纯代码 WPF（无 XAML、无 MSBuild），通过命名管道消费 Core 快照；工程不引用 `NUCFix.Contracts` 或 `System.ServiceModel`，没有硬件写路径。
+三级控制台（一级六格、二级设置/监控、三级性能档位高级设置）：纯代码 WPF（无 XAML、无 MSBuild），通过命名管道消费 Core 快照，并向 Core 发送带整数 `id` 的 `set` 意图；工程不引用 `NUCFix.Contracts` 或 `System.ServiceModel`，不直接接触硬件。
 
-窗口标题为「NUC控制台」，当前页面为「监控面板」；性能控制面板作为一级页在 P3.2 接入，监控面板届时作为二级页。`NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示它。
+窗口标题为「NUC控制台」，页头副标题按页面切换：一级页「控制台总览」、监控页「监控面板」、设置/占位页「控制台 · 分组名」、性能档位高级设置页「控制台 · 性能档位高级设置」。`NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示它。
+
+## 页面与导航
+
+- 一级页为 3×2 六格：性能、风扇、灯效、快捷开关、显示设置、电池。每格显示标题、态徽标、一行范围摘要与进入/查看。状态来自快照 `catalog` 与 `features`：`ready`（已接管）、`pending`（未接管）、`unsupported`（设备不支持）、`unknown`（目录未知）。本机当前为性能、电池两格 `ready`，其余四格 `pending`，不支持与未知均为 0。
+- 只有 `ready` 格进入设置页：性能页提供基准模式、性能配置、被动散热与 NVIDIA Whisper Mode；电池页提供充电上限与自定义充电上限。其余四格进入同一个只读占位页，页面显示原因，不出现控件、不发写请求。
+- 设置页采用暂存后应用：选项只改本地暂存，点「应用更改」才发送。性能页顺序为「关闭基准（如有）→ profile → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启基准（如有）」；profile 确认后等待 3 秒再写后续项。Whisper 风量写入后必须再写目标帧率，因为后端设置风量会把帧率重置为该档默认值。电池页顺序为「充电上限 → 自定义上限」（仅自定义档位）。
+- 性能页的「性能配置」行保留快捷档位选择，并带「配置 ›」进入三级页；三级页标题为「性能档位高级设置」，只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位，暂存后只写各档 `profileConfig`。三级页「返回性能」回到设置页。
+- 基准模式与其他性能项互斥：基准开启时，性能配置、档位选择、被动散热、Whisper 风量与帧率全部锁灰；Whisper 或被动散热开启时不能打开基准，相应行会显示原因。电池页不受基准模式影响。
+- 自定义充电上限只在「充电上限」为「自定义」时可用；切到 65%/100% 时该行锁灰、暂存值清除，且不向后端发送自定义上限。该行显示后端存档的自定义上限，不是当前 EC 生效阈值。
+- 底栏三格：消息条、恢复默认值、监控面板。监控面板进入二级页；监控页页脚保留刷新，并增加「返回控制台」。
+- 消息条显示最新一条状态；点击打开历史浮层，列出本次会话最近 100 条（最新在前、带时间与级别色）。点击浮层外部或离开控制台会关闭。消息只来自真实管道与快照：连接阶段、刷新终态、`lastWrite` 变化与 UI 写入结果；首个快照只记录写入基线，不回放旧写入；重复的 busy/connect 重试不刷屏。
+
+## 性能与电池控件
+
+- 基准模式：开/关。后端不会自行保证互斥，Core 写入口拒绝基准开启时的其他性能写入，也拒绝 Whisper/被动散热开启时打开基准；UI 同步锁灰。
+- 性能配置：三档快捷选择；三级页每档一块，按「外接电源 / 电池」两列展示电源模式（性能/平衡/省电）与风扇模式（性能/标准/噪声低）的分段按钮，不提供活动档位切换。dGPU 模式跟随 CPU 模式；电源模式为性能时风扇不能选噪声低，选择噪声低会被强制回到性能。
+- 被动散热：开/关。
+- NVIDIA Whisper Mode：风扇风量四选一（关闭/平衡/低噪声/更低噪声），目标最低帧率三选一（60/45/30 帧）。风量为关闭时帧率行锁灰；开启/切换风量时自动带默认或当前帧率一起应用。
+- 充电上限：65%（`BestBattery`）/ 自定义（`Custom`）/ 100%（`AcMode`）。后端 `SetBatteryMode` 内部按模式写 EC（65/100/存档值），Core 只写模式；`GetBatteryChargingLevel` 返回存档的自定义上限，不是当前 EC 阈值。切到自定义时 UI 用记住的存档值下发 `batteryChargeLimit`，该行在自定义档才可操作。
+- 自定义充电上限：70% / 80% / 90%。页面只提供三档；后端存档值不在三档内时只读显示，不自动改写。
+
+## 恢复默认值
+
+默认文件 `console-defaults.json`（构建时从 `config\console-defaults.json` 复制到 UI 输出目录）为版本 2，包含全部已接管项：
+
+```
+profileConfig Performance|1|1|1|1
+profileConfig Balanced|2|2|2|2
+profileConfig BatterySaver|3|3|3|3
+profile=Balanced
+benchmarkMode=false
+passiveCooling=false
+whisperMode=Off
+whisperFps=60
+batteryMode=AcMode
+batteryChargeLimit=80
+```
+
+确认弹窗列出全部目标值并标注不适用项；确认后逐项发送，失败项继续并汇报，超时或断连则停止并重新读取状态。Whisper 为关闭时跳过 `whisperFps`，充电上限非自定义时跳过 `batteryChargeLimit`，这两项仍保留在文件中供后续启用时使用。文件缺失、版本/条目/值非法或包含本机不支持项时不写硬件。
 
 ## 启动
 
@@ -10,21 +49,48 @@
 src\NUCFix.Ui\bin\NUCFix.Ui.exe
   --pipe <name>        Core 管道名（默认 NUCFix.Core.v1）
   --interval <ms>      快照间隔（200–10000，默认 1000）
-  --dump-state <path>  每次快照或状态变化写一份 JSON，含 lastReadUtc、lastRefreshOutcome、lastRefreshUtc、errorSource、refreshCount、requestError 与 firstMetricValue，供验收脚本读取
+  --page <control|monitor>  初始页（默认 control，非法值落 control）
+  --defaults <path>    覆盖默认配置文件路径（默认 exe 同目录 console-defaults.json）
+  --dump-state <path>  每次快照、导航、消息、写入或状态变化写一份 JSON
   --refresh-once       测试参数（非生产轮询）：首个快照后发送一次 refresh，最多 3 次；之后仅在上一终态为 stale/error、当前快照 connected=true 且 lastError 为空时随下一快照补发，进入 fresh 或达到上限即停止
-  --selftest [path]    状态分类、JSON 解析与请求错误自检，可把报告写入文件
+  --set-once <item>=<value>  测试参数，可重复；首个已连接快照后按参数顺序写入，UI 保持打开
+  --selftest [path]    状态分类、消息、目录三态、导航、设置页、性能档位高级设置页、默认值、写请求关联与 JSON 解析自检，可把报告写入文件
 ```
 
-## 连接语义
+dump 保留原有 `lastReadUtc`、`lastRefreshOutcome`、`lastRefreshUtc`、`errorSource`、`refreshCount`、`requestError`、`firstMetricValue` 与监控页字段，并包含：
+
+- `page`（`control` / `monitor` / `settings` / `placeholder` / `profileConfig`）、`group`（当前分组键，否则空串）、`groupState`（当前分组的态）。
+- `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`：一级页计数与目录摘要；本机为 6/4/2/0/0、22/8。
+- `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`：当前档位与配置表。
+- `profileConfigRows`、`profileConfigStaged`、`profileConfigLocked`：三级页行数、待应用项数与锁定状态。
+- `desired`、`lastWriteItem`、`lastWriteRequested`、`lastWriteObserved`、`lastWriteConfirmed`、`lastWriteError`、`lastWriteAtUtc`：来自最新快照的期望状态与写终态。
+- `messageCount`、`lastMessage`、`lastMessageLevel`（`Ok` / `Wait` / `Error`）：消息条当前状态。
+- `defaultsState`（`ready` / `applying` / `done` / `partial` / `failed` / `stopped` / `missing` / `invalid`）、`defaultsEntries`、`defaultsConfirmations`、`lastDefaultsUtc`、`defaultsApplied`、`defaultsFailed`、`defaultsSkipped`、`defaultsLastError`、`defaultsPath`。
+- `writeActive`、`writeSource`（`settings` / `defaults` / `set-once`）、`writeState`、`writeTotal`、`writeDone`、`writeConfirmed`、`writeFailed`、`writeLastError`、`writeCurrentItem`。
+- `setOnceTotal`、`setOnceDone`、`setOnceConfirmed`、`setOnceFailed`、`setOnceLastError`、`setOnceResults`（逐项 `item`/`requested`/`observed`/`confirmed`/`error`/`timedOut`）。
+
+## 连接与写入
 
 - 单连接订阅 `watch`（`seconds=0`），后台线程读快照；`refresh` 走同一连接的写锁，只请求 Core 重读，不直接接触硬件。
 - Core 返回 `busy` 时退避 10 秒；断线按 1/2/4/8/10 秒重连；关闭窗口释放唯一客户端名额。
+- 一级页、设置页、性能档位高级设置页与占位页显示期间仍持续消费快照；监控页即使不可见也更新摘要、错误面板、页脚与 dump，切换页面不会暂停订阅。
+- `set` 请求带单调递增整数 `id`，客户端维护单飞行的 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发，写应答不会被当成 fresh 刷新。超时后清除 pending、重新发送 `refresh`，迟到的同 id 应答忽略；断连立即以 `disconnected` 完成 pending。快照与 `lastWrite` 是最终事实。
+- Core 的互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`。这些错误计入写入失败与消息条，不结束订阅。
 - 首屏：无快照且管道连接中为「正在连接控制服务」；管道已连但服务未连上且无错误为「正在读取设备状态」；`everConnected=false` 且有 `lastError` 时显示用户可读的故障原因；曾有连接后断开为「设备连接中断，重试中」；`busy` 状态与快照中的 `busy:` 错误均显示「控制服务正忙，稍后重试」，刷新请求在 busy 窗口的本地失败另记 `busy: local`。
-- 页面显示连接状态、服务进程、重连次数、性能配置、性能模式、被动散热、电池、静音模式、灯效、功能项、最近问题与全部运行数据；性能配置、电池模式与静音模式显示中文名。页脚采用「上次读取 / 快照」口径，初始为「上次读取 — · 快照 0 条」；「上次读取」取 Core 的 `lastReadUtc`，`watch` 帧增加「快照 N 条」，后端不可达时上次读取不前进。刷新级错误与 stale 提示显示在「最近问题」，主行为用户可读文案，下方小字显示原始错误名；请求级错误不结束订阅、不触发重连。主行按 请求错误 > 设备错误 > 刷新注记 > 无 排序，dump 的 `errorSource`（`request` / `backend` / `stale` / `none`）用同一套分支，便于验收断言实际来源；`request` 表示 UI 请求级终态，包含未到达 Core 的本地失败。从未读到设备时 stale 文案说明没有可用的历史数据。
+- 监控页显示连接状态、服务进程、重连次数、性能配置、基准模式、被动散热、充电上限、NVIDIA Whisper Mode、灯效、功能项、启动恢复、最近问题与全部运行数据；启动恢复只读快照 `restore`，显示无需恢复/等待稳定/等待旧控制台退出/正在恢复 n/m/已完成/部分失败 n/m（带最后错误）；页脚采用「上次读取 / 快照」口径，初始为「上次读取 — · 快照 0 条」；「上次读取」取 Core 的 `lastReadUtc`，`watch` 帧增加「快照 N 条」，后端不可达时上次读取不前进。刷新级错误与 stale 提示显示在「最近问题」，主行为用户可读文案，下方小字显示原始错误名；请求级错误不结束订阅、不触发重连。主行按 请求错误 > 设备错误 > 刷新注记 > 无 排序，dump 的 `errorSource`（`request` / `backend` / `stale` / `none`）用同一套分支，便于验收断言实际来源；`request` 表示 UI 请求级终态，包含未到达 Core 的本地失败。从未读到设备时 stale 文案说明没有可用的历史数据。
 - dump 的 `lastRefreshOutcome`（`none` / `fresh` / `stale` / `error`）表示最近一次已到达终态的刷新尝试，`lastRefreshUtc` 是该终态的 ISO 时刻，尚未到达终态时为空串。刷新应答、请求错误与本地发送失败都会更新终态和时刻；刷新成功应答清空 `requestError`，请求错误保留原始错误。`requestError` 与刷新终态不会被 `watch` 快照或 `lastReadUtc` 推进清除。
 - `refreshCount` 统计已到达终态的刷新尝试，包含本地发送失败。UI 处于 `busy` 阶段时 `RequestRefresh()` 不发送，记录 `lastRefreshOutcome=error`、`requestError=busy: local`、递增计数、更新 `lastRefreshUtc` 并立即 dump；主行显示「上次刷新失败（HH:mm:ss）：控制服务正忙，稍后重试」，页脚显示「控制服务正忙，刷新未发出」。只有非 busy 的发送失败（`CorePipeClient.Refresh()` 返回 false）记录 `send-failed`，主行显示「控制服务未连接」，页脚显示「控制服务未连接，暂时无法刷新」。两者都未到达 Core，`errorSource=request`。
 - 请求错误与 stale 主行使用历史口径，分别带 `上次刷新失败（HH:mm:ss）：…` 与 `上次刷新未读取设备（HH:mm:ss），…` 的终态时刻，一律取 `lastRefreshUtc`，不存在无时刻的兜底文案；后端错误文案不变。只保留最近一次尝试的终态，不保留请求错误、后端错误与 stale 的组合历史，也不提供审计日志。
-- 性能模式、被动散热、灯效分别按 `benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown` 判断字段有效性；对应 known 标志为 false 时显示未知值 `—`，字段确认后按值显示 `开` 或 `关`。
+- 基准模式、被动散热、灯效分别按 `benchmarkModeKnown`、`passiveCoolingKnown`、`auroraEnabledKnown` 判断字段有效性；对应 known 标志为 false 时显示未知值 `—`，字段确认后按值显示 `开` 或 `关`。
+- dump 的 `restoreState`、`restoreError`、`restoreTotal`、`restoreDone`、`restoreFailed`、`restorePending`、`restoreAttempts`、`restoreSavedUtc`、`restoreStartedUtc`、`restoreFinishedUtc` 与 `restoreItems` 直接来自快照 `restore`；UI 只展示，不触发回放。
+
+## 消息语义
+
+- 启动后先记录「正在连接控制服务…」；管道进入 `watching` 记「已连接控制服务」，`busy` 记「控制服务正忙，稍后重试」，`disconnected` 记「控制服务断开：原因」，`request-error` 记「刷新请求失败：原因」。busy 后的自动 connecting 重试不重复记录。
+- 刷新终态 `fresh` 记「刷新完成」（若后端仍有 `lastError` 则记「刷新完成，部分状态读取失败」），`stale` 记「刷新未读取设备」；本地未发出的刷新按 busy/未连接分别记「控制服务正忙，刷新未发出」与「控制服务未连接，刷新未发出」。
+- 快照 `lastWrite.atUtc` 变化时，confirmed 记「写入<项目> 已确认（<值>）」，失败记「写入<项目> 失败：<原因>」；项目与值复用性能配置、Whisper、充电上限与自定义上限的显示名，读回错误显示为回读不一致/回读超时/写入超时等中文。UI 启动后的首个 `lastWrite` 只作为基线，不把启动前的旧写入当成新消息。
+- UI 发起的写入按应答记「写入<项目> 已确认」「失败」「超时，正在重新读取状态」或「控制服务未连接」；应用/默认恢复/测试写入结束时再记一条成功/失败汇总。写入应答的快照会同步更新设置页当前值，后续 watch 仍以最新 live 为准。
+- 消息历史容量 100；连接阶段的重复心跳与同一 `lastWrite.atUtc` 不重复入列。
 
 ## 构建与验收
 
@@ -34,9 +100,13 @@ src\NUCFix.Ui\bin\NUCFix.Ui.exe --selftest staging\ui-selftest.txt
 tools\p3\launch.ps1     提权全流程：装补丁 → Core/UI 验收 → 还原
 ```
 
-`p3.ps1` 共 31 项验收：装补丁前直接执行 Core 自检，要求退出码 0、输出含 `selftest: PASS` 且 PASS 数不少于 50，实际数量只打印、不做等值断言，失败只由外层 catch 记录一次；UI 自检覆盖初始页脚、带 `HH:mm:ss` 的历史主行、未连接发送失败的终态/计数/时刻，以及 dump 不含 `lastRefreshStale`。其余包括引用表无 `NUCFix.Contracts` 与 `System.ServiceModel`、实时指标且首值非空；真实后端 `--refresh-once`（测试参数，最多 3 次，`fresh` 即停）在 30 秒内等待 `lastRefreshOutcome=fresh`、`refreshCount>=1`、`lastReadUtc` 与 `lastRefreshUtc` 非空、`lastError` 为空且 `errorSource=none` 的健康样本，超时报告最后样本的健康字段，等待后的健康断言仍保留。不可达探针只发送一次刷新（快照未连接不补发），要求 `lastRefreshOutcome=stale`、`lastRefreshUtc` 非空、`errorSource=backend`、`lastReadUtc` 为空，等待 2 秒后终态与时刻仍存在、主行仍为 backend 且上次读取不前进；另含快照递增、第二个 UI 的 `busy` 重试、强杀首个 UI 后接管、探针 Core 的服务异常首屏、关闭窗口后 UI 3 秒内退出且 Core 仍可 `status`、还原基线与事件断言。
+`p3.ps1` 共 73 项验收：装补丁前校验仓库 baseline/manifest 哈希（`restore --dry-run --stop-service`，不写盘），并直接执行 Core 自检，要求退出码 0、输出含 `selftest: PASS` 且 PASS 数不少于 50（当前 156）。所有 Core 启动都带独立 `--state`，不读写生产状态文件。Core 连接后先停止旧控制台，执行新写项与互斥守卫：`profile`、`profileConfig`、Whisper 类型 + 帧率、Whisper/被动散热开启时拒绝基准、基准开启时拒绝 profile/被动散热/Whisper/性能配置、`batteryChargeLimit` 非自定义拒绝、`Custom` + 90% 写入、`AcMode` 只写模式并保留存档上限，随后按安全顺序恢复原值。UI `--set-once` 按兼容顺序写 7 项（`profileConfig`、`profile`、`benchmarkMode=false`、`whisperMode`、`whisperFps`、`batteryMode=Custom`、`batteryChargeLimit=90`），断言逐项结果、`desired`、live、profile 表与自定义上限；关闭 UI 后恢复。二进制还原重启服务后会再恢复一次原值并断言服务 PID 不变。启动回放段预置独立状态文件：Core 启动后 20 秒内不写、稳定 30 秒后应用并回读；第 10 秒与重连后第 10 秒各断开一次服务，计时重置且恢复前不写；回放中强杀服务后只继续剩余项且已完成项 attempts 不增加；基准开启时每项尝试 3 次后整轮 `partial` 且不再重试；打开/关闭 UI 不重复恢复。UI 自检 173 项覆盖初始页脚、历史主行、未连接发送失败的终态/计数/时刻、消息日志与级别、目录三态、设置页暂存/顺序/基准锁/Whisper 依赖/自定义上限灰置与存档值记忆、性能档位高级设置页、启动恢复文案、默认值 v2 解析/确认/应用/失败、六格导航与隐藏页快照、set 请求体/id 路由/confirmed/mismatch/timeout/断连/单飞行/迟到应答、dump 不含 `lastRefreshStale`。UI 结构断言要求 `page=control`、六格 4 pending/2 ready/0 unsupported/0 unknown、目录 22/8、profile 表 3 行、性能档位高级设置页 3 块、消息条有真实后端消息、默认值文件 ready 且 10 条、未发生确认；第二个 UI 的 busy 与接管后仍保持 `page=control`。其余包括引用表无 `NUCFix.Contracts` 与 `System.ServiceModel`、实时指标且首值非空；真实后端 `--refresh-once` 在 30 秒内等待健康样本，探针 Core 验证 stale/backend、上次读取不前进；另含快照递增、busy 重试、强杀首个 UI 后接管、关闭窗口后 UI 3 秒内退出且 Core 仍可 `status`、还原基线与事件断言。
 
 ## 当前边界
 
-- 监控面板是二级页，当前没有设置控件，没有写命令。
-- 性能控制面板（一级页）在 P3.2 接入，硬件写仍由 Core 的单写者队列执行。
+- UI 只发送意图：写请求经 Core 的八项白名单 `set` 执行并回读确认；UI 不引用 Contracts/ServiceModel，不直接接触硬件。
+- 性能与电池两格已可用；风扇、灯效、快捷开关、显示设置四格仍是未接管占位。设备不支持与目录未知的格子不渲染控件，也不发写请求。
+- 基准模式互斥由 UI 锁灰与 Core 写入口双层保证；Whisper 风量切换会重置后端帧率，UI 按「先风量、后帧率」发送。
+- 充电上限预设与自定义上限已接入；跨进程期望状态由 Core 的版本化文件保存并在连接稳定 30 秒后回放，UI 只显示监控页的启动恢复状态，不触发回放。
+- `desired` 会保留最后确认的 `whisperFps` 与 `batteryChargeLimit`，即使当前 Whisper 关闭或充电上限不是自定义；跨进程回放集由 Core 状态文件保存，电池项由厂商服务按注册表重放，不进入 Core 启动回放，其余恢复逻辑必须按当前模式判断是否适用。
+- P4 安装器创建开始菜单快捷方式，并在安装结束时通过 shell 拉起 UI；UI 不设登录自启，后台由 `NUCFixCore` 服务承担。

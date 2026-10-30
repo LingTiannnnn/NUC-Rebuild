@@ -27,16 +27,32 @@ namespace NUCFix.Core
         private volatile UniwillClient _client;
         private StartupGuard _guard;
 
+        private readonly DesiredStateStore _store;
+        private ReplayController _replay;
+        private DateTime _stableSinceUtc = DateTime.MinValue;
+
         private int _connectFailures;
         private DateTime _nextConnectAttemptUtc = DateTime.MinValue;
         private DateTime _lastServiceStartUtc = DateTime.MinValue;
 
+        internal const int SetWaitMs = 5000;
+        private const int SetBodyBudgetMs = 4500;
+        private const int ConfirmWindowMs = 2000;
+        private const int ConfirmPollMs = 100;
+
         public Engine(string address, string pipeName, bool autoStartService, Logger log)
+            : this(address, pipeName, autoStartService, log, null)
+        {
+        }
+
+        public Engine(string address, string pipeName, bool autoStartService, Logger log, string statePath)
         {
             _address = address;
             _pipeName = pipeName;
             _autoStartService = autoStartService;
             _log = log;
+            _store = new DesiredStateStore(
+                string.IsNullOrEmpty(statePath) ? CoreConfig.StatePath : statePath, log);
         }
 
         public bool Start(out int exitCode)
@@ -68,6 +84,12 @@ namespace NUCFix.Core
             {
                 _log.Write("pipe name probe was denied; starting anyway (mutex is the instance guard)");
             }
+
+            string stateError;
+            DesiredState saved = _store.Load(out stateError);
+            if (stateError.Length != 0) _log.Write("desired state: " + stateError);
+            _replay = new ReplayController(saved, stateError, null, _log);
+            _cache.SetRestore(_replay.Status());
 
             _running = true;
             PipeServer pipe = new PipeServer(_pipeName, this, _log);
@@ -167,6 +189,130 @@ namespace NUCFix.Core
             }
         }
 
+        public WriteResult Set(string item, object rawValue, int timeoutMs)
+        {
+            string canonical;
+            string validationError;
+            if (!PerformanceControls.TryCanonicalize(item, rawValue, out canonical, out validationError))
+            {
+                _log.Write("set rejected item=" + PerformanceControls.ShortValue(item) + " error=" + validationError);
+                WriteResult rejected = new WriteResult();
+                rejected.Item = item ?? "";
+                rejected.Requested = PerformanceControls.ShortValue(rawValue);
+                rejected.Observed = "";
+                rejected.Error = validationError;
+                rejected.Snapshot = _cache.Build();
+                return rejected;
+            }
+
+            WriteResult result = new WriteResult();
+            result.Item = item;
+            result.Requested = canonical;
+            result.Observed = "";
+
+            if (!IsConnected())
+            {
+                result.Error = "not connected";
+                _cache.RecordWrite(result.Item, result.Requested, result.Observed, false, result.Error);
+                result.Snapshot = _cache.Build();
+                _log.Write("set item=" + item + " requested=" + canonical + " error=not connected");
+                return result;
+            }
+
+            DateTime bodyDeadlineUtc = DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs);
+            WorkItem work = _queue.Enqueue(null, delegate
+            {
+                WriteResult write;
+                try
+                {
+                    UniwillClient client = _client;
+                    if (client == null || !client.IsOpen || client.Faulted)
+                    {
+                        write = new WriteResult();
+                        write.Item = item;
+                        write.Requested = canonical;
+                        write.Observed = "";
+                        write.Error = "not connected";
+                    }
+                    else if (DateTime.UtcNow >= bodyDeadlineUtc.AddMilliseconds(-500))
+                    {
+                        // The caller is about to be told the command timed out; do not touch
+                        // hardware after that point.
+                        write = new WriteResult();
+                        write.Item = item;
+                        write.Requested = canonical;
+                        write.Observed = "";
+                        write.Error = "write abandoned";
+                    }
+                    else
+                    {
+                        UniwillClient bound = client;
+                        string guardError = PerformanceControls.Guard(bound, item, canonical);
+                        if (guardError.Length != 0)
+                        {
+                            write = new WriteResult();
+                            write.Item = item;
+                            write.Requested = canonical;
+                            write.Observed = "";
+                            write.Error = guardError;
+                        }
+                        else
+                        {
+                            write = WriteRunner.Run(item, canonical,
+                                delegate { PerformanceControls.Apply(bound, item, canonical); },
+                                delegate { return PerformanceControls.Read(bound, item, canonical); },
+                                ConfirmPollMs, ConfirmWindowMs, bodyDeadlineUtc);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    write = new WriteResult();
+                    write.Item = item;
+                    write.Requested = canonical;
+                    write.Observed = "";
+                    write.Error = ex.GetType().Name;
+                }
+
+                ApplyWriteOutcome(_cache, write);
+                if (write.Confirmed) PersistConfirmed(item, canonical);
+                _log.Write("set item=" + item + " requested=" + canonical
+                    + " observed=" + write.Observed + " confirmed=" + write.Confirmed
+                    + " elapsed=" + write.ElapsedMs + "ms error=" + (write.Error ?? ""));
+                write.Snapshot = _cache.Build();
+                return write;
+            });
+
+            try
+            {
+                if (!work.Completion.Task.Wait(timeoutMs))
+                {
+                    result.Error = "write timeout";
+                    result.ElapsedMs = timeoutMs;
+                    result.Snapshot = _cache.Build();
+                    _log.Write("set item=" + item + " requested=" + canonical + " caller timeout");
+                    return result;
+                }
+
+                return (WriteResult)work.Completion.Task.Result;
+            }
+            catch (AggregateException ex)
+            {
+                Exception inner = UnwrapAggregate(ex);
+                result.Error = inner.GetType().Name;
+                result.Snapshot = _cache.Build();
+                _cache.RecordWrite(item, canonical, "", false, result.Error);
+                result.Snapshot = _cache.Build();
+                _log.Write("set item=" + item + " requested=" + canonical + " error=" + result.Error);
+                return result;
+            }
+        }
+
+        internal static void ApplyWriteOutcome(StateCache cache, WriteResult result)
+        {
+            cache.RecordWrite(result.Item, result.Requested, result.Observed, result.Confirmed, result.Error);
+        }
+
         internal static Exception UnwrapAggregate(Exception error)
         {
             AggregateException aggregate = error as AggregateException;
@@ -180,8 +326,6 @@ namespace NUCFix.Core
         {
             while (_running)
             {
-                WorkItem item = _queue.Take(250);
-
                 if (!IsConnected() && _client != null)
                 {
                     _log.Write("backend connection lost");
@@ -190,10 +334,16 @@ namespace NUCFix.Core
                     try { _client.Dispose(); } catch { }
                     _client = null;
                     _nextConnectAttemptUtc = DateTime.UtcNow;
+                    _stableSinceUtc = DateTime.MinValue;
                 }
 
                 if (!IsConnected()) TryConnect();
 
+                bool connected = IsConnected();
+                if (!connected) _stableSinceUtc = DateTime.MinValue;
+                if (_running) TickReplay(connected);
+
+                WorkItem item = _queue.Take(250);
                 if (item == null) continue;
 
                 try
@@ -205,6 +355,124 @@ namespace NUCFix.Core
                 {
                     _queue.Complete(item, null, ex);
                 }
+            }
+        }
+
+        private void TickReplay(bool connected)
+        {
+            ReplayController replay = _replay;
+            if (replay == null || replay.Done) return;
+
+            DateTime now = DateTime.UtcNow;
+            bool stable = connected && _stableSinceUtc != DateTime.MinValue
+                && (now - _stableSinceUtc).TotalMilliseconds >= ReplayController.StableWindowMs;
+            bool oldConsole = connected && stable && OldConsoleRunning();
+
+            ReplayItem item = replay.Tick(now, connected, stable, oldConsole);
+            _cache.SetRestore(replay.Status());
+            if (item == null) return;
+
+            _queue.Enqueue(null, delegate
+            {
+                RunReplayItem(item);
+                return null;
+            });
+        }
+
+        private void RunReplayItem(ReplayItem item)
+        {
+            ReplayController replay = _replay;
+            if (replay == null || !replay.ShouldRun(item)) return;
+
+            UniwillClient client = _client;
+            if (client == null || !client.IsOpen || client.Faulted)
+            {
+                replay.Interrupted(item);
+                _cache.SetRestore(replay.Status());
+                return;
+            }
+
+            string baseItem = ReplayItems.BaseItem(item.Key);
+            try
+            {
+                string live = PerformanceControls.Read(client, baseItem, item.Value);
+                if (live == item.Value)
+                {
+                    replay.Complete(item, true, "");
+                    FinishReplayItem();
+                    return;
+                }
+
+                string guardError = PerformanceControls.Guard(client, baseItem, item.Value);
+                if (guardError.Length != 0)
+                {
+                    replay.Complete(item, false, guardError);
+                    _log.Write("startup replay item=" + item.Key + " rejected=" + guardError);
+                    FinishReplayItem();
+                    return;
+                }
+
+                WriteResult write = WriteRunner.Run(item.Key, item.Value,
+                    delegate { PerformanceControls.Apply(client, baseItem, item.Value); },
+                    delegate { return PerformanceControls.Read(client, baseItem, item.Value); },
+                    ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs));
+
+                if (!write.Confirmed && !IsConnected())
+                {
+                    replay.Interrupted(item);
+                }
+                else
+                {
+                    replay.Complete(item, write.Confirmed, write.Error);
+                    _log.Write("startup replay item=" + item.Key + " value=" + item.Value
+                        + " confirmed=" + write.Confirmed + " observed=" + write.Observed
+                        + " error=" + (write.Error ?? ""));
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!IsConnected()) replay.Interrupted(item);
+                else replay.Complete(item, false, ex.GetType().Name);
+                _log.Write("startup replay item=" + item.Key + " error=" + ex.GetType().Name);
+            }
+
+            FinishReplayItem();
+        }
+
+        private void FinishReplayItem()
+        {
+            _cache.SetRestore(_replay.Status());
+        }
+
+        private void PersistConfirmed(string item, string canonical)
+        {
+            ReplayController replay = _replay;
+            if (replay == null) return;
+
+            if (replay.NoteManualConfirmed(item, canonical))
+            {
+                string error;
+                DesiredState state = replay.ValuesState();
+                if (_store.Save(state, out error))
+                {
+                    replay.MarkSaved(state.SavedUtc);
+                }
+            }
+            _cache.SetRestore(replay.Status());
+        }
+
+        private bool OldConsoleRunning()
+        {
+            try
+            {
+                Process[] processes = Process.GetProcessesByName("NucSoftwareStudio");
+                bool running = processes.Length > 0;
+                foreach (Process process in processes) process.Dispose();
+                return running;
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -271,6 +539,7 @@ namespace NUCFix.Core
             // A healthy connection resets the start throttle: the next outage may start the
             // service immediately instead of waiting out a window from the previous one.
             _lastServiceStartUtc = DateTime.MinValue;
+            _stableSinceUtc = DateTime.UtcNow;
             _cache.SetConnected(true, ServicePid());
             if (partial != null) _cache.SetError(partial);
             _log.Write("backend connected pid=" + ServicePid());
@@ -292,6 +561,7 @@ namespace NUCFix.Core
             client.Dispose();
 
             _connectFailures++;
+            _stableSinceUtc = DateTime.MinValue;
             int delayMs = Math.Min(1000 << Math.Min(_connectFailures - 1, 4), 10000);
             _nextConnectAttemptUtc = DateTime.UtcNow.AddMilliseconds(delayMs);
             _cache.SetConnected(false, 0);

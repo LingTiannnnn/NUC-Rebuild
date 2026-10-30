@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
 using System.Web.Script.Serialization;
 using IntelSDK;
 
@@ -22,6 +25,17 @@ namespace NUCFix.Core
             CloseFailsAbandonedWork();
             RefreshOutcomeCoalesces();
             RefreshErrorType();
+            ControlCatalog();
+            WriteConfirmation();
+            DesiredStateLifecycle();
+            DesiredStateStoreRoundtrip();
+            DesiredStateStoreRejectsBadFiles();
+            ReplayItemMapping();
+            ReplayOrderAndStableWindow();
+            ReplayRetriesAreBounded();
+            ReplayInterruptionAndDisconnect();
+            ReplayManualWriteAndSkip();
+            NullKeyWritesDoNotCoalesce();
             SnapshotLifecycle();
             EngineLifecycle();
 
@@ -114,6 +128,553 @@ namespace NUCFix.Core
             Check(ReferenceEquals(inner, unwrapped), "refresh: aggregate unwrap keeps the inner type");
         }
 
+        private static void ControlCatalog()
+        {
+            string canonical;
+            string error;
+
+            Check(PerformanceControls.KnownItems.Length == 8, "catalog: eight control items");
+
+            Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
+                && canonical == "Performance", "catalog: profile Performance canonical");
+            Check(PerformanceControls.TryCanonicalize("profile", "Balanced", out canonical, out error)
+                && canonical == "Balanced", "catalog: profile Balanced canonical");
+            Check(PerformanceControls.TryCanonicalize("profile", "BatterySaver", out canonical, out error)
+                && canonical == "BatterySaver", "catalog: profile BatterySaver canonical");
+            Check(PerformanceControls.TryCanonicalize("whisperMode", "Quieter", out canonical, out error)
+                && canonical == "Quieter", "catalog: whisper mode canonical");
+            Check(PerformanceControls.TryCanonicalize("batteryMode", "BestBattery", out canonical, out error)
+                && canonical == "BestBattery", "catalog: battery mode canonical");
+            Check(PerformanceControls.TryCanonicalize("whisperFps", "45", out canonical, out error)
+                && canonical == "45", "catalog: whisper fps canonical");
+            Check(PerformanceControls.TryCanonicalize("whisperFps", 60.0, out canonical, out error)
+                && canonical == "60", "catalog: whisper fps accepts JSON number");
+            Check(!PerformanceControls.TryCanonicalize("whisperFps", "50", out canonical, out error),
+                "catalog: whisper fps rejects non-step value");
+            Check(PerformanceControls.TryCanonicalize("batteryChargeLimit", 80, out canonical, out error)
+                && canonical == "80", "catalog: battery charge limit canonical");
+            Check(!PerformanceControls.TryCanonicalize("batteryChargeLimit", "85", out canonical, out error),
+                "catalog: battery charge limit rejects non-step value");
+            Check(!PerformanceControls.TryCanonicalize("batteryChargeLimit", "101", out canonical, out error),
+                "catalog: battery charge limit rejects out of range");
+            Check(PerformanceControls.TryCanonicalize("profileConfig", "Balanced|2|2|2|2", out canonical, out error)
+                && canonical == "Balanced|2|2|2|2", "catalog: profile config canonical");
+            Check(!PerformanceControls.TryCanonicalize("profileConfig", "Balanced|1|3|2|1", out canonical, out error),
+                "catalog: profile config rejects quiet fan with performance power");
+            Check(!PerformanceControls.TryCanonicalize("profileConfig", "Balanced|0|1|2|1", out canonical, out error),
+                "catalog: profile config rejects out of range mode");
+            Check(!PerformanceControls.TryCanonicalize("profileConfig", "Balanced|2|2|2", out canonical, out error),
+                "catalog: profile config rejects malformed value");
+            Check(PerformanceControls.TryCanonicalize("benchmarkMode", true, out canonical, out error)
+                && canonical == "true", "catalog: bool json true canonical");
+            Check(PerformanceControls.TryCanonicalize("passiveCooling", "False", out canonical, out error)
+                && canonical == "false", "catalog: bool string false canonical");
+
+            Check(!PerformanceControls.TryCanonicalize("profile", "performance", out canonical, out error)
+                && error == "invalid value: performance", "catalog: enum case is exact");
+            Check(!PerformanceControls.TryCanonicalize("profile", "1", out canonical, out error),
+                "catalog: enum rejects numeric strings");
+            Check(!PerformanceControls.TryCanonicalize("benchmarkMode", "maybe", out canonical, out error),
+                "catalog: bool rejects non-boolean text");
+            Check(!PerformanceControls.TryCanonicalize("profile", null, out canonical, out error),
+                "catalog: null value rejected");
+            Check(!PerformanceControls.TryCanonicalize("fanTable", "x", out canonical, out error)
+                && error.StartsWith("unknown item:", StringComparison.Ordinal),
+                "catalog: unknown item rejected");
+            Check(PerformanceControls.ShortValue(new string('x', 80)).Length == 40,
+                "catalog: diagnostics truncate long values");
+
+            Check(PerformanceControls.PassiveDisabled("true") == false,
+                "catalog: passive enabled means disable=false");
+            Check(PerformanceControls.PassiveDisabled("false") == true,
+                "catalog: passive disabled means disable=true");
+
+            Dictionary<string, object> catalog = CapabilityCatalog.Build();
+            List<object> groups = catalog["groups"] as List<object>;
+            Check(groups != null && groups.Count == 6, "catalog: six capability groups are exposed");
+
+            int itemCount = 0;
+            List<string> takenOver = new List<string>();
+            if (groups != null)
+            {
+                foreach (object groupValue in groups)
+                {
+                    Dictionary<string, object> group = groupValue as Dictionary<string, object>;
+                    if (group == null) continue;
+                    List<object> items = group["items"] as List<object>;
+                    if (items == null) continue;
+                    foreach (object itemValue in items)
+                    {
+                        Dictionary<string, object> item = itemValue as Dictionary<string, object>;
+                        if (item == null) continue;
+                        itemCount++;
+                        if ((bool)item["takenOver"]) takenOver.Add((string)item["id"]);
+                    }
+                }
+            }
+            Check(itemCount == 22, "catalog: twenty-two entries are exposed");
+            Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems)
+                && string.Join(",", CapabilityCatalog.TakenOverItems) == string.Join(",", PerformanceControls.KnownItems),
+                "catalog: taken-over entries match the write whitelist");
+
+            Dictionary<string, object> snapshot = new StateCache().Build();
+            Dictionary<string, object> snapshotCatalog = snapshot["catalog"] as Dictionary<string, object>;
+            Check(snapshotCatalog != null && snapshotCatalog["groups"] is List<object>,
+                "snapshot: capability catalog is exposed");
+            Check(snapshot["profiles"] is List<Dictionary<string, object>>,
+                "snapshot: profile table is exposed");
+
+            StateCache profileCache = new StateCache();
+            PerformanceProfile profile = new PerformanceProfile();
+            profile.Index = ProfileIndex.Balanced;
+            profile.Ac = new PerformanceMode();
+            profile.Ac.CpuMode = 2;
+            profile.Ac.DGpuMode = 2;
+            profile.Ac.FanMode = 2;
+            profile.Dc = new PerformanceMode();
+            profile.Dc.CpuMode = 3;
+            profile.Dc.DGpuMode = 3;
+            profile.Dc.FanMode = 1;
+            profileCache.SetProfiles(new List<PerformanceProfile> { profile });
+            List<Dictionary<string, object>> profiles =
+                profileCache.Build()["profiles"] as List<Dictionary<string, object>>;
+            Dictionary<string, object> ac = profiles == null || profiles.Count == 0
+                ? null
+                : profiles[0]["ac"] as Dictionary<string, object>;
+            Dictionary<string, object> dc = profiles == null || profiles.Count == 0
+                ? null
+                : profiles[0]["dc"] as Dictionary<string, object>;
+            Check(profiles != null && profiles.Count == 1
+                && (string)profiles[0]["index"] == "Balanced"
+                && ac != null && (int)ac["cpuMode"] == 2 && (int)ac["fanMode"] == 2
+                && dc != null && (int)dc["cpuMode"] == 3 && (int)dc["fanMode"] == 1,
+                "snapshot: profile ac/dc modes are copied");
+        }
+
+        private static void WriteConfirmation()
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(2);
+
+            Check(WriteRunner.Run("profile", "Balanced", NoOp, Reads("Balanced"), 1, 100, deadline).Confirmed,
+                "confirm: first matching read confirms");
+            Check(WriteRunner.Run("profile", "Balanced", NoOp,
+                Reads("Performance", "Performance", "Balanced"), 1, 100, deadline).Confirmed,
+                "confirm: retries until the value matches");
+
+            WriteResult mismatch = WriteRunner.Run("profile", "Balanced", NoOp, Reads("Performance"), 1, 100, deadline);
+            Check(!mismatch.Confirmed && mismatch.Error == "readback mismatch" && mismatch.Observed == "Performance",
+                "confirm: mismatch reports the observed value");
+
+            WriteResult timeout = WriteRunner.Run("profile", "Balanced", NoOp, Reads(""), 1, 100, deadline);
+            Check(!timeout.Confirmed && timeout.Error == "readback timeout",
+                "confirm: empty reads time out");
+
+            WriteResult readError = WriteRunner.Run("profile", "Balanced", NoOp, Throws(), 1, 100, deadline);
+            Check(!readError.Confirmed && readError.Error == "InvalidOperationException",
+                "confirm: reader exception keeps its type");
+
+            bool applied = false;
+            WriteResult applyError = WriteRunner.Run("profile", "Balanced",
+                delegate { applied = true; throw new TimeoutException("selftest"); },
+                Reads("Balanced"), 1, 100, deadline);
+            Check(applied && applyError.Error == "TimeoutException" && applyError.Observed == "",
+                "confirm: setter exception stops before readback");
+
+            bool abandonApplied = false;
+            WriteResult abandoned = WriteRunner.Run("profile", "Balanced",
+                delegate { abandonApplied = true; }, Reads("Balanced"), 1, 100,
+                DateTime.UtcNow.AddSeconds(-1));
+            Check(!abandonApplied && abandoned.Error == "write abandoned",
+                "confirm: expired deadline abandons before hardware");
+        }
+
+        private static void DesiredStateLifecycle()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> initial = cache.Build();
+
+            Dictionary<string, string> desired = initial["desired"] as Dictionary<string, string>;
+            Check(desired != null && desired.Count == 0, "desired: starts empty");
+
+            Dictionary<string, object> lastWrite = initial["lastWrite"] as Dictionary<string, object>;
+            Check(lastWrite != null && (string)lastWrite["item"] == "" && (string)lastWrite["atUtc"] == ""
+                && !(bool)lastWrite["confirmed"], "lastWrite: starts empty");
+
+            WriteResult confirmed = new WriteResult();
+            confirmed.Item = "profile";
+            confirmed.Requested = "Balanced";
+            confirmed.Observed = "Balanced";
+            confirmed.Confirmed = true;
+            Engine.ApplyWriteOutcome(cache, confirmed);
+
+            Dictionary<string, object> after = cache.Build();
+            desired = after["desired"] as Dictionary<string, string>;
+            lastWrite = after["lastWrite"] as Dictionary<string, object>;
+            Check(desired != null && desired.ContainsKey("profile") && desired["profile"] == "Balanced",
+                "desired: confirmed write updates its item");
+            Check(lastWrite != null && (string)lastWrite["item"] == "profile"
+                && (string)lastWrite["observed"] == "Balanced" && (bool)lastWrite["confirmed"]
+                && (string)lastWrite["atUtc"] != "", "lastWrite: confirmed attempt recorded");
+
+            WriteResult mismatch = new WriteResult();
+            mismatch.Item = "whisperMode";
+            mismatch.Requested = "Quiet";
+            mismatch.Observed = "Balanced";
+            mismatch.Error = "readback mismatch";
+            Engine.ApplyWriteOutcome(cache, mismatch);
+
+            after = cache.Build();
+            desired = after["desired"] as Dictionary<string, string>;
+            lastWrite = after["lastWrite"] as Dictionary<string, object>;
+            Check(desired != null && desired.Count == 1 && desired["profile"] == "Balanced",
+                "desired: failed write does not overwrite state");
+            Check(lastWrite != null && (string)lastWrite["item"] == "whisperMode"
+                && !(bool)lastWrite["confirmed"] && (string)lastWrite["error"] == "readback mismatch",
+                "lastWrite: failed attempt recorded");
+
+            cache.SetConnected(false, 0);
+            after = cache.Build();
+            desired = after["desired"] as Dictionary<string, string>;
+            Check(desired != null && desired["profile"] == "Balanced",
+                "desired: disconnect preserves confirmed state");
+
+            desired["profile"] = "BatterySaver";
+            after = cache.Build();
+            desired = after["desired"] as Dictionary<string, string>;
+            Check(desired["profile"] == "Balanced", "desired: snapshot exposes a copy");
+        }
+
+        private static void DesiredStateStoreRoundtrip()
+        {
+            string directory = NewTempDirectory("state");
+            string path = Path.Combine(directory, "desired.json");
+            DesiredStateStore store = new DesiredStateStore(path, new Logger(false));
+
+            try
+            {
+                string error;
+                DesiredState missing = store.Load(out error);
+                Check(error.Length == 0 && missing.Items.Count == 0,
+                    "state: a missing file is an empty state");
+
+                DesiredState saved = ReplayState(
+                    "profile", "Balanced",
+                    "profileConfig.Balanced", "Balanced|2|1|2|1",
+                    "passiveCooling", "true",
+                    "whisperMode", "Quiet",
+                    "whisperFps", "45");
+                saved.Items["fanTable"] = "x";
+                Check(store.Save(saved, out error), "state: save succeeds");
+                Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
+
+                DesiredState loaded = store.Load(out error);
+                Check(error.Length == 0 && loaded.Items.Count == 5
+                    && loaded.Items["profile"] == "Balanced"
+                    && loaded.Items["profileConfig.Balanced"] == "Balanced|2|1|2|1"
+                    && loaded.Items["whisperFps"] == "45"
+                    && !loaded.Items.ContainsKey("fanTable"),
+                    "state: roundtrip keeps only replayable items");
+
+                DesiredState replacement = ReplayState("profile", "BatterySaver");
+                Check(store.Save(replacement, out error), "state: replace succeeds");
+                loaded = store.Load(out error);
+                Check(error.Length == 0 && loaded.Items.Count == 1 && loaded.Items["profile"] == "BatterySaver"
+                    && !File.Exists(path + ".tmp"),
+                    "state: replace exposes only the latest state");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void DesiredStateStoreRejectsBadFiles()
+        {
+            string directory = NewTempDirectory("state-bad");
+            string path = Path.Combine(directory, "desired.json");
+            DesiredStateStore store = new DesiredStateStore(path, new Logger(false));
+
+            try
+            {
+                string error;
+                File.WriteAllText(path, "{not json");
+                DesiredState state = store.Load(out error);
+                Check(state.Items.Count == 0 && error.Length != 0,
+                    "state: corrupt json becomes an empty state");
+
+                File.WriteAllText(path, "{\"version\":2,\"items\":[]}");
+                state = store.Load(out error);
+                Check(state.Items.Count == 0 && error.IndexOf("version", StringComparison.Ordinal) >= 0,
+                    "state: an unknown version becomes an empty state");
+
+                File.WriteAllText(path,
+                    "{\"version\":1,\"items\":[{\"key\":\"fanTable\",\"value\":\"x\"}]}");
+                state = store.Load(out error);
+                Check(state.Items.Count == 0 && error.Length != 0,
+                    "state: a non-replayable item invalidates the file");
+
+                File.WriteAllText(path,
+                    "{\"version\":1,\"items\":[{\"key\":\"profileConfig.Balanced\",\"value\":\"Performance|1|1|1|1\"}]}");
+                state = store.Load(out error);
+                Check(state.Items.Count == 0 && error.Length != 0,
+                    "state: a configuration keyed by another profile invalidates the file");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void ReplayItemMapping()
+        {
+            string key;
+            Check(ReplayItems.TryKeyFor("profileConfig", "Balanced|2|2|2|2", out key)
+                && key == "profileConfig.Balanced", "replay: a configuration maps to its profile key");
+            Check(ReplayItems.TryKeyFor("profile", "Performance", out key) && key == "profile",
+                "replay: the active profile is replayable");
+            Check(!ReplayItems.TryKeyFor("benchmarkMode", "true", out key),
+                "replay: benchmark mode is transient");
+            Check(!ReplayItems.TryKeyFor("batteryMode", "AcMode", out key)
+                && !ReplayItems.TryKeyFor("batteryChargeLimit", "80", out key),
+                "replay: battery items stay with the vendor service");
+            Check(!ReplayItems.TryKeyFor("fanTable", "x", out key),
+                "replay: unknown items are rejected");
+            Check(!ReplayItems.IsReplayableValue("profileConfig.Balanced", "Performance|1|1|1|1"),
+                "replay: a configuration value must match its profile key");
+            Check(ReplayItems.BaseItem("profileConfig.Performance") == "profileConfig",
+                "replay: configuration keys use the profileConfig control");
+        }
+
+        private static void ReplayOrderAndStableWindow()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            DesiredState saved = ReplayState(
+                "profileConfig.Performance", "Performance|1|1|1|1",
+                "profileConfig.Balanced", "Balanced|2|2|2|2",
+                "profileConfig.BatterySaver", "BatterySaver|3|3|3|3",
+                "profile", "Balanced",
+                "passiveCooling", "true",
+                "whisperMode", "Quiet",
+                "whisperFps", "45");
+            ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
+
+            Dictionary<string, object> status = replay.Status();
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 7,
+                "replay: a saved state waits for the stable window");
+
+            Check(replay.Tick(now, true, false, false) == null
+                && (string)replay.Status()["state"] == "waiting",
+                "replay: no work before the stable window");
+            Check(replay.Tick(now, true, true, true) == null
+                && (string)replay.Status()["error"] == "old console is running",
+                "replay: an open old console blocks work");
+
+            for (int i = 0; i < ReplayItems.Order.Length; i++)
+            {
+                ReplayItem item = replay.Tick(now, true, true, false);
+                Check(item != null && item.Key == ReplayItems.Order[i],
+                    "replay: fixed order " + ReplayItems.Order[i]);
+                if (item != null) replay.Complete(item, true, "");
+            }
+
+            status = replay.Status();
+            Check((string)status["state"] == "complete"
+                && Convert.ToInt32(status["done"]) == 7
+                && Convert.ToInt32(status["failed"]) == 0
+                && Convert.ToInt32(status["attempts"]) == 7
+                && (string)status["error"] == ""
+                && (string)status["startedUtc"] != ""
+                && (string)status["finishedUtc"] != "",
+                "replay: a confirmed round completes");
+
+            Check(replay.Tick(now.AddHours(1), true, true, false) == null
+                && Convert.ToInt32(replay.Status()["attempts"]) == 7,
+                "replay: a process runs one round");
+        }
+
+        private static void ReplayRetriesAreBounded()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            ReplayController replay = new ReplayController(
+                ReplayState("profile", "Balanced"), "", delegate { return now; }, null);
+
+            ReplayItem item = replay.Tick(now, true, true, false);
+            replay.Complete(item, false, "readback mismatch");
+            Dictionary<string, object> status = replay.Status();
+            Check(Convert.ToInt32(status["attempts"]) == 1 && Convert.ToInt32(status["pending"]) == 1
+                && (string)status["state"] == "replaying",
+                "retry: a failed item stays pending");
+
+            Check(replay.Tick(now, true, true, false) == null,
+                "retry: backoff delays the next attempt");
+
+            now = now.AddMilliseconds(1000);
+            item = replay.Tick(now, true, true, false);
+            Check(item != null && item.Key == "profile", "retry: the item returns after the first backoff");
+            replay.Complete(item, false, "readback mismatch");
+
+            now = now.AddMilliseconds(3000);
+            item = replay.Tick(now, true, true, false);
+            Check(item != null && item.Key == "profile", "retry: the item returns after the second backoff");
+            replay.Complete(item, false, "readback mismatch");
+
+            status = replay.Status();
+            Check((string)status["state"] == "partial"
+                && Convert.ToInt32(status["failed"]) == 1
+                && Convert.ToInt32(status["attempts"]) == 3
+                && (string)status["error"] == "readback mismatch",
+                "retry: three failed attempts end the item and the round");
+
+            Check(replay.Tick(now.AddHours(1), true, true, false) == null
+                && Convert.ToInt32(replay.Status()["attempts"]) == 3,
+                "retry: a partial round does not loop");
+        }
+
+        private static void ReplayInterruptionAndDisconnect()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            ReplayController replay = new ReplayController(
+                ReplayState("profile", "Balanced", "passiveCooling", "true"),
+                "", delegate { return now; }, null);
+
+            ReplayItem first = replay.Tick(now, true, true, false);
+            replay.Interrupted(first);
+            Dictionary<string, object> status = replay.Status();
+            Check(first != null && first.Key == "profile"
+                && Convert.ToInt32(status["attempts"]) == 0
+                && Convert.ToInt32(status["pending"]) == 2,
+                "replay: an interruption does not consume an attempt");
+
+            first = replay.Tick(now, true, true, false);
+            Check(first != null && first.Key == "profile", "replay: an interrupted item returns");
+            replay.Complete(first, true, "");
+
+            Check(replay.Tick(now, false, false, false) == null
+                && (string)replay.Status()["state"] == "waiting"
+                && (string)replay.Status()["error"] == "backend disconnected",
+                "replay: a disconnect pauses the round");
+            Check(Convert.ToInt32(replay.Status()["done"]) == 1,
+                "replay: a disconnect keeps completed items");
+
+            now = now.AddSeconds(ReplayController.StableWindowMs / 1000);
+            ReplayItem second = replay.Tick(now, true, true, false);
+            Check(second != null && second.Key == "passiveCooling",
+                "replay: only the remaining item returns after reconnect");
+            replay.Complete(second, true, "");
+
+            status = replay.Status();
+            Check((string)status["state"] == "complete"
+                && Convert.ToInt32(status["done"]) == 2
+                && Convert.ToInt32(status["attempts"]) == 2,
+                "replay: a resumed round completes without repeating items");
+        }
+
+        private static void ReplayManualWriteAndSkip()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            ReplayController replay = new ReplayController(
+                ReplayState("profile", "Balanced", "passiveCooling", "true",
+                    "whisperMode", "Off", "whisperFps", "45"),
+                "", delegate { return now; }, null);
+
+            Dictionary<string, object> status = replay.Status();
+            Check(Convert.ToInt32(status["total"]) == 4 && Convert.ToInt32(status["done"]) == 1,
+                "replay: whisper fps is skipped while whisper is off");
+
+            Check(!replay.NoteManualConfirmed("benchmarkMode", "true")
+                && replay.ValuesState().Items.Count == 4,
+                "replay: a manual transient write is not persisted");
+            Check(replay.NoteManualConfirmed("profile", "BatterySaver")
+                && Convert.ToInt32(replay.Status()["done"]) == 2,
+                "replay: a manual confirmed write leaves the round");
+            Check(replay.NoteManualConfirmed("profileConfig", "Performance|1|1|1|1")
+                && replay.ValuesState().Items.ContainsKey("profileConfig.Performance"),
+                "replay: a manual configuration is kept for the next process");
+
+            ReplayItem item = replay.Tick(now, true, true, false);
+            Check(item != null && item.Key == "passiveCooling",
+                "replay: a manual write does not reapply its item");
+            replay.Complete(item, true, "");
+            item = replay.Tick(now, true, true, false);
+            Check(item != null && item.Key == "whisperMode", "replay: the remaining items still run");
+            replay.Complete(item, true, "");
+
+            status = replay.Status();
+            Check((string)status["state"] == "complete" && Convert.ToInt32(status["done"]) == 4,
+                "replay: manual writes settle the round");
+
+            ReplayController empty = new ReplayController(new DesiredState(), "", delegate { return now; }, null);
+            Check((string)empty.Status()["state"] == "none" && empty.Tick(now, true, true, false) == null,
+                "replay: an empty state does not run");
+
+            ReplayController bad = new ReplayController(new DesiredState(), "state file is invalid: InvalidDataException",
+                delegate { return now; }, null);
+            Check((string)bad.Status()["state"] == "none"
+                && (string)bad.Status()["error"] != "",
+                "replay: a load error stays observable");
+        }
+
+        private static DesiredState ReplayState(params string[] keysAndValues)
+        {
+            DesiredState state = new DesiredState();
+            for (int i = 0; i + 1 < keysAndValues.Length; i += 2)
+                state.Items[keysAndValues[i]] = keysAndValues[i + 1];
+            return state;
+        }
+
+        private static string NewTempDirectory(string name)
+        {
+            string directory = Path.Combine(Path.GetTempPath(),
+                "nucfix-selftest-" + name + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
+
+        private static void NullKeyWritesDoNotCoalesce()
+        {
+            WorkQueue queue = new WorkQueue();
+            WorkItem first = queue.Enqueue(null, delegate { return "first"; });
+            WorkItem second = queue.Enqueue(null, delegate { return "second"; });
+
+            Check(!ReferenceEquals(first, second), "write: null-key items are not coalesced");
+            WorkItem take1 = queue.Take(0);
+            WorkItem take2 = queue.Take(0);
+            Check(ReferenceEquals(take1, first) && ReferenceEquals(take2, second),
+                "write: both null-key items queue");
+
+            if (take1 != null) queue.Complete(take1, "first", null);
+            if (take2 != null) queue.Complete(take2, "second", null);
+        }
+
+        private static void NoOp()
+        {
+        }
+
+        private static Func<string> Reads(params string[] values)
+        {
+            int index = 0;
+            return delegate
+            {
+                string value = values.Length == 0
+                    ? ""
+                    : (index < values.Length ? values[index] : values[values.Length - 1]);
+                index++;
+                return value;
+            };
+        }
+
+        private static Func<string> Throws()
+        {
+            return delegate { throw new InvalidOperationException("selftest"); };
+        }
+
+        private static Dictionary<string, object> ReadProtocolLine(StreamReader reader)
+        {
+            string line = reader.ReadLine();
+            if (line == null) return null;
+            return new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;
+        }
+
         private static void SnapshotLifecycle()
         {
             StateCache cache = new StateCache();
@@ -130,6 +691,20 @@ namespace NUCFix.Core
                 "snapshot: passive cooling is unknown before a successful field read");
             Check(!(bool)cache.Build()["auroraEnabledKnown"],
                 "snapshot: aurora is unknown before a successful field read");
+
+            Dictionary<string, object> restore = cache.Build()["restore"] as Dictionary<string, object>;
+            Check(restore != null && (string)restore["state"] == "none"
+                && Convert.ToInt32(restore["total"]) == 0,
+                "snapshot: restore starts idle");
+
+            Dictionary<string, object> restoreStatus = new Dictionary<string, object>();
+            restoreStatus["state"] = "waiting";
+            restoreStatus["error"] = "";
+            restoreStatus["total"] = 2;
+            restoreStatus["done"] = 0;
+            cache.SetRestore(restoreStatus);
+            Check((string)((Dictionary<string, object>)cache.Build()["restore"])["state"] == "waiting",
+                "snapshot: restore status is exposed");
 
             cache.SetConnected(true, 100);
             Check((int)cache.Build()["reconnectCount"] == 0, "reconnect: first connect is not a reconnect");
@@ -227,13 +802,15 @@ namespace NUCFix.Core
         private static void EngineLifecycle()
         {
             string pipe = "NUCFix.SelfTest." + Process.GetCurrentProcess().Id;
+            string directory = NewTempDirectory("engine");
+            string statePath = Path.Combine(directory, "desired.json");
             Logger log = new Logger(false);
-            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log);
+            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath);
 
             int code;
             Check(engine.Start(out code), "engine: starts on a private pipe");
 
-            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log);
+            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath);
             int secondCode;
             bool secondStarted = second.Start(out secondCode);
             Check(!secondStarted && secondCode == 4, "engine: same pipe refuses a second instance");
@@ -248,10 +825,52 @@ namespace NUCFix.Core
             Check(stale, "engine: refresh marks the cached snapshot stale");
             Check(timer.ElapsedMilliseconds < 2000, "engine: refresh does not wait for a backend");
 
+            using (NamedPipeClientStream client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut))
+            {
+                client.Connect(3000);
+                using (StreamReader reader = new StreamReader(client, new UTF8Encoding(false)))
+                using (StreamWriter writer = new StreamWriter(client, new UTF8Encoding(false)))
+                {
+                    writer.AutoFlush = true;
+
+                    writer.WriteLine("{\"op\":\"ping\",\"id\":11}");
+                    Dictionary<string, object> pong = ReadProtocolLine(reader);
+                    Check(pong != null && Convert.ToInt32(pong["id"]) == 11 && (bool)pong["pong"],
+                        "pipe: ping echoes the request id");
+
+                    Stopwatch setTimer = Stopwatch.StartNew();
+                    writer.WriteLine("{\"op\":\"set\",\"id\":12,\"item\":\"profile\",\"value\":\"Balanced\"}");
+                    Dictionary<string, object> set = ReadProtocolLine(reader);
+                    setTimer.Stop();
+                    Check(set != null && !(bool)set["ok"] && !(bool)set["confirmed"]
+                        && Convert.ToInt32(set["id"]) == 12 && (string)set["error"] == "not connected",
+                        "pipe: disconnected set is rejected without hardware");
+                    Check(setTimer.ElapsedMilliseconds < 1000, "pipe: disconnected set fails fast");
+
+                    Dictionary<string, object> setSnapshot = set == null
+                        ? null
+                        : set["snapshot"] as Dictionary<string, object>;
+                    Dictionary<string, object> lastWrite = setSnapshot == null
+                        ? null
+                        : setSnapshot["lastWrite"] as Dictionary<string, object>;
+                    Check(lastWrite != null && (string)lastWrite["item"] == "profile"
+                        && !(bool)lastWrite["confirmed"],
+                        "pipe: rejected set is observable in lastWrite");
+
+                    writer.WriteLine("{\"op\":\"set\",\"id\":13,\"item\":\"fanTable\",\"value\":\"x\"}");
+                    Dictionary<string, object> unknown = ReadProtocolLine(reader);
+                    Check(unknown != null && Convert.ToInt32(unknown["id"]) == 13
+                        && ((string)unknown["error"]).StartsWith("unknown item:", StringComparison.Ordinal),
+                        "pipe: unknown item is rejected with its id");
+                }
+            }
+
             timer.Restart();
             engine.Stop();
             timer.Stop();
             Check(timer.ElapsedMilliseconds < 10000, "engine: stop completes within 10s");
+
+            try { Directory.Delete(directory, true); } catch { }
         }
     }
 }

@@ -115,6 +115,16 @@ namespace NUCFix.Core
 
             try
             {
+                _cache.SetProfiles(_proxy.GetCurrentProfiles());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "profiles " + ex.GetType().Name;
+            }
+
+            try
+            {
                 int charge = _proxy.GetBatteryChargingLevel();
                 BatteryMode mode = _proxy.GetBatteryMode();
                 _cache.SetBattery(charge, mode);
@@ -148,6 +158,96 @@ namespace NUCFix.Core
             }
 
             return error == null;
+        }
+
+        public void ApplyProfile(ProfileIndex index)
+        {
+            RequireProxy().ApplyProfile(index);
+        }
+
+        public void ApplyBenchmark(bool on)
+        {
+            RequireProxy().ApplyBenchmarkMode(on);
+        }
+
+        public void DisablePassiveCooling(bool disable)
+        {
+            RequireProxy().DisablePassiveCoolingMode(disable);
+        }
+
+        public void SetWhisperMode(WhisperModeType type)
+        {
+            RequireProxy().SetWhisperModeType(type);
+        }
+
+        public void SetWhisperFps(int fps)
+        {
+            RequireProxy().SetWhisperModeFps(fps);
+        }
+
+        public void SetBatteryMode(BatteryMode mode)
+        {
+            RequireProxy().SetBatteryMode(mode);
+        }
+
+        public void SetBatteryCharge(int level)
+        {
+            RequireProxy().SetBatteryChargingLevel(level);
+        }
+
+        public void UpdateProfile(ProfileIndex index, PerformanceMode ac, PerformanceMode dc)
+        {
+            RequireProxy().UpdateProfile(index, ac, dc);
+        }
+
+        public PerformanceProfile[] ReadProfiles()
+        {
+            PerformanceProfile[] profiles = RequireProxy().GetCurrentProfiles().ToArray();
+            _cache.SetProfiles(new List<PerformanceProfile>(profiles));
+            return profiles;
+        }
+
+        public PerformanceState ReadPerformanceState()
+        {
+            PerformanceState state = RequireProxy().GetCurrentState();
+            _cache.SetState(state);
+            return state;
+        }
+
+        public WhisperModeType ReadWhisperMode()
+        {
+            WhisperModeType type = RequireProxy().GetWhisperModeType();
+            _cache.SetWhisperType(type);
+            return type;
+        }
+
+        public int ReadWhisperFps()
+        {
+            int fps = RequireProxy().GetWhisperModeFps();
+            _cache.SetWhisperFps(fps);
+            return fps;
+        }
+
+        public BatteryMode ReadBatteryMode()
+        {
+            BatteryMode mode = RequireProxy().GetBatteryMode();
+            _cache.SetBatteryMode(mode);
+            return mode;
+        }
+
+        public int ReadBatteryCharge()
+        {
+            int level = RequireProxy().GetBatteryChargingLevel();
+            BatteryMode mode = RequireProxy().GetBatteryMode();
+            _cache.SetBattery(level, mode);
+            return level;
+        }
+
+        private IUniwillService RequireProxy()
+        {
+            IUniwillService proxy = _proxy;
+            if (proxy == null || !IsOpen) throw new InvalidOperationException("not connected");
+            return proxy;
         }
 
         public void Disconnect()
@@ -238,7 +338,7 @@ namespace NUCFix.Core
         public void CurrentLightbarProfileNotification(LightbarProfile CurrentProfile) { }
         public void KeyStateNotification(KeyState State) { }
         public void CurrentProfile(ProfileIndex Index) { Safe(delegate { _cache.SetProfile(Index); }); }
-        public void ProfileSetting(PerformanceProfile Profile) { Safe(delegate { _cache.SetProfile(Profile.Index); }); }
+        public void ProfileSetting(PerformanceProfile Profile) { Safe(delegate { _cache.SetProfile(Profile); }); }
         public void BenchmarkMode(bool On) { Safe(delegate { _cache.SetBenchmark(On); }); }
         public void WhisperModeTypeNotification(WhisperModeType Type) { Safe(delegate { _cache.SetWhisperType(Type); }); }
         public void WhisperModeFpsNotification(int Fps) { Safe(delegate { _cache.SetWhisperFps(Fps); }); }

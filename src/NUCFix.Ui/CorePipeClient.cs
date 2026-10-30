@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
@@ -8,23 +9,55 @@ using System.Web.Script.Serialization;
 
 namespace NUCFix.Ui
 {
+    internal sealed class WriteReply
+    {
+        public int Id;
+        public bool Ok;
+        public bool Confirmed;
+        public string Item = "";
+        public string Requested = "";
+        public string Observed = "";
+        public string Error = "";
+        public long ElapsedMs;
+        public bool TimedOut;
+        public bool Disconnected;
+        public Dictionary<string, object> Snapshot;
+    }
+
+    internal interface IWriteClient
+    {
+        bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply);
+        bool Refresh();
+    }
+
     // One pipe connection at a time: subscribe to snapshots, keep requests serialized on the
     // write gate, and retry with backoff. The Core owns the only client slot.
-    internal sealed class CorePipeClient : IDisposable
+    internal sealed class CorePipeClient : IDisposable, IWriteClient
     {
         private const int BusyRetryMs = 10000;
+
+        private sealed class PendingWrite
+        {
+            public int Id;
+            public Action<WriteReply> Callback;
+            public Timer Timer;
+            public bool Completed;
+        }
 
         private readonly string _pipeName;
         private readonly int _intervalMs;
         private readonly Action<Dictionary<string, object>, bool, bool> _onSnapshot;
         private readonly Action<string, string> _onPhase;
         private readonly object _writeGate = new object();
+        private readonly object _pendingGate = new object();
 
         private Thread _thread;
         private volatile bool _running;
         private volatile bool _writable;
         private volatile NamedPipeClientStream _pipe;
         private StreamWriter _writer;
+        private PendingWrite _pendingWrite;
+        private int _nextId = 1;
 
         public CorePipeClient(string pipeName, int intervalMs,
             Action<Dictionary<string, object>, bool, bool> onSnapshot, Action<string, string> onPhase)
@@ -60,6 +93,145 @@ namespace NUCFix.Ui
                     return false;
                 }
             }
+        }
+
+        public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+        {
+            if (onReply == null) return false;
+
+            int id;
+            PendingWrite pending = new PendingWrite();
+            lock (_pendingGate)
+            {
+                if (_pendingWrite != null) return false;
+                id = _nextId++;
+                pending.Id = id;
+                pending.Callback = onReply;
+                _pendingWrite = pending;
+            }
+
+            lock (_writeGate)
+            {
+                if (!_writable || _writer == null)
+                {
+                    CompleteWithError(pending, "not connected", true, false);
+                    return false;
+                }
+
+                try
+                {
+                    Dictionary<string, object> request = new Dictionary<string, object>();
+                    request["op"] = "set";
+                    request["id"] = id;
+                    request["item"] = item;
+                    request["value"] = value;
+                    _writer.WriteLine(new JavaScriptSerializer().Serialize(request));
+                }
+                catch (Exception)
+                {
+                    CompleteWithError(pending, "send failed", true, false);
+                    return false;
+                }
+            }
+
+            int timeout = timeoutMs > 0 ? timeoutMs : 10000;
+            Timer timer = new Timer(OnWriteTimeout, pending, timeout, Timeout.Infinite);
+            lock (_pendingGate)
+            {
+                if (pending.Completed)
+                {
+                    try { timer.Dispose(); } catch { }
+                }
+                else
+                {
+                    pending.Timer = timer;
+                }
+            }
+            return true;
+        }
+
+        private void OnWriteTimeout(object state)
+        {
+            PendingWrite pending = state as PendingWrite;
+            if (pending == null) return;
+            CompleteWithError(pending, "timeout", false, true);
+        }
+
+        private void CompleteFromMessage(int id, Dictionary<string, object> message)
+        {
+            PendingWrite pending;
+            lock (_pendingGate)
+            {
+                pending = _pendingWrite;
+                if (pending == null || pending.Id != id) pending = null;
+            }
+            if (pending == null) return;
+
+            WriteReply reply = new WriteReply();
+            reply.Id = id;
+            reply.Ok = UiState.GetBool(message, "ok");
+            reply.Confirmed = UiState.GetBool(message, "confirmed");
+            reply.Item = UiState.GetString(message, "item");
+            reply.Requested = UiState.GetString(message, "requested");
+            reply.Observed = UiState.GetString(message, "observed");
+            reply.Error = UiState.GetString(message, "error");
+            reply.ElapsedMs = UiState.GetLong(message, "elapsedMs");
+            object snapshotValue;
+            if (message.TryGetValue("snapshot", out snapshotValue))
+            {
+                reply.Snapshot = snapshotValue as Dictionary<string, object>;
+            }
+            CompletePending(pending, reply);
+        }
+
+        private void FailPending(string error)
+        {
+            PendingWrite pending;
+            lock (_pendingGate)
+            {
+                pending = _pendingWrite;
+            }
+            if (pending != null) CompleteWithError(pending, error, true, false);
+        }
+
+        private void CompleteWithError(PendingWrite pending, string error, bool disconnected, bool timedOut)
+        {
+            WriteReply reply = new WriteReply();
+            reply.Id = pending.Id;
+            reply.Error = error;
+            reply.Disconnected = disconnected;
+            reply.TimedOut = timedOut;
+            CompletePending(pending, reply);
+        }
+
+        private void CompletePending(PendingWrite pending, WriteReply reply)
+        {
+            Action<WriteReply> callback = null;
+            lock (_pendingGate)
+            {
+                if (pending.Completed) return;
+                pending.Completed = true;
+                if (ReferenceEquals(_pendingWrite, pending)) _pendingWrite = null;
+                if (pending.Timer != null)
+                {
+                    try { pending.Timer.Dispose(); } catch { }
+                    pending.Timer = null;
+                }
+                callback = pending.Callback;
+            }
+
+            if (callback != null)
+            {
+                try { callback(reply); } catch { }
+            }
+        }
+
+        private static int? GetId(Dictionary<string, object> message)
+        {
+            object value;
+            if (message == null || !message.TryGetValue("id", out value) || value == null) return null;
+            try { return Convert.ToInt32(value, CultureInfo.InvariantCulture); }
+            catch { return null; }
         }
 
         private void Loop()
@@ -154,6 +326,13 @@ namespace NUCFix.Ui
                             Dictionary<string, object> message = Parse(line);
                             if (message == null) continue;
 
+                            int? replyId = GetId(message);
+                            if (replyId.HasValue)
+                            {
+                                CompleteFromMessage(replyId.Value, message);
+                                continue;
+                            }
+
                             string evt = UiState.GetString(message, "event");
                             if (evt == "snapshot")
                             {
@@ -185,6 +364,7 @@ namespace NUCFix.Ui
                 finally
                 {
                     _writable = false;
+                    FailPending("disconnected");
                     DisposeWriterIfIdle(writer);
                     if (reader != null)
                     {
@@ -268,6 +448,7 @@ namespace NUCFix.Ui
         {
             _running = false;
             _writable = false;
+            FailPending("disconnected");
             NamedPipeClientStream pipe = _pipe;
             if (pipe != null)
             {

@@ -152,9 +152,9 @@ namespace NUCFix.Ui
         {
             switch (value)
             {
-                case "AcMode": return "交流电";
+                case "AcMode": return "100%";
                 case "Custom": return "自定义";
-                case "BestBattery": return "最佳续航";
+                case "BestBattery": return "65%";
                 default: return "—";
             }
         }
@@ -164,11 +164,183 @@ namespace NUCFix.Ui
             switch (value)
             {
                 case "Off": return "关闭";
-                case "Quieter": return "更安静";
-                case "Quiet": return "安静";
-                case "Balanced": return "均衡";
+                case "Quieter": return "更低噪声";
+                case "Quiet": return "低噪声";
+                case "Balanced": return "平衡";
                 default: return "—";
             }
+        }
+
+        public static string WhisperFpsText(string value)
+        {
+            if (value == "60" || value == "45" || value == "30") return value + " 帧";
+            return "—";
+        }
+
+        public static string RestoreText(Dictionary<string, object> snapshot)
+        {
+            Dictionary<string, object> restore = GetMap(snapshot, "restore");
+            if (restore == null) return "—";
+
+            string state = GetString(restore, "state");
+            int total = GetInt(restore, "total");
+            if (state == "none") return "无需恢复";
+            if (state == "waiting")
+            {
+                return GetString(restore, "error") == "old console is running"
+                    ? "等待旧控制台退出"
+                    : "等待稳定";
+            }
+            if (state == "replaying")
+                return "正在恢复 " + GetInt(restore, "done").ToString(CultureInfo.InvariantCulture)
+                    + "/" + total.ToString(CultureInfo.InvariantCulture);
+            if (state == "complete") return "已完成";
+            if (state == "partial")
+            {
+                string text = "部分失败 " + GetInt(restore, "failed").ToString(CultureInfo.InvariantCulture)
+                    + "/" + total.ToString(CultureInfo.InvariantCulture);
+                string error = GetString(restore, "error");
+                if (error.Length != 0) text += " · " + RestoreErrorText(error);
+                return text;
+            }
+            return "—";
+        }
+
+        public static string RestoreErrorText(string error)
+        {
+            switch (error)
+            {
+                case "benchmark mode is on": return "基准模式开启";
+                case "readback mismatch": return "回读不一致";
+                case "readback timeout": return "回读超时";
+                case "whisper mode is off": return "Whisper 未开启";
+                case "not connected": return "设备连接中断";
+                default: return error;
+            }
+        }
+
+        public static string FanModeText(int value)
+        {
+            switch (value)
+            {
+                case 1: return "性能";
+                case 2: return "标准";
+                case 3: return "噪声低";
+                default: return "—";
+            }
+        }
+
+        public static string PowerModeText(int value)
+        {
+            switch (value)
+            {
+                case 1: return "性能";
+                case 2: return "平衡";
+                case 3: return "省电";
+                default: return "—";
+            }
+        }
+
+        public static string ProfileConfigLabel(string value)
+        {
+            string[] parts = value == null ? new string[0] : value.Split('|');
+            if (parts.Length != 5) return value ?? "";
+            int acCpu, acFan, dcCpu, dcFan;
+            if (!int.TryParse(parts[1], out acCpu) || !int.TryParse(parts[2], out acFan)
+                || !int.TryParse(parts[3], out dcCpu) || !int.TryParse(parts[4], out dcFan))
+                return value;
+            return ProfileText(parts[0]) + " · 外接 " + PowerModeText(acCpu) + "/" + FanModeText(acFan)
+                + " · 电池 " + PowerModeText(dcCpu) + "/" + FanModeText(dcFan);
+        }
+
+        public static string MessageText(string phase, string detail)
+        {
+            switch (phase)
+            {
+                case "connecting": return "正在连接控制服务…";
+                case "watching": return "已连接控制服务";
+                case "busy": return "控制服务正忙，稍后重试";
+                case "disconnected":
+                    return string.IsNullOrEmpty(detail) ? "控制服务断开，重试中" : "控制服务断开：" + FriendlyDetail(detail);
+                case "request-error":
+                    return string.IsNullOrEmpty(detail) ? "刷新请求失败" : "刷新请求失败：" + FriendlyDetail(detail);
+                default: return "";
+            }
+        }
+
+        public static string ItemText(string item)
+        {
+            switch (item)
+            {
+                case "profile": return "性能配置";
+                case "profileConfig": return "性能配置";
+                case "benchmarkMode": return "基准模式";
+                case "passiveCooling": return "被动散热";
+                case "whisperMode": return "NVIDIA Whisper Mode";
+                case "whisperFps": return "Whisper 目标帧率";
+                case "batteryMode": return "充电上限";
+                case "batteryChargeLimit": return "自定义充电上限";
+                default: return item;
+            }
+        }
+
+        public static string ItemValueText(string item, string value)
+        {
+            switch (item)
+            {
+                case "profile": return DisplayOrRaw(ProfileText(value), value);
+                case "profileConfig": return ProfileConfigLabel(value);
+                case "whisperMode": return DisplayOrRaw(WhisperModeText(value), value);
+                case "whisperFps": return WhisperFpsText(value);
+                case "batteryMode": return DisplayOrRaw(BatteryModeText(value), value);
+                case "batteryChargeLimit": return value + "%";
+                case "benchmarkMode":
+                case "passiveCooling":
+                    if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "开";
+                    if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
+                    return value;
+                default: return value;
+            }
+        }
+
+        public static string WriteErrorText(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return "未知错误";
+            if (error.StartsWith("unknown item: ", StringComparison.Ordinal))
+            {
+                return "未知项目（" + error.Substring(14) + "）";
+            }
+            if (error.StartsWith("invalid value: ", StringComparison.Ordinal))
+            {
+                return "无效值（" + error.Substring(15) + "）";
+            }
+
+            switch (error)
+            {
+                case "readback mismatch": return "回读不一致";
+                case "readback timeout": return "回读超时";
+                case "write abandoned": return "写入超时已放弃";
+                case "not connected": return "控制服务未连接";
+                case "write timeout": return "写入超时";
+                case "benchmark mode is on": return "基准模式已开启，请先关闭";
+                case "whisper mode is on": return "NVIDIA Whisper Mode 已开启，请先关闭";
+                case "whisper mode is off": return "NVIDIA Whisper Mode 未开启";
+                case "passive cooling is on": return "被动散热已开启，请先关闭";
+                case "battery mode is not custom": return "充电上限未设为自定义";
+                default: return error;
+            }
+        }
+
+        private static string FriendlyDetail(string detail)
+        {
+            if (string.IsNullOrEmpty(detail)) return "未知原因";
+            string friendly = FriendlyError(detail);
+            return friendly == "设备服务异常" ? detail : friendly;
+        }
+
+        private static string DisplayOrRaw(string display, string raw)
+        {
+            return display == "—" ? raw : display;
         }
 
         public static string MetricsText(Dictionary<string, object> snapshot)
@@ -284,6 +456,13 @@ namespace NUCFix.Ui
             object value;
             if (values == null || !values.TryGetValue(key, out value) || value == null) return "";
             return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        }
+
+        public static Dictionary<string, object> GetMap(Dictionary<string, object> values, string key)
+        {
+            object value;
+            if (values == null || !values.TryGetValue(key, out value)) return null;
+            return value as Dictionary<string, object>;
         }
     }
 }

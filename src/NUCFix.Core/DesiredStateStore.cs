@@ -1,0 +1,237 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace NUCFix.Core
+{
+    internal sealed class DesiredState
+    {
+        public readonly Dictionary<string, string> Items = new Dictionary<string, string>(StringComparer.Ordinal);
+        public string SavedUtc = "";
+    }
+
+    internal static class ReplayItems
+    {
+        public const string ProfileConfigPrefix = "profileConfig.";
+
+        // Replay order is fixed: configurations first, then the active profile, then the
+        // settings that a profile application can reset.
+        public static readonly string[] Order =
+        {
+            "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
+            "profile", "passiveCooling", "whisperMode", "whisperFps"
+        };
+
+        public static string BaseItem(string key)
+        {
+            if (key != null && key.StartsWith(ProfileConfigPrefix, StringComparison.Ordinal))
+                return "profileConfig";
+            return key;
+        }
+
+        public static bool IsReplayableKey(string key)
+        {
+            if (key == null) return false;
+            if (key.StartsWith(ProfileConfigPrefix, StringComparison.Ordinal))
+            {
+                string name = key.Substring(ProfileConfigPrefix.Length);
+                return name == "Performance" || name == "Balanced" || name == "BatterySaver";
+            }
+            return key == "profile" || key == "passiveCooling"
+                || key == "whisperMode" || key == "whisperFps";
+        }
+
+        // Maps a confirmed console write to the key used by the persisted replay set.
+        // Returns false for items that must not be replayed (transient state and the
+        // battery pair that the vendor service replays from the registry itself).
+        public static bool TryKeyFor(string item, string canonical, out string key)
+        {
+            key = null;
+            if (!PerformanceControls.IsKnownItem(item)) return false;
+
+            if (item == "profileConfig")
+            {
+                if (string.IsNullOrEmpty(canonical)) return false;
+                string[] parts = canonical.Split('|');
+                if (parts.Length != 5) return false;
+                if (parts[0] != "Performance" && parts[0] != "Balanced" && parts[0] != "BatterySaver") return false;
+                key = ProfileConfigPrefix + parts[0];
+                return true;
+            }
+
+            if (item == "profile" || item == "passiveCooling"
+                || item == "whisperMode" || item == "whisperFps")
+            {
+                key = item;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool IsReplayableValue(string key, string value)
+        {
+            if (!IsReplayableKey(key) || value == null) return false;
+            string item = BaseItem(key);
+            string canonical;
+            string error;
+            if (!PerformanceControls.TryCanonicalize(item, value, out canonical, out error)) return false;
+            if (canonical != value) return false;
+            if (item == "profileConfig")
+            {
+                string expected;
+                if (!TryKeyFor(item, canonical, out expected)) return false;
+                if (expected != key) return false;
+            }
+            return true;
+        }
+    }
+
+    internal sealed class DesiredStateStore
+    {
+        public const int Version = 1;
+
+        private readonly string _path;
+        private readonly Logger _log;
+
+        public DesiredStateStore(string path, Logger log)
+        {
+            _path = path;
+            _log = log;
+        }
+
+        public string Path
+        {
+            get { return _path; }
+        }
+
+        public DesiredState Load(out string error)
+        {
+            error = "";
+            DesiredState state = new DesiredState();
+
+            try
+            {
+                if (!File.Exists(_path)) return state;
+
+                string text = File.ReadAllText(_path, Encoding.UTF8);
+                Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(text)
+                    as Dictionary<string, object>;
+                if (root == null) throw new InvalidDataException("root is not an object");
+
+                object versionValue;
+                if (!root.TryGetValue("version", out versionValue)) throw new InvalidDataException("version is missing");
+                int version = Convert.ToInt32(versionValue, CultureInfo.InvariantCulture);
+                if (version != Version)
+                {
+                    error = "unsupported state version: " + version.ToString(CultureInfo.InvariantCulture);
+                    return state;
+                }
+
+                object savedValue;
+                if (root.TryGetValue("savedUtc", out savedValue) && savedValue != null)
+                    state.SavedUtc = Convert.ToString(savedValue, CultureInfo.InvariantCulture);
+
+                object itemsValue;
+                if (!root.TryGetValue("items", out itemsValue)) throw new InvalidDataException("items is missing");
+                IList items = itemsValue as IList;
+                if (items == null) throw new InvalidDataException("items is not an array");
+
+                foreach (object entry in items)
+                {
+                    Dictionary<string, object> item = entry as Dictionary<string, object>;
+                    if (item == null) throw new InvalidDataException("item is not an object");
+
+                    object keyValue;
+                    object valueValue;
+                    if (!item.TryGetValue("key", out keyValue) || !item.TryGetValue("value", out valueValue))
+                        throw new InvalidDataException("item key or value is missing");
+
+                    string key = Convert.ToString(keyValue, CultureInfo.InvariantCulture);
+                    string value = Convert.ToString(valueValue, CultureInfo.InvariantCulture);
+                    if (!ReplayItems.IsReplayableValue(key, value))
+                        throw new InvalidDataException("item is not replayable: " + (key ?? "") + "=" + (value ?? ""));
+
+                    state.Items[key] = value;
+                }
+
+                return state;
+            }
+            catch (Exception ex)
+            {
+                if (error.Length == 0) error = "state file is invalid: " + ex.GetType().Name;
+                state.Items.Clear();
+                state.SavedUtc = "";
+                return state;
+            }
+        }
+
+        public bool Save(DesiredState state, out string error)
+        {
+            error = "";
+            string temp = _path + ".tmp";
+
+            try
+            {
+                Dictionary<string, object> root = new Dictionary<string, object>();
+                root["version"] = Version;
+                root["savedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+
+                ArrayList items = new ArrayList();
+                foreach (string key in ReplayItems.Order)
+                {
+                    string value;
+                    if (!state.Items.TryGetValue(key, out value)) continue;
+                    if (!ReplayItems.IsReplayableValue(key, value)) continue;
+                    Dictionary<string, object> item = new Dictionary<string, object>();
+                    item["key"] = key;
+                    item["value"] = value;
+                    items.Add(item);
+                }
+                root["items"] = items;
+
+                string json = new JavaScriptSerializer().Serialize(root);
+                string directory = System.IO.Path.GetDirectoryName(_path);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+
+                if (File.Exists(_path))
+                {
+                    try
+                    {
+                        File.Replace(temp, _path, null, true);
+                    }
+                    catch (IOException)
+                    {
+                        File.Delete(_path);
+                        File.Move(temp, _path);
+                    }
+                }
+                else
+                {
+                    File.Move(temp, _path);
+                }
+
+                state.SavedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name;
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                if (_log != null) _log.Write("desired state save failed: " + error);
+                return false;
+            }
+        }
+    }
+}

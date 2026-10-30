@@ -278,19 +278,24 @@ namespace NUCFix.Core
                 if (request == null) return Respond(Error("malformed request"));
 
                 string op = GetString(request, "op");
+                int? id = GetIntOrNull(request, "id");
 
                 if (op == "ping")
                 {
-                    return Respond(Json(new Dictionary<string, object> { { "ok", true }, { "pong", true } }));
+                    return Respond(Json(AddId(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "pong", true }
+                    }, id)));
                 }
 
                 if (op == "status")
                 {
-                    return Respond(Json(new Dictionary<string, object>
+                    return Respond(Json(AddId(new Dictionary<string, object>
                     {
                         { "ok", true },
                         { "snapshot", _engine.Status() }
-                    }));
+                    }, id)));
                 }
 
                 if (op == "refresh")
@@ -299,18 +304,37 @@ namespace NUCFix.Core
                     {
                         bool stale;
                         Dictionary<string, object> snapshot = _engine.Refresh(5000, out stale);
-                        return Respond(Json(new Dictionary<string, object>
+                        return Respond(Json(AddId(new Dictionary<string, object>
                         {
                             { "ok", true },
                             { "stale", stale },
                             { "snapshot", snapshot }
-                        }));
+                        }, id)));
                     }
                     catch (Exception ex)
                     {
                         _log.Error("refresh", ex);
-                        return Respond(Error(ex.GetType().Name));
+                        return Respond(Error(ex.GetType().Name, id));
                     }
+                }
+
+                if (op == "set")
+                {
+                    string item = GetString(request, "item");
+                    object value;
+                    request.TryGetValue("value", out value);
+
+                    NUCFix.Core.WriteResult result = _engine.Set(item, value, Engine.SetWaitMs);
+                    Dictionary<string, object> payload = new Dictionary<string, object>();
+                    payload["ok"] = result.Confirmed;
+                    payload["item"] = result.Item;
+                    payload["requested"] = result.Requested;
+                    payload["observed"] = result.Observed;
+                    payload["confirmed"] = result.Confirmed;
+                    payload["elapsedMs"] = result.ElapsedMs;
+                    if (!string.IsNullOrEmpty(result.Error)) payload["error"] = result.Error;
+                    payload["snapshot"] = result.Snapshot != null ? result.Snapshot : _engine.Status();
+                    return Respond(Json(AddId(payload, id)));
                 }
 
                 if (op == "watch")
@@ -322,13 +346,13 @@ namespace NUCFix.Core
 
                     if (!StopWatch()) return false;
 
-                    bool started = Respond(Json(new Dictionary<string, object>
+                    bool started = Respond(Json(AddId(new Dictionary<string, object>
                     {
                         { "ok", true },
                         { "event", "start" },
                         { "intervalMs", intervalMs },
                         { "seconds", seconds }
-                    }));
+                    }, id)));
                     if (!started) return false;
 
                     StartWatch(intervalMs, seconds);
@@ -339,16 +363,16 @@ namespace NUCFix.Core
                 {
                     bool watching = _thread != null && _thread.IsAlive;
                     if (!StopWatch()) return false;
-                    return Respond(Json(new Dictionary<string, object>
+                    return Respond(Json(AddId(new Dictionary<string, object>
                     {
                         { "ok", true },
                         { "event", "stopped" },
                         { "reason", "cancel" },
                         { "watching", watching }
-                    }));
+                    }, id)));
                 }
 
-                return Respond(Error("unknown op: " + op));
+                return Respond(Error("unknown op: " + op, id));
             }
 
             // A wedged writer must never keep the session alive: the reader thread would stay
@@ -547,6 +571,21 @@ namespace NUCFix.Core
             return int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out parsed) ? parsed : fallback;
         }
 
+        private static int? GetIntOrNull(Dictionary<string, object> request, string key)
+        {
+            object value;
+            if (!request.TryGetValue(key, out value) || value == null) return null;
+            int parsed;
+            if (int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out parsed)) return parsed;
+            return null;
+        }
+
+        private static Dictionary<string, object> AddId(Dictionary<string, object> payload, int? id)
+        {
+            if (id.HasValue) payload["id"] = id.Value;
+            return payload;
+        }
+
         private static string Json(Dictionary<string, object> payload)
         {
             return new JavaScriptSerializer().Serialize(payload);
@@ -555,6 +594,11 @@ namespace NUCFix.Core
         private static string Error(string message)
         {
             return Json(new Dictionary<string, object> { { "ok", false }, { "error", message } });
+        }
+
+        private static string Error(string message, int? id)
+        {
+            return Json(AddId(new Dictionary<string, object> { { "ok", false }, { "error", message } }, id));
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.ServiceProcess;
 using System.Text;
 using System.Threading;
@@ -29,6 +30,16 @@ namespace NUCFix.Core
         {
             get { return Environment.GetEnvironmentVariable("NUCFIX_AUTOSTART_SERVICE") != "0"; }
         }
+
+        public static string StatePath
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "NUCFix", "desired.json");
+            }
+        }
     }
 
     internal static class Program
@@ -43,6 +54,8 @@ namespace NUCFix.Core
             string pipe = CoreConfig.PipeName;
             string address = CoreConfig.Address;
             bool autoStart = CoreConfig.AutoStartService;
+            int exitAfterMs = 0;
+            string statePath = null;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -50,10 +63,16 @@ namespace NUCFix.Core
                 if (a == "--console") console = true;
                 else if (a == "--pipe" && i + 1 < args.Length) pipe = args[++i];
                 else if (a == "--address" && i + 1 < args.Length) address = args[++i];
+                else if (a == "--state" && i + 1 < args.Length) statePath = args[++i];
                 else if (a == "--no-service-start") autoStart = false;
+                else if (a == "--exit-after-ms" && i + 1 < args.Length)
+                {
+                    int.TryParse(args[++i], out exitAfterMs);
+                    if (exitAfterMs < 0) exitAfterMs = 0;
+                }
                 else if (a == "--help")
                 {
-                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--address <ws-url>] [--no-service-start]");
+                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--address <ws-url>] [--state <path>] [--no-service-start] [--exit-after-ms <ms>]");
                     return 0;
                 }
             }
@@ -79,7 +98,7 @@ namespace NUCFix.Core
                 return 3;
             }
 
-            Engine engine = new Engine(address, pipe, autoStart, log);
+            Engine engine = new Engine(address, pipe, autoStart, log, statePath);
 
             ManualResetEvent stop = new ManualResetEvent(false);
             int presses = 0;
@@ -105,7 +124,15 @@ namespace NUCFix.Core
             }
 
             Console.WriteLine("NUCFix.Core console mode, pipe=" + pipe + ", address=" + address + ", ctrl-c to stop");
-            stop.WaitOne();
+            if (exitAfterMs > 0)
+            {
+                Console.WriteLine("NUCFix.Core will stop after " + exitAfterMs + " ms (test mode)");
+                stop.WaitOne(exitAfterMs);
+            }
+            else
+            {
+                stop.WaitOne();
+            }
             engine.Stop();
             return 0;
         }

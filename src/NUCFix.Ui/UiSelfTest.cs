@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -7,6 +8,8 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace NUCFix.Ui
@@ -181,12 +184,54 @@ namespace NUCFix.Ui
                 UiState.BoolText(UiState.GetBool(fieldUnknown, "passiveCooling"), UiState.GetBool(fieldUnknown, "passiveCoolingKnown")) == "—" &&
                 UiState.BoolText(UiState.GetBool(fieldUnknown, "auroraEnabled"), UiState.GetBool(fieldUnknown, "auroraEnabledKnown")) == "—",
                 "bool: one known field does not confirm another");
+            Dictionary<string, object> restoreSnapshot = Snapshot(true, true, "");
+            Dictionary<string, object> restoreWaiting = new Dictionary<string, object>();
+            restoreWaiting["state"] = "waiting";
+            restoreWaiting["error"] = "old console is running";
+            restoreWaiting["total"] = 3;
+            restoreWaiting["done"] = 1;
+            restoreWaiting["failed"] = 0;
+            restoreSnapshot["restore"] = restoreWaiting;
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "等待旧控制台退出",
+                "restore: an open old console is named");
+            restoreWaiting["error"] = "";
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "等待稳定",
+                "restore: waiting has no error text");
+            restoreWaiting["state"] = "replaying";
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "正在恢复 1/3",
+                "restore: progress is shown while replaying");
+            restoreWaiting["state"] = "complete";
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "已完成",
+                "restore: a complete round is named");
+            restoreWaiting["state"] = "partial";
+            restoreWaiting["failed"] = 2;
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "部分失败 2/3",
+                "restore: a partial round reports failures");
+            restoreWaiting["error"] = "benchmark mode is on";
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "部分失败 2/3 · 基准模式开启",
+                "restore: a partial round includes the last error");
+            restoreWaiting["state"] = "none";
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "无需恢复",
+                "restore: an empty state needs no recovery");
+            Check(report, ref failures, UiState.RestoreText(new Dictionary<string, object>()) == "—",
+                "restore: a missing status is blank");
             Check(report, ref failures, UiState.ProfileText("Balanced") == "均衡",
                 "names: profile is localized");
-            Check(report, ref failures, UiState.BatteryModeText("AcMode") == "交流电",
-                "names: battery mode is localized");
-            Check(report, ref failures, UiState.WhisperModeText("Quieter") == "更安静",
-                "names: whisper mode is localized");
+            Check(report, ref failures, UiState.BatteryModeText("AcMode") == "100%" &&
+                UiState.BatteryModeText("BestBattery") == "65%" &&
+                UiState.BatteryModeText("Custom") == "自定义",
+                "names: battery mode is localized as charge limits");
+            Check(report, ref failures, UiState.WhisperModeText("Quieter") == "更低噪声" &&
+                UiState.WhisperModeText("Quiet") == "低噪声" &&
+                UiState.WhisperModeText("Balanced") == "平衡",
+                "names: whisper mode is localized as fan volume");
+            Check(report, ref failures, UiState.WhisperFpsText("45") == "45 帧" &&
+                UiState.WhisperFpsText("0") == "—",
+                "names: whisper fps is localized");
+            Check(report, ref failures, UiState.FanModeText(1) == "性能" &&
+                UiState.FanModeText(2) == "标准" && UiState.FanModeText(3) == "噪声低" &&
+                UiState.PowerModeText(1) == "性能" && UiState.PowerModeText(2) == "平衡",
+                "names: profile power and fan modes are localized");
             Check(report, ref failures, UiState.ProfileText("Unknown") == "—",
                 "names: unknown stays blank");
             Check(report, ref failures, UiState.IsRequestError(requestError),
@@ -205,7 +250,19 @@ namespace NUCFix.Ui
 
             MainWindowRefreshTest(report, ref failures);
             RequestErrorPipeTest(report, ref failures);
+            SetPipeTest(report, ref failures);
             RefreshOnceRetryTest(report, ref failures);
+            MessageLogTest(report, ref failures);
+            MessageTextTest(report, ref failures);
+            ControlPageTest(report, ref failures);
+            CatalogStateTest(report, ref failures);
+            SettingsPageTest(report, ref failures);
+            ProfileConfigPageTest(report, ref failures);
+            SetOnceTest(report, ref failures);
+            NavigationTest(report, ref failures);
+            DefaultsFileTest(report, ref failures);
+            DefaultsTest(report, ref failures);
+            MessageEventTest(report, ref failures);
 
             string result = failures == 0 ? "ui selftest: PASS" : "ui selftest: FAIL (" + failures + ")";
             report.AppendLine(result);
@@ -324,10 +381,197 @@ namespace NUCFix.Ui
             }
         }
 
+        private static void SetPipeTest(StringBuilder report, ref int failures)
+        {
+            string pipeName = "NUCFix.UiSelftest.Set." + Guid.NewGuid().ToString("N");
+            ManualResetEventSlim firstSnapshot = new ManualResetEventSlim(false);
+            ManualResetEventSlim allowLate = new ManualResetEventSlim(false);
+            ManualResetEventSlim replyReady = new ManualResetEventSlim(false);
+            ManualResetEventSlim lateSnapshot = new ManualResetEventSlim(false);
+            WriteReply lastReply = null;
+            int watchCount = 0;
+            int refreshCount = 0;
+            string serverError = null;
+            List<Dictionary<string, object>> requests = new List<Dictionary<string, object>>();
+
+            Thread serverThread = new Thread(delegate()
+            {
+                try
+                {
+                    using (NamedPipeServerStream pipe = new NamedPipeServerStream(
+                        pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                    {
+                        pipe.WaitForConnection();
+                        using (StreamReader reader = new StreamReader(pipe, new UTF8Encoding(false)))
+                        using (StreamWriter writer = new StreamWriter(pipe, new UTF8Encoding(false)))
+                        {
+                            writer.AutoFlush = true;
+                            if (reader.ReadLine() == null) return;
+                            writer.WriteLine("{\"ok\":true,\"event\":\"start\"}");
+                            writer.WriteLine(SetSnapshotLine(1));
+
+                            Dictionary<string, object> first = ParseSetRequest(reader.ReadLine());
+                            if (first == null) return;
+                            requests.Add(first);
+                            writer.WriteLine(SetReplyLine(UiState.GetInt(first, "id"), true,
+                                UiState.GetString(first, "item"), UiState.GetString(first, "value"), "", 1));
+
+                            Dictionary<string, object> second = ParseSetRequest(reader.ReadLine());
+                            if (second == null) return;
+                            requests.Add(second);
+                            writer.WriteLine(SetReplyLine(UiState.GetInt(second, "id"), false,
+                                UiState.GetString(second, "item"), UiState.GetString(second, "value"),
+                                "readback mismatch", 2));
+
+                            Dictionary<string, object> third = ParseSetRequest(reader.ReadLine());
+                            if (third == null) return;
+                            requests.Add(third);
+                            if (!allowLate.Wait(5000)) return;
+                            writer.WriteLine(SetReplyLine(UiState.GetInt(third, "id"), true,
+                                UiState.GetString(third, "item"), UiState.GetString(third, "value"), "", 3));
+                            writer.WriteLine(SetSnapshotLine(2));
+
+                            Dictionary<string, object> fourth = ParseSetRequest(reader.ReadLine());
+                            if (fourth == null) return;
+                            requests.Add(fourth);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    serverError = ex.GetType().Name;
+                    firstSnapshot.Set();
+                    allowLate.Set();
+                    replyReady.Set();
+                    lateSnapshot.Set();
+                }
+            });
+            serverThread.IsBackground = true;
+            serverThread.Name = "nucfix-ui-selftest-set";
+            serverThread.Start();
+
+            CorePipeClient client = new CorePipeClient(pipeName, 200,
+                delegate(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
+                {
+                    if (isRefresh)
+                    {
+                        Interlocked.Increment(ref refreshCount);
+                        return;
+                    }
+                    int count = Interlocked.Increment(ref watchCount);
+                    if (count == 1) firstSnapshot.Set();
+                    if (count == 2) lateSnapshot.Set();
+                },
+                delegate(string phase, string detail) { });
+
+            client.Start();
+            bool firstSeen = firstSnapshot.Wait(3000);
+
+            replyReady.Reset();
+            lastReply = null;
+            bool sent1 = client.SendSet("profile", "Balanced", 3000,
+                delegate(WriteReply reply) { lastReply = reply; replyReady.Set(); });
+            bool got1 = sent1 && replyReady.Wait(3000);
+            Dictionary<string, object> firstRequest = requests.Count > 0 ? requests[0] : null;
+            Check(report, ref failures, firstSeen && got1 && lastReply != null && lastReply.Confirmed &&
+                lastReply.Item == "profile" && lastReply.Observed == "Balanced",
+                "set: a confirmed reply is routed by id");
+            Check(report, ref failures, firstRequest != null &&
+                UiState.GetString(firstRequest, "op") == "set" && firstRequest.ContainsKey("id") &&
+                UiState.GetString(firstRequest, "item") == "profile" &&
+                UiState.GetString(firstRequest, "value") == "Balanced",
+                "set: the request carries op, id, item and value");
+            Check(report, ref failures, watchCount == 1 && refreshCount == 0,
+                "set: a write reply is not dispatched as a refresh");
+
+            replyReady.Reset();
+            lastReply = null;
+            bool sent2 = client.SendSet("benchmarkMode", "true", 3000,
+                delegate(WriteReply reply) { lastReply = reply; replyReady.Set(); });
+            bool got2 = sent2 && replyReady.Wait(3000);
+            Check(report, ref failures, got2 && lastReply != null && !lastReply.Confirmed &&
+                lastReply.Error == "readback mismatch",
+                "set: a readback mismatch is surfaced");
+
+            replyReady.Reset();
+            lastReply = null;
+            bool sent3 = client.SendSet("whisperMode", "Quieter", 400,
+                delegate(WriteReply reply) { lastReply = reply; replyReady.Set(); });
+            bool secondSent = client.SendSet("batteryMode", "AcMode", 400,
+                delegate(WriteReply reply) { lastReply = reply; replyReady.Set(); });
+            bool got3 = replyReady.Wait(3000);
+            Check(report, ref failures, sent3 && !secondSent && got3 && lastReply != null && lastReply.TimedOut,
+                "set: a pending write times out and rejects a second write");
+
+            replyReady.Reset();
+            lastReply = null;
+            allowLate.Set();
+            bool lateSeen = lateSnapshot.Wait(3000);
+            Check(report, ref failures, lateSeen && !replyReady.IsSet && watchCount >= 2,
+                "set: a late reply is ignored and snapshots continue");
+
+            replyReady.Reset();
+            lastReply = null;
+            bool sent4 = client.SendSet("passiveCooling", "true", 3000,
+                delegate(WriteReply reply) { lastReply = reply; replyReady.Set(); });
+            bool got4 = sent4 && replyReady.Wait(3000);
+            Check(report, ref failures, got4 && lastReply != null && lastReply.Disconnected,
+                "set: a session end fails the pending write");
+
+            if (serverError != null) report.AppendLine("note: fake set pipe server " + serverError);
+            client.Dispose();
+            serverThread.Join(2000);
+        }
+
+        private static Dictionary<string, object> ParseSetRequest(string line)
+        {
+            if (line == null) return null;
+            try
+            {
+                return new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string SetReplyLine(int id, bool confirmed, string item, string value, string error, int version)
+        {
+            Dictionary<string, object> snapshot = new Dictionary<string, object>();
+            snapshot["connected"] = true;
+            snapshot["lastReadUtc"] = "2026-01-01T00:00:0" + version.ToString(CultureInfo.InvariantCulture) + "Z";
+
+            Dictionary<string, object> reply = new Dictionary<string, object>();
+            reply["ok"] = confirmed;
+            reply["id"] = id;
+            reply["item"] = item;
+            reply["requested"] = value;
+            reply["observed"] = confirmed ? value : "Performance";
+            reply["confirmed"] = confirmed;
+            reply["elapsedMs"] = 12;
+            if (!string.IsNullOrEmpty(error)) reply["error"] = error;
+            reply["snapshot"] = snapshot;
+            return new JavaScriptSerializer().Serialize(reply);
+        }
+
+        private static string SetSnapshotLine(int version)
+        {
+            Dictionary<string, object> snapshot = new Dictionary<string, object>();
+            snapshot["connected"] = true;
+            snapshot["lastReadUtc"] = "2026-01-01T00:00:0" + version.ToString(CultureInfo.InvariantCulture) + "Z";
+
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["event"] = "snapshot";
+            message["snapshot"] = snapshot;
+            return new JavaScriptSerializer().Serialize(message);
+        }
+
         private static void RefreshOnceRetryTest(StringBuilder report, ref int failures)
         {
             string capDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
             string stopDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            string partialDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
             string probeDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
             try
             {
@@ -375,6 +619,21 @@ namespace NUCFix.Ui
                     UiState.GetInt(dump, "refreshCount") == freshCount,
                     "refresh-once: a fresh terminal stops retrying");
 
+                MainWindow partial = new MainWindow("NUCFix.UiSelftest.Unused", 1000, partialDumpPath, true);
+                CallWindow(partial, "OnSnapshot", healthy, false, false);
+                Dictionary<string, object> partialSnapshot = Snapshot(true, true, "refresh partial: fan unavailable");
+                CallWindow(partial, "OnSnapshot", partialSnapshot, false, true);
+                dump = ReadDump(partialDumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastRefreshOutcome") == "fresh" &&
+                    UiState.GetString(dump, "lastError") == "refresh partial: fan unavailable" &&
+                    UiState.GetInt(dump, "refreshCount") == 2,
+                    "refresh-once: a partial refresh is fresh but retains its backend error");
+                CallWindow(partial, "OnSnapshot", partialSnapshot, false, false);
+                dump = ReadDump(partialDumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "requestError") == "send-failed" &&
+                    UiState.GetInt(dump, "refreshCount") == 3,
+                    "refresh-once: a fresh terminal with a backend error resends on the next watch snapshot");
+
                 MainWindow probe = new MainWindow("NUCFix.UiSelftest.Unused", 1000, probeDumpPath, true);
                 Dictionary<string, object> unreachable = Snapshot(false, false, "EndpointNotFoundException");
                 CallWindow(probe, "OnSnapshot", unreachable, false, false);
@@ -387,6 +646,7 @@ namespace NUCFix.Ui
             {
                 try { File.Delete(capDumpPath); } catch { }
                 try { File.Delete(stopDumpPath); } catch { }
+                try { File.Delete(partialDumpPath); } catch { }
                 try { File.Delete(probeDumpPath); } catch { }
             }
         }
@@ -497,6 +757,827 @@ namespace NUCFix.Ui
 
             client.Dispose();
             serverThread.Join(2000);
+        }
+
+        private static void MessageLogTest(StringBuilder report, ref int failures)
+        {
+            MessageLog log = new MessageLog();
+            Check(report, ref failures, log.Count == 0 && log.Latest == null, "messages: a new log is empty");
+
+            log.Add(StatusLevel.Wait, "first");
+            log.Add(StatusLevel.Ok, "second");
+            log.Add(StatusLevel.Error, "third");
+            Check(report, ref failures, log.Count == 3 && log.Latest.Text == "third" && log.Latest.Level == StatusLevel.Error,
+                "messages: latest is the last entry");
+            UiMessage[] recent = log.Recent();
+            Check(report, ref failures, recent.Length == 3 && recent[0].Text == "third" && recent[2].Text == "first",
+                "messages: history is newest first");
+
+            for (int i = 0; i < 120; i++)
+            {
+                log.Add(StatusLevel.Ok, "m" + i.ToString(CultureInfo.InvariantCulture));
+            }
+            Check(report, ref failures, log.Count == MessageLog.Capacity && log.Latest.Text == "m119" &&
+                log.Recent()[MessageLog.Capacity - 1].Text == "m20",
+                "messages: capacity drops the oldest entry");
+        }
+
+        private static void MessageTextTest(StringBuilder report, ref int failures)
+        {
+            Check(report, ref failures, UiState.MessageText("watching", "") == "已连接控制服务",
+                "messages: watching text");
+            Check(report, ref failures, UiState.MessageText("busy", "") == "控制服务正忙，稍后重试",
+                "messages: busy text");
+            Check(report, ref failures, UiState.MessageText("disconnected", "") == "控制服务断开，重试中",
+                "messages: disconnect without detail");
+            Check(report, ref failures, UiState.MessageText("disconnected", "EndpointNotFoundException") == "控制服务断开：设备服务不可达",
+                "messages: disconnect with a known backend error");
+            Check(report, ref failures, UiState.MessageText("disconnected", "订阅已停止") == "控制服务断开：订阅已停止",
+                "messages: a Chinese detail is not flattened into a generic error");
+            Check(report, ref failures, UiState.MessageText("request-error", "TimeoutException") == "刷新请求失败：设备服务响应超时",
+                "messages: request errors are user-facing");
+            Check(report, ref failures, UiState.MessageText("request-error", "") == "刷新请求失败",
+                "messages: a request error without detail stays readable");
+
+            Check(report, ref failures, UiState.ItemText("profile") == "性能配置" &&
+                UiState.ItemText("profileConfig") == "性能配置" &&
+                UiState.ItemText("benchmarkMode") == "基准模式" &&
+                UiState.ItemText("passiveCooling") == "被动散热" &&
+                UiState.ItemText("whisperMode") == "NVIDIA Whisper Mode" &&
+                UiState.ItemText("whisperFps") == "Whisper 目标帧率" &&
+                UiState.ItemText("batteryMode") == "充电上限" &&
+                UiState.ItemText("batteryChargeLimit") == "自定义充电上限" &&
+                UiState.ItemText("fanTable") == "fanTable",
+                "messages: item names are stable");
+            Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "均衡" &&
+                UiState.ItemValueText("benchmarkMode", "true") == "开" &&
+                UiState.ItemValueText("passiveCooling", "false") == "关" &&
+                UiState.ItemValueText("whisperMode", "Quieter") == "更低噪声" &&
+                UiState.ItemValueText("whisperFps", "45") == "45 帧" &&
+                UiState.ItemValueText("batteryMode", "AcMode") == "100%" &&
+                UiState.ItemValueText("batteryMode", "BestBattery") == "65%" &&
+                UiState.ItemValueText("batteryChargeLimit", "80") == "80%",
+                "messages: item values reuse the display names");
+            Check(report, ref failures, UiState.WriteErrorText("readback mismatch") == "回读不一致" &&
+                UiState.WriteErrorText("readback timeout") == "回读超时" &&
+                UiState.WriteErrorText("write abandoned") == "写入超时已放弃" &&
+                UiState.WriteErrorText("not connected") == "控制服务未连接" &&
+                UiState.WriteErrorText("write timeout") == "写入超时" &&
+                UiState.WriteErrorText("unknown item: fanTable") == "未知项目（fanTable）" &&
+                UiState.WriteErrorText("invalid value: 9") == "无效值（9）",
+                "messages: write errors are localized");
+        }
+
+        private static void ControlPageTest(StringBuilder report, ref int failures)
+        {
+            MessageLog log = new MessageLog();
+            ControlPage page = new ControlPage(log);
+
+            bool tileActivated = false;
+            string activatedKey = "";
+            page.TileActivated += delegate(string key)
+            {
+                tileActivated = true;
+                activatedKey = key;
+            };
+            bool restoreRequested = false;
+            page.RestoreDefaultsRequested += delegate { restoreRequested = true; };
+            bool monitorRequested = false;
+            page.MonitorRequested += delegate { monitorRequested = true; };
+
+            Check(report, ref failures, page.TileCount == 6 && page.PendingTileCount == 6 &&
+                page.ReadyTileCount == 0 && page.UnsupportedTileCount == 0 && page.MessageBarButton != null,
+                "control: six pending tiles and a message bar are built");
+
+            string[] expected = new string[] { "性能", "风扇", "灯效", "快捷开关", "显示设置", "电池" };
+            bool titles = true;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (page.TileTitle(i) != expected[i] || page.TileState(i) != "pending") titles = false;
+            }
+            Check(report, ref failures, titles, "control: tile titles and states are stable");
+
+            page.TileButton(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.RestoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.MonitorButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, tileActivated && activatedKey == "fan" && restoreRequested && monitorRequested,
+                "control: tile, restore and monitor actions are wired");
+
+            log.Add(StatusLevel.Wait, "message one");
+            Check(report, ref failures, page.LatestMessageText == "message one",
+                "control: the message bar shows the latest entry");
+            log.Add(StatusLevel.Ok, "message two");
+            Check(report, ref failures, page.LatestMessageText == "message two" && !page.HistoryOpen,
+                "control: the latest entry advances and history stays closed");
+            page.CloseHistory();
+        }
+
+        private static void CatalogStateTest(StringBuilder report, ref int failures)
+        {
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["features"] = "WhisperMode";
+            snapshot["catalog"] = FakeCatalog();
+
+            CatalogModel catalog = CatalogModel.Parse(snapshot);
+            Check(report, ref failures, catalog.Present && catalog.ItemCount == 4 && catalog.TakenOverCount == 3,
+                "catalog: groups and item counts parse");
+
+            HashSet<string> features = CatalogModel.FeatureSet(snapshot);
+            Check(report, ref failures, features.Count == 1 && features.Contains("WhisperMode"),
+                "catalog: the feature string parses");
+            Check(report, ref failures, catalog.GroupState("performance", features, true) == "ready" &&
+                catalog.GroupState("fan", features, true) == "unsupported" &&
+                catalog.GroupState("lighting", features, true) == "pending" &&
+                catalog.GroupState("shortcuts", features, true) == "unknown",
+                "catalog: group states follow takeover and feature support");
+
+            MessageLog log = new MessageLog();
+            ControlPage page = new ControlPage(log);
+            page.SetCatalog(catalog, features, true);
+            Check(report, ref failures, page.TileState("performance") == "ready" &&
+                page.TileBadgeText(0) == "已接管" &&
+                page.TileState("fan") == "unsupported" &&
+                page.TileBadgeText(1) == "设备不支持" &&
+                page.TileState("lighting") == "pending" &&
+                page.TileBadgeText(2) == "未接管" &&
+                page.TileState("shortcuts") == "unknown" &&
+                page.TileBadgeText(3) == "目录未知",
+                "catalog: the six tiles render all four states");
+            Check(report, ref failures, page.ReadyTileCount == 1 && page.UnsupportedTileCount == 1 &&
+                page.PendingTileCount == 3 && page.UnknownTileCount == 1 &&
+                page.CatalogItems == 4 && page.CatalogTakenOver == 3,
+                "catalog: tile and catalog counts are exposed");
+
+            ControlPage offline = new ControlPage(new MessageLog());
+            offline.SetCatalog(catalog, features, false);
+            Check(report, ref failures, offline.PendingTileCount == 6 && offline.UnknownTileCount == 0,
+                "catalog: disconnected snapshots keep the last tile states");
+        }
+
+        private static Dictionary<string, object> FakeCatalog()
+        {
+            List<object> groups = new List<object>();
+            groups.Add(FakeCatalogGroup("performance", new object[]
+            {
+                FakeCatalogItem("profile", "", true),
+                FakeCatalogItem("whisperMode", "WhisperMode", true)
+            }));
+            groups.Add(FakeCatalogGroup("fan", new object[]
+            {
+                FakeCatalogItem("fanPower", "FanPowerMode", true)
+            }));
+            groups.Add(FakeCatalogGroup("lighting", new object[]
+            {
+                FakeCatalogItem("chassisLed", "ChassisLed", false)
+            }));
+            groups.Add(FakeCatalogGroup("display", new object[0]));
+            groups.Add(FakeCatalogGroup("battery", new object[0]));
+
+            Dictionary<string, object> catalog = new Dictionary<string, object>();
+            catalog["groups"] = groups;
+            return catalog;
+        }
+
+        private static Dictionary<string, object> FakeCatalogGroup(string key, object[] items)
+        {
+            Dictionary<string, object> group = new Dictionary<string, object>();
+            group["key"] = key;
+            group["items"] = new List<object>(items);
+            return group;
+        }
+
+        private static Dictionary<string, object> FakeCatalogItem(string id, string feature, bool takenOver)
+        {
+            Dictionary<string, object> item = new Dictionary<string, object>();
+            item["id"] = id;
+            item["feature"] = feature;
+            item["takenOver"] = takenOver;
+            return item;
+        }
+
+        private static void SettingsPageTest(StringBuilder report, ref int failures)
+        {
+            List<CatalogItem> items = new List<CatalogItem>();
+            items.Add(new CatalogItem("performance", "profile", "", true));
+            items.Add(new CatalogItem("performance", "benchmarkMode", "", true));
+            items.Add(new CatalogItem("performance", "passiveCooling", "", true));
+            items.Add(new CatalogItem("performance", "whisperMode", "WhisperMode", true));
+            items.Add(new CatalogItem("performance", "whisperFps", "WhisperMode", true));
+
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["profile"] = "Balanced";
+            snapshot["benchmarkMode"] = false;
+            snapshot["benchmarkModeKnown"] = true;
+            snapshot["passiveCooling"] = false;
+            snapshot["passiveCoolingKnown"] = true;
+            snapshot["whisperMode"] = "Off";
+            snapshot["whisperFps"] = 0;
+            HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
+            features.Add("WhisperMode");
+
+            SettingsPage page = new SettingsPage();
+            List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
+            page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
+            page.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+
+            Check(report, ref failures, page.CurrentGroup == "performance" && page.RowCount == 5 &&
+                page.RowLabel(0) == "基准模式" && page.RowLabel(1) == "性能配置" &&
+                page.RowLabel(2) == "被动散热" &&
+                page.RowLabel(3) == "NVIDIA Whisper Mode" &&
+                page.RowLabel(4) == "目标最低帧率",
+                "settings: performance rows follow the spec order");
+            Check(report, ref failures, page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
+                page.RowState(4) == "locked" &&
+                page.RowCurrent(0).IndexOf("关", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(1).IndexOf("均衡", StringComparison.Ordinal) >= 0,
+                "settings: live values and support render");
+
+            Check(report, ref failures, page.SelectValue("profile", "BatterySaver") &&
+                page.PendingChanges().Count == 1 && page.PendingChanges()[0].Key == "profile" &&
+                page.PendingChanges()[0].Value == "BatterySaver" && page.RowState(1) == "staged",
+                "settings: a change is staged");
+            Check(report, ref failures, page.SelectValue("benchmarkMode", "true") &&
+                page.PendingChanges().Count == 2 && page.PendingChanges()[0].Key == "profile" &&
+                page.PendingChanges()[1].Key == "benchmarkMode",
+                "settings: staged changes keep the safe order");
+            Check(report, ref failures, page.SelectValue("profile", "Balanced") &&
+                page.PendingChanges().Count == 1 && page.PendingChanges()[0].Key == "benchmarkMode",
+                "settings: selecting the live value removes the staged change");
+
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, applied.Count == 1 && applied[0].Key == "benchmarkMode" &&
+                applied[0].Value == "true",
+                "settings: apply sends the pending changes");
+            page.ApplyCompleted(1, 0, false, "");
+            Check(report, ref failures, page.RowState(0) == "ready" && page.PendingChanges().Count == 0 &&
+                page.ApplyButton.IsEnabled == false,
+                "settings: completion clears the staged state");
+
+            SettingsPage whisperPage = new SettingsPage();
+            whisperPage.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+            bool whisperStaged = whisperPage.SelectValue("whisperMode", "Balanced");
+            List<KeyValuePair<string, string>> whisperChanges = whisperPage.PendingChanges();
+            Check(report, ref failures, whisperStaged && whisperChanges.Count == 2 &&
+                whisperChanges[0].Key == "whisperMode" && whisperChanges[0].Value == "Balanced" &&
+                whisperChanges[1].Key == "whisperFps" && whisperChanges[1].Value == "60",
+                "settings: enabling whisper pairs the fan level with a default frame target");
+            Check(report, ref failures, whisperPage.RowEnabled(4),
+                "settings: the frame target unlocks when whisper is enabled");
+
+            Dictionary<string, object> whisperOn = Snapshot(true, true, "");
+            whisperOn["benchmarkMode"] = false;
+            whisperOn["benchmarkModeKnown"] = true;
+            whisperOn["passiveCooling"] = false;
+            whisperOn["passiveCoolingKnown"] = true;
+            whisperOn["whisperMode"] = "Balanced";
+            whisperOn["whisperFps"] = 45;
+            SettingsPage whisperOnPage = new SettingsPage();
+            whisperOnPage.Show("performance", "性能", "性能配置", items, whisperOn, features, true);
+            Check(report, ref failures, whisperOnPage.RowState(0) == "locked" &&
+                whisperOnPage.RowState(3) == "ready" && whisperOnPage.RowState(4) == "ready" &&
+                whisperOnPage.RowLockNote(0).IndexOf("Whisper", StringComparison.Ordinal) >= 0,
+                "settings: whisper blocks enabling benchmark mode");
+            Check(report, ref failures, whisperOnPage.SelectValue("whisperMode", "Off") &&
+                whisperOnPage.PendingChanges().Count == 1 &&
+                whisperOnPage.PendingChanges()[0].Key == "whisperMode" &&
+                whisperOnPage.PendingChanges()[0].Value == "Off",
+                "settings: disabling whisper does not send a frame target");
+
+            Dictionary<string, object> benchmarkOn = Snapshot(true, true, "");
+            benchmarkOn["benchmarkMode"] = true;
+            benchmarkOn["benchmarkModeKnown"] = true;
+            benchmarkOn["passiveCooling"] = false;
+            benchmarkOn["passiveCoolingKnown"] = true;
+            benchmarkOn["whisperMode"] = "Off";
+            benchmarkOn["whisperFps"] = 0;
+            benchmarkOn["profile"] = "Balanced";
+            SettingsPage benchmarkPage = new SettingsPage();
+            benchmarkPage.Show("performance", "性能", "性能配置", items, benchmarkOn, features, true);
+            Check(report, ref failures, benchmarkPage.RowState(0) == "ready" &&
+                benchmarkPage.RowState(1) == "locked" && benchmarkPage.RowState(2) == "locked" &&
+                benchmarkPage.RowState(3) == "locked" && benchmarkPage.RowState(4) == "locked" &&
+                !benchmarkPage.SelectValue("profile", "BatterySaver"),
+                "settings: benchmark mode locks every other performance control");
+
+            HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
+            SettingsPage unsupported = new SettingsPage();
+            unsupported.Show("performance", "性能", "性能配置", items, snapshot, noFeatures, true);
+            Check(report, ref failures, unsupported.RowState(3) == "unsupported" &&
+                unsupported.RowState(4) == "unsupported" &&
+                !unsupported.SelectValue("whisperMode", "Quiet"),
+                "settings: an unsupported item is disabled");
+
+            Dictionary<string, object> unknown = Snapshot(true, true, "");
+            SettingsPage unknownPage = new SettingsPage();
+            unknownPage.Show("performance", "性能", "性能配置", items, unknown, features, true);
+            Check(report, ref failures, unknownPage.RowState(1) == "unknown" &&
+                !unknownPage.SelectValue("profile", "BatterySaver"),
+                "settings: unknown live values are disabled");
+
+            List<CatalogItem> batteryItems = new List<CatalogItem>();
+            batteryItems.Add(new CatalogItem("battery", "batteryMode", "", true));
+            batteryItems.Add(new CatalogItem("battery", "batteryChargeLimit", "BatteryChargeLimit", true));
+            Dictionary<string, object> batterySnapshot = Snapshot(true, true, "");
+            batterySnapshot["batteryMode"] = "AcMode";
+            batterySnapshot["batteryCharge"] = 90;
+            HashSet<string> batteryFeatures = new HashSet<string>(StringComparer.Ordinal);
+            batteryFeatures.Add("BatteryChargeLimit");
+            SettingsPage battery = new SettingsPage();
+            battery.Show("battery", "电池", "充电上限", batteryItems, batterySnapshot, batteryFeatures, true);
+            Check(report, ref failures, battery.RowCount == 2 && battery.RowLabel(0) == "充电上限" &&
+                battery.RowLabel(1) == "自定义充电上限" && battery.RowState(1) == "locked" &&
+                battery.RowLockNote(1).Length == 0 && battery.RowCurrent(1) == "存档：90%" &&
+                !battery.SelectValue("batteryChargeLimit", "90"),
+                "settings: the custom charge limit is locked outside custom mode");
+            Check(report, ref failures, battery.SelectValue("batteryMode", "Custom") &&
+                battery.PendingChanges().Count == 1 &&
+                battery.PendingChanges()[0].Key == "batteryMode" &&
+                battery.PendingChanges()[0].Value == "Custom",
+                "settings: custom mode keeps a stored limit that already matches");
+            Check(report, ref failures, battery.SelectValue("batteryMode", "AcMode") &&
+                battery.PendingChanges().Count == 0 &&
+                battery.RowState(1) == "locked",
+                "settings: leaving custom mode drops the custom limit");
+            battery.SelectValue("batteryMode", "Custom");
+            Check(report, ref failures, !battery.SelectValue("batteryChargeLimit", "60"),
+                "settings: the custom charge limit offers only 70, 80 and 90");
+            Check(report, ref failures, battery.SelectValue("batteryChargeLimit", "70") &&
+                battery.PendingChanges().Count == 2 &&
+                battery.PendingChanges()[1].Value == "70",
+                "settings: custom mode stages the selected charge limit");
+
+            Dictionary<string, object> rememberedSnapshot = Snapshot(true, true, "");
+            rememberedSnapshot["batteryMode"] = "Custom";
+            rememberedSnapshot["batteryCharge"] = 90;
+            SettingsPage remembered = new SettingsPage();
+            remembered.Show("battery", "电池", "充电上限", batteryItems, rememberedSnapshot, batteryFeatures, true);
+            Check(report, ref failures, remembered.SelectValue("batteryChargeLimit", "80") &&
+                remembered.SelectValue("batteryMode", "AcMode") &&
+                remembered.SelectValue("batteryMode", "Custom") &&
+                remembered.PendingChanges().Count == 1 &&
+                remembered.PendingChanges()[0].Key == "batteryChargeLimit" &&
+                remembered.PendingChanges()[0].Value == "80",
+                "settings: the last custom limit survives a preset round trip");
+        }
+
+        private static void ProfileConfigPageTest(StringBuilder report, ref int failures)
+        {
+            ProfileConfigPage page = new ProfileConfigPage();
+            List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
+            page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
+            page.Show(DefaultsSnapshot(), true, false);
+
+            Check(report, ref failures, page.RowCount == 3 &&
+                page.RowLabel(0) == "高性能" && page.RowLabel(1) == "均衡" && page.RowLabel(2) == "省电" &&
+                page.RowValues(0) == "1/1/1/1" && page.PendingChanges().Count == 0,
+                "profile config: three profiles render as advanced settings");
+            Check(report, ref failures, page.SelectMode("Balanced", true, true, 2) &&
+                page.RowChanged(1) && page.RowValues(1) == "2/2/2/1" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "profileConfig" &&
+                page.PendingChanges()[0].Value == "Balanced|2|2|2|1",
+                "profile config: an ac fan change is staged");
+            Check(report, ref failures, page.SelectMode("Performance", true, true, 3) &&
+                page.RowValues(0) == "1/1/1/1" && !page.RowChanged(0),
+                "profile config: quiet fan is forced to performance with performance power");
+
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, applied.Count == 1 &&
+                applied[0].Key == "profileConfig" && applied[0].Value == "Balanced|2|2|2|1",
+                "profile config: apply sends only the profile configuration");
+            page.ApplyCompleted(1, 0, false, "");
+
+            Dictionary<string, object> locked = DefaultsSnapshot();
+            locked["benchmarkMode"] = true;
+            locked["benchmarkModeKnown"] = true;
+            locked["profile"] = "Performance";
+            page.Update(locked, true, true);
+            Check(report, ref failures, page.IsLocked && !page.SelectMode("Balanced", false, false, 2) &&
+                page.PendingChanges().Count == 0,
+                "profile config: benchmark mode locks the page");
+        }
+
+        private static void SetOnceTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                List<KeyValuePair<string, string>> setOnce = new List<KeyValuePair<string, string>>();
+                setOnce.Add(new KeyValuePair<string, string>("profile", "Performance"));
+                setOnce.Add(new KeyValuePair<string, string>("whisperMode", "Quieter"));
+
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false,
+                    "control", null, setOnce);
+                FakeWriteClient client = new FakeWriteClient();
+                window.SetWriteClientForTest(client);
+                window.SetProfileSettleMsForTest(0);
+                CallWindow(window, "OnSnapshot", DefaultsSnapshot(), false, false);
+
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 2 &&
+                    client.Requests[0].Key == "profile" && client.Requests[0].Value == "Performance" &&
+                    client.Requests[1].Key == "whisperMode" && client.Requests[1].Value == "Quieter" &&
+                    UiState.GetBool(dump, "setOnceDone") &&
+                    UiState.GetInt(dump, "setOnceConfirmed") == 2 &&
+                    UiState.GetInt(dump, "setOnceFailed") == 0,
+                    "set-once: the sequence runs through the write client");
+
+                IList results = dump["setOnceResults"] as IList;
+                Check(report, ref failures, results != null && results.Count == 2,
+                    "set-once: per-item results are dumped");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static void NavigationTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control" &&
+                    UiState.GetInt(dump, "tiles") == 6 && UiState.GetInt(dump, "tilePending") == 6 &&
+                    UiState.GetInt(dump, "tileReady") == 0 && UiState.GetInt(dump, "tileUnsupported") == 0,
+                    "navigation: the window starts on the control page with six pending tiles");
+                Check(report, ref failures, UiState.GetInt(dump, "messageCount") >= 1 &&
+                    UiState.GetString(dump, "lastMessage").Length > 0 &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Wait" &&
+                    UiState.GetString(dump, "defaultsState") == "ready" &&
+                    UiState.GetInt(dump, "defaultsEntries") == 10 &&
+                    UiState.GetInt(dump, "defaultsConfirmations") == 0,
+                    "navigation: the initial dump exposes messages and the defaults file");
+
+                CallWindow(window, "OpenTile", "fan");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "placeholder" &&
+                    UiState.GetString(dump, "group") == "fan",
+                    "navigation: a tile opens the shared placeholder");
+
+                Dictionary<string, object> snapshot = Snapshot(true, true, "");
+                snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
+                Dictionary<string, object> fan = new Dictionary<string, object>();
+                fan["ageMs"] = 1200;
+                fan["fields"] = new Dictionary<string, object> { { "fan0", "2400" } };
+                snapshot["metrics"] = new Dictionary<string, object> { { "Fan", fan } };
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "placeholder" &&
+                    UiState.GetInt(dump, "snapshots") == 1 &&
+                    UiState.ParseUtc(dump, "lastReadUtc") != DateTime.MinValue &&
+                    UiState.GetString(dump, "footer").IndexOf("快照 1 条", StringComparison.Ordinal) >= 0,
+                    "navigation: snapshots keep updating while the monitor page is hidden");
+
+                CallWindow(window, "BackToControl");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control" &&
+                    UiState.GetString(dump, "group") == "",
+                    "navigation: the placeholder returns to the control page");
+
+                CallWindow(window, "NavigateTo", "monitor");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "monitor",
+                    "navigation: the monitor page is a second-level page");
+                CallWindow(window, "BackToControl");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control",
+                    "navigation: the monitor page returns to the control page");
+
+                CallWindow(window, "OnSnapshot", DefaultsSnapshot(), false, false);
+                CallWindow(window, "OpenTile", "performance");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "settings" &&
+                    UiState.GetString(dump, "group") == "performance",
+                    "navigation: the performance tile opens its settings page");
+
+                CallWindow(window, "OpenProfileConfig");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "profileConfig" &&
+                    UiState.GetString(dump, "group") == "performance" &&
+                    UiState.GetInt(dump, "profileConfigRows") == 3 &&
+                    UiState.GetInt(dump, "profileCount") == 3,
+                    "navigation: the profile config page is a third-level page");
+
+                CallWindow(window, "BackToSettings");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "settings" &&
+                    UiState.GetString(dump, "group") == "performance",
+                    "navigation: the profile config page returns to performance");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static void DefaultsFileTest(StringBuilder report, ref int failures)
+        {
+            DefaultsDocument shipped = DefaultsFile.Load(DefaultsFile.DefaultPath);
+            Check(report, ref failures, shipped.IsValid && shipped.Items.Count == 10 &&
+                shipped.Items[0].Item == "profileConfig" && shipped.Items[0].Value == "Performance|1|1|1|1" &&
+                shipped.Items[1].Item == "profileConfig" && shipped.Items[1].Value == "Balanced|2|2|2|2" &&
+                shipped.Items[2].Item == "profileConfig" && shipped.Items[2].Value == "BatterySaver|3|3|3|3" &&
+                shipped.Items[3].Item == "profile" && shipped.Items[3].Value == "Balanced" &&
+                shipped.Items[4].Item == "benchmarkMode" && shipped.Items[4].Value == "false" &&
+                shipped.Items[5].Item == "passiveCooling" && shipped.Items[5].Value == "false" &&
+                shipped.Items[6].Item == "whisperMode" && shipped.Items[6].Value == "Off" &&
+                shipped.Items[7].Item == "whisperFps" && shipped.Items[7].Value == "60" &&
+                shipped.Items[8].Item == "batteryMode" && shipped.Items[8].Value == "AcMode" &&
+                shipped.Items[9].Item == "batteryChargeLimit" && shipped.Items[9].Value == "80",
+                "defaults: the shipped file has the ordered ten targets");
+
+            string missing = Path.Combine(Path.GetTempPath(), "NUCFix.Defaults." + Guid.NewGuid().ToString("N") + ".json");
+            DefaultsDocument absent = DefaultsFile.Load(missing);
+            Check(report, ref failures, !absent.FileExists && !absent.IsValid &&
+                absent.Error.IndexOf("不存在", StringComparison.Ordinal) >= 0,
+                "defaults: a missing file is rejected");
+
+            string invalid = Path.Combine(Path.GetTempPath(), "NUCFix.Defaults." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(invalid,
+                    "{\"version\":2,\"items\":[{\"item\":\"profile\",\"value\":\"Balanced\"},{\"item\":\"fanTable\",\"value\":\"x\"},{\"item\":\"benchmarkMode\",\"value\":\"false\"},{\"item\":\"passiveCooling\",\"value\":\"false\"},{\"item\":\"whisperMode\",\"value\":\"Off\"}]}",
+                    new UTF8Encoding(false));
+                DefaultsDocument bad = DefaultsFile.Load(invalid);
+                Check(report, ref failures, bad.FileExists && !bad.IsValid &&
+                    bad.Error.IndexOf("fanTable", StringComparison.Ordinal) >= 0,
+                    "defaults: unknown items are rejected");
+            }
+            finally
+            {
+                try { File.Delete(invalid); } catch { }
+            }
+        }
+
+        private static void DefaultsTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            string cancelPath = dumpPath + ".cancel";
+            string failPath = dumpPath + ".fail";
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                FakeWriteClient client = new FakeWriteClient();
+                window.SetWriteClientForTest(client);
+                window.SetProfileSettleMsForTest(0);
+                string promptBody = "";
+                window.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    promptBody = body;
+                    return true;
+                });
+                CallWindow(window, "OnSnapshot", DefaultsSnapshot(), false, false);
+                CallWindow(window, "OnRestoreDefaults");
+
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 8 &&
+                    client.Requests[0].Key == "profileConfig" && client.Requests[0].Value == "Performance|1|1|1|1" &&
+                    client.Requests[1].Key == "profileConfig" && client.Requests[1].Value == "Balanced|2|2|2|2" &&
+                    client.Requests[2].Key == "profileConfig" && client.Requests[2].Value == "BatterySaver|3|3|3|3" &&
+                    client.Requests[3].Key == "profile" && client.Requests[3].Value == "Balanced" &&
+                    client.Requests[4].Key == "benchmarkMode" && client.Requests[4].Value == "false" &&
+                    client.Requests[5].Key == "passiveCooling" && client.Requests[5].Value == "false" &&
+                    client.Requests[6].Key == "whisperMode" && client.Requests[6].Value == "Off" &&
+                    client.Requests[7].Key == "batteryMode" && client.Requests[7].Value == "AcMode",
+                    "defaults: the file order and values go through the write client");
+                Check(report, ref failures, UiState.GetInt(dump, "defaultsConfirmations") == 1 &&
+                    UiState.GetString(dump, "lastDefaultsUtc").Length > 0 &&
+                    UiState.GetString(dump, "defaultsState") == "done" &&
+                    UiState.GetInt(dump, "defaultsApplied") == 8 &&
+                    UiState.GetInt(dump, "defaultsFailed") == 0 &&
+                    UiState.GetInt(dump, "defaultsSkipped") == 2 &&
+                    UiState.GetInt(dump, "writeConfirmed") == 8 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("8 成功", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("均衡", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("关闭", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("100%", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("不适用", StringComparison.Ordinal) >= 0,
+                    "defaults: confirm applies all applicable items and reports the summary");
+
+                MainWindow cancelled = new MainWindow("NUCFix.UiSelftest.Unused", 1000, cancelPath, false);
+                FakeWriteClient cancelClient = new FakeWriteClient();
+                cancelled.SetWriteClientForTest(cancelClient);
+                cancelled.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    return false;
+                });
+                CallWindow(cancelled, "OnSnapshot", DefaultsSnapshot(), false, false);
+                CallWindow(cancelled, "OnRestoreDefaults");
+                Dictionary<string, object> cancelDump = ReadDump(cancelPath);
+                Check(report, ref failures, cancelClient.Requests.Count == 0 &&
+                    UiState.GetInt(cancelDump, "defaultsConfirmations") == 0 &&
+                    UiState.GetString(cancelDump, "lastMessage").IndexOf("已取消", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(cancelDump, "defaultsState") == "ready",
+                    "defaults: cancelling sends nothing");
+
+                MainWindow failed = new MainWindow("NUCFix.UiSelftest.Unused", 1000, failPath, false);
+                FakeWriteClient failClient = new FakeWriteClient();
+                failClient.Confirm = false;
+                failClient.Error = "readback mismatch";
+                failed.SetWriteClientForTest(failClient);
+                failed.SetProfileSettleMsForTest(0);
+                failed.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    return true;
+                });
+                CallWindow(failed, "OnSnapshot", DefaultsSnapshot(), false, false);
+                CallWindow(failed, "OnRestoreDefaults");
+                Dictionary<string, object> failDump = ReadDump(failPath);
+                Check(report, ref failures, failClient.Requests.Count == 8 &&
+                    UiState.GetString(failDump, "defaultsState") == "failed" &&
+                    UiState.GetInt(failDump, "defaultsFailed") == 8 &&
+                    UiState.GetString(failDump, "lastMessage").IndexOf("8 失败", StringComparison.Ordinal) >= 0,
+                    "defaults: a failing item does not stop the remaining writes");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+                try { File.Delete(cancelPath); } catch { }
+                try { File.Delete(failPath); } catch { }
+            }
+        }
+
+        private static void MessageEventTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+
+                CallWindow(window, "OnPhase", "watching", "");
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastMessage") == "已连接控制服务" &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Ok",
+                    "messages: a watching phase is reported");
+
+                CallWindow(window, "OnPhase", "busy", "");
+                dump = ReadDump(dumpPath);
+                int busyCount = UiState.GetInt(dump, "messageCount");
+                Check(report, ref failures, UiState.GetString(dump, "lastMessage").IndexOf("正忙", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Wait",
+                    "messages: a busy phase is reported");
+                CallWindow(window, "OnPhase", "connecting", "");
+                CallWindow(window, "OnPhase", "busy", "");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "messageCount") == busyCount,
+                    "messages: a busy retry does not repeat the bar");
+
+                Dictionary<string, object> snapshot = Snapshot(true, true, "");
+                snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
+                Dictionary<string, object> lastWrite = new Dictionary<string, object>();
+                lastWrite["item"] = "profile";
+                lastWrite["requested"] = "Balanced";
+                lastWrite["observed"] = "Balanced";
+                lastWrite["confirmed"] = true;
+                lastWrite["error"] = "";
+                lastWrite["atUtc"] = "2026-01-01T00:00:01Z";
+                snapshot["lastWrite"] = lastWrite;
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "messageCount") == busyCount,
+                    "messages: the first lastWrite is a baseline, not a replay");
+
+                lastWrite["atUtc"] = "2026-01-01T00:00:02Z";
+                lastWrite["item"] = "whisperMode";
+                lastWrite["requested"] = "Quieter";
+                lastWrite["observed"] = "Quieter";
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "messageCount") == busyCount + 1 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("已确认", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("更低噪声", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Ok",
+                    "messages: a new confirmed write is reported");
+
+                int confirmedCount = UiState.GetInt(dump, "messageCount");
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "messageCount") == confirmedCount,
+                    "messages: the same write timestamp is not repeated");
+
+                lastWrite["atUtc"] = "2026-01-01T00:00:03Z";
+                lastWrite["item"] = "benchmarkMode";
+                lastWrite["requested"] = "true";
+                lastWrite["observed"] = "false";
+                lastWrite["confirmed"] = false;
+                lastWrite["error"] = "readback mismatch";
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastMessage").IndexOf("回读不一致", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Error",
+                    "messages: a failed write is localized");
+
+                CallWindow(window, "OnPhase", "disconnected", "EndpointNotFoundException");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "lastMessage").IndexOf("设备服务不可达", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetString(dump, "lastMessageLevel") == "Error",
+                    "messages: a disconnect is reported with a friendly reason");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private sealed class FakeWriteClient : IWriteClient
+        {
+            public bool Confirm = true;
+            public string Error = "";
+            public bool Timeout = false;
+            public bool Disconnected = false;
+            public readonly List<KeyValuePair<string, string>> Requests = new List<KeyValuePair<string, string>>();
+
+            public bool Refresh()
+            {
+                return true;
+            }
+
+            public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+            {
+                Requests.Add(new KeyValuePair<string, string>(item, value));
+                WriteReply reply = new WriteReply();
+                reply.Id = Requests.Count;
+                reply.Item = item;
+                reply.Requested = value;
+                reply.Observed = Confirm && !Timeout && !Disconnected ? value : "";
+                reply.Confirmed = Confirm && !Timeout && !Disconnected;
+                reply.Error = Error;
+                reply.TimedOut = Timeout;
+                reply.Disconnected = Disconnected;
+                if (onReply != null) onReply(reply);
+                return true;
+            }
+        }
+
+        private static Dictionary<string, object> DefaultsSnapshot()
+        {
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit";
+            snapshot["catalog"] = DefaultsCatalog();
+            snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
+            snapshot["profile"] = "BatterySaver";
+            snapshot["benchmarkMode"] = false;
+            snapshot["benchmarkModeKnown"] = true;
+            snapshot["passiveCooling"] = false;
+            snapshot["passiveCoolingKnown"] = true;
+            snapshot["whisperMode"] = "Off";
+            snapshot["whisperFps"] = 0;
+            snapshot["batteryMode"] = "AcMode";
+            snapshot["batteryCharge"] = 80;
+            snapshot["profiles"] = DefaultProfiles();
+            return snapshot;
+        }
+
+        private static List<object> DefaultProfiles()
+        {
+            List<object> profiles = new List<object>();
+            profiles.Add(ProfileMap("Performance", 1, 1, 1, 1));
+            profiles.Add(ProfileMap("Balanced", 2, 1, 2, 1));
+            profiles.Add(ProfileMap("BatterySaver", 3, 1, 3, 1));
+            return profiles;
+        }
+
+        private static Dictionary<string, object> ProfileMap(string index, int acCpu, int acFan, int dcCpu, int dcFan)
+        {
+            Dictionary<string, object> ac = new Dictionary<string, object>();
+            ac["cpuMode"] = acCpu;
+            ac["dGpuMode"] = acCpu;
+            ac["fanMode"] = acFan;
+            Dictionary<string, object> dc = new Dictionary<string, object>();
+            dc["cpuMode"] = dcCpu;
+            dc["dGpuMode"] = dcCpu;
+            dc["fanMode"] = dcFan;
+            Dictionary<string, object> profile = new Dictionary<string, object>();
+            profile["index"] = index;
+            profile["ac"] = ac;
+            profile["dc"] = dc;
+            return profile;
+        }
+
+        private static Dictionary<string, object> DefaultsCatalog()
+        {
+            List<object> groups = new List<object>();
+            groups.Add(FakeCatalogGroup("performance", new object[]
+            {
+                FakeCatalogItem("profile", "", true),
+                FakeCatalogItem("benchmarkMode", "", true),
+                FakeCatalogItem("passiveCooling", "", true),
+                FakeCatalogItem("whisperMode", "WhisperMode", true),
+                FakeCatalogItem("whisperFps", "WhisperMode", true),
+                FakeCatalogItem("profileConfig", "CpuPowerMode", true)
+            }));
+            groups.Add(FakeCatalogGroup("battery", new object[]
+            {
+                FakeCatalogItem("batteryMode", "", true),
+                FakeCatalogItem("batteryChargeLimit", "BatteryChargeLimit", true)
+            }));
+
+            Dictionary<string, object> catalog = new Dictionary<string, object>();
+            catalog["groups"] = groups;
+            return catalog;
         }
 
         private static Dictionary<string, object> Snapshot(bool connected, bool everConnected, string lastError)

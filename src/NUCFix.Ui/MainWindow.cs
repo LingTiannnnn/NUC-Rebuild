@@ -8,38 +8,29 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace NUCFix.Ui
 {
     internal sealed class MainWindow : Window
     {
-        private static readonly SolidColorBrush Ink = Brush(0x22, 0x26, 0x2E);
-        private static readonly SolidColorBrush Muted = Brush(0x6B, 0x72, 0x80);
-        private static readonly SolidColorBrush Line = Brush(0xE2, 0xE5, 0xEA);
-        private static readonly SolidColorBrush Paper = Brush(0xF5, 0xF6, 0xF8);
-        private static readonly SolidColorBrush Green = Brush(0x2E, 0x7D, 0x32);
-        private static readonly SolidColorBrush Amber = Brush(0xB2, 0x6A, 0x00);
-        private static readonly SolidColorBrush Red = Brush(0xC6, 0x28, 0x28);
-
         private readonly string _pipe;
         private readonly string _dumpPath;
         private readonly CorePipeClient _client;
         private readonly bool _refreshOnce;
+        private readonly MessageLog _messages;
+        private readonly ControlPage _controlPage;
+        private readonly MonitorPage _monitorPage;
+        private readonly PlaceholderPage _placeholderPage;
+        private readonly SettingsPage _settingsPage;
+        private readonly ProfileConfigPage _profileConfigPage;
+        private readonly DefaultsDocument _defaults;
+        private readonly List<KeyValuePair<string, string>> _setOnce;
+        private IWriteClient _writeClient;
 
+        private ContentControl _host;
         private TextBlock _statusText;
-        private TextBlock _pidText;
-        private TextBlock _reconnectText;
-        private TextBlock _profileText;
-        private TextBlock _benchmarkText;
-        private TextBlock _passiveText;
-        private TextBlock _batteryText;
-        private TextBlock _whisperText;
-        private TextBlock _auroraText;
-        private TextBlock _featureText;
-        private TextBlock _lastErrorText;
-        private TextBlock _errorDetailText;
-        private TextBlock _metricsText;
-        private TextBlock _footerText;
+        private TextBlock _subtitleText;
 
         private Dictionary<string, object> _snapshot;
         private string _phase = "connecting";
@@ -52,56 +43,151 @@ namespace NUCFix.Ui
         private int _refreshCount;
         private int _refreshOnceAttempts;
 
+        private string _page = "control";
+        private string _group = "";
+        private string _groupState = "";
+        private CatalogModel _catalog;
+        private HashSet<string> _features = new HashSet<string>(StringComparer.Ordinal);
+        private string _lastFooter;
+        private string _errorPrimary = "—";
+        private string _errorDetail = "";
+        private string _lastPhaseLogged = "connecting";
+        private string _lastWriteAtUtc = "";
+        private bool _lastWriteSeen;
+        private int _defaultsConfirmations;
+        private DateTime _lastDefaultsUtc = DateTime.MinValue;
+        private string _defaultsState = "missing";
+        private int _defaultsEntries;
+        private int _defaultsApplied;
+        private int _defaultsFailed;
+        private int _defaultsSkipped;
+        private string _defaultsLastError = "";
+        private ConfirmPrompt _confirmPrompt;
+
+        private bool _setOnceStarted;
+        private bool _setOnceDone;
+        private int _setOnceConfirmed;
+        private int _setOnceFailed;
+        private string _setOnceLastError = "";
+        private readonly List<Dictionary<string, object>> _setOnceResults = new List<Dictionary<string, object>>();
+
+        private List<KeyValuePair<string, string>> _writeQueue;
+        private bool _writeActive;
+        private string _writeSource = "";
+        private string _writeState = "idle";
+        private int _writeTotal;
+        private int _writeConfirmed;
+        private int _writeFailed;
+        private string _writeLastError = "";
+        private string _writeCurrentItem = "";
+        private IWriteProgress _writePage;
+        private int _profileSettleMs = 3000;
+
         public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce)
+            : this(pipe, intervalMs, dumpPath, refreshOnce, "control", null, null)
+        {
+        }
+
+        public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce, string initialPage)
+            : this(pipe, intervalMs, dumpPath, refreshOnce, initialPage, null, null)
+        {
+        }
+
+        public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce, string initialPage,
+            string defaultsPath, List<KeyValuePair<string, string>> setOnce)
         {
             _pipe = pipe;
             _dumpPath = dumpPath;
             _refreshOnce = refreshOnce;
+            _messages = new MessageLog();
+            _setOnce = setOnce ?? new List<KeyValuePair<string, string>>();
+            _defaults = DefaultsFile.Load(defaultsPath);
+            _defaultsEntries = _defaults.Items.Count;
+            _defaultsState = _defaults.IsValid ? "ready" : (_defaults.FileExists ? "invalid" : "missing");
+            _confirmPrompt = delegate(string title, string body, string confirmText, string cancelText)
+            {
+                return ConfirmDialog.Show(this, title, body, confirmText, cancelText);
+            };
 
             Title = "NUC控制台";
-            Width = 820;
-            Height = 640;
-            MinWidth = 680;
-            MinHeight = 480;
+            Width = 960;
+            Height = 720;
+            MinWidth = 820;
+            MinHeight = 620;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = Paper;
-            FontFamily = new FontFamily("Microsoft YaHei UI");
+            Background = Theme.Paper;
+            FontFamily = Theme.UiFont;
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
+            _controlPage = new ControlPage(_messages);
+            _monitorPage = new MonitorPage();
+            _placeholderPage = new PlaceholderPage();
+            _settingsPage = new SettingsPage();
+            _profileConfigPage = new ProfileConfigPage();
+
+            _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
+            _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
+            _controlPage.MonitorRequested += delegate { NavigateTo("monitor"); };
+            _monitorPage.BackRequested += delegate { BackToControl(); };
+            _monitorPage.RefreshRequested += delegate { RequestRefresh(); };
+            _placeholderPage.BackRequested += delegate { BackToControl(); };
+            _settingsPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartSettingsApply(writes); };
+            _settingsPage.BackRequested += delegate { BackToControl(); };
+            _settingsPage.ProfileConfigRequested += delegate { OpenProfileConfig(); };
+            _profileConfigPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
+            _profileConfigPage.BackRequested += delegate { BackToSettings(); };
+
             BuildLayout();
 
+            _lastFooter = UiState.FooterText(DateTime.MinValue, 0);
+            _monitorPage.SetFooter(_lastFooter);
+            _messages.Add(StatusLevel.Wait, "正在连接控制服务…");
+            NavigateTo(initialPage);
+
             _client = new CorePipeClient(pipe, intervalMs, OnSnapshot, OnPhase);
+            _writeClient = _client;
             Loaded += delegate { _client.Start(); };
-            Closed += delegate { _client.Dispose(); };
+            Closed += delegate
+            {
+                _client.Dispose();
+                _controlPage.CloseHistory();
+            };
 
             UpdateStatus();
             Dump();
+        }
+
+        internal void SetConfirmPrompt(ConfirmPrompt prompt)
+        {
+            if (prompt != null) _confirmPrompt = prompt;
+        }
+
+        internal void SetWriteClientForTest(IWriteClient client)
+        {
+            if (client != null) _writeClient = client;
+        }
+
+        internal void SetProfileSettleMsForTest(int milliseconds)
+        {
+            _profileSettleMs = milliseconds < 0 ? 0 : milliseconds;
         }
 
         private void BuildLayout()
         {
             Grid root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             Border header = BuildHeader();
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
-            Border summary = BuildSummary();
-            Grid.SetRow(summary, 1);
-            root.Children.Add(summary);
-
-            Border metrics = BuildMetrics();
-            Grid.SetRow(metrics, 2);
-            root.Children.Add(metrics);
-
-            DockPanel footer = BuildFooter();
-            Grid.SetRow(footer, 3);
-            root.Children.Add(footer);
+            _host = new ContentControl();
+            _host.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            _host.VerticalContentAlignment = VerticalAlignment.Stretch;
+            Grid.SetRow(_host, 1);
+            root.Children.Add(_host);
 
             Content = root;
         }
@@ -109,7 +195,7 @@ namespace NUCFix.Ui
         private Border BuildHeader()
         {
             Border header = new Border();
-            header.Background = Ink;
+            header.Background = Theme.Ink;
             header.Padding = new Thickness(18, 14, 18, 14);
 
             DockPanel panel = new DockPanel();
@@ -119,7 +205,7 @@ namespace NUCFix.Ui
             _statusText.Text = "正在连接控制服务…";
             _statusText.FontSize = 14;
             _statusText.FontWeight = FontWeights.Bold;
-            _statusText.Foreground = Amber;
+            _statusText.Foreground = Theme.Amber;
             _statusText.VerticalAlignment = VerticalAlignment.Center;
             _statusText.HorizontalAlignment = HorizontalAlignment.Right;
             _statusText.TextAlignment = TextAlignment.Right;
@@ -134,14 +220,14 @@ namespace NUCFix.Ui
             title.Text = "NUC控制台";
             title.FontSize = 20;
             title.FontWeight = FontWeights.Bold;
-            title.Foreground = Brushes.White;
-            TextBlock subtitle = new TextBlock();
-            subtitle.Text = "监控面板";
-            subtitle.FontSize = 11;
-            subtitle.Foreground = Brush(0xAA, 0xB2, 0xC0);
-            subtitle.Margin = new Thickness(0, 3, 0, 0);
+            title.Foreground = Theme.White;
+            _subtitleText = new TextBlock();
+            _subtitleText.Text = "控制台总览";
+            _subtitleText.FontSize = 11;
+            _subtitleText.Foreground = Theme.HeaderMuted;
+            _subtitleText.Margin = new Thickness(0, 3, 0, 0);
             titles.Children.Add(title);
-            titles.Children.Add(subtitle);
+            titles.Children.Add(_subtitleText);
             DockPanel.SetDock(titles, Dock.Left);
             panel.Children.Add(titles);
 
@@ -149,147 +235,103 @@ namespace NUCFix.Ui
             return header;
         }
 
-        private Border BuildSummary()
+        private void NavigateTo(string page)
         {
-            Border summary = new Border();
-            summary.Background = Brushes.White;
-            summary.BorderBrush = Line;
-            summary.BorderThickness = new Thickness(1);
-            summary.Margin = new Thickness(18, 14, 18, 0);
-            summary.Padding = new Thickness(14, 10, 14, 10);
-
-            Grid grid = new Grid();
-            for (int i = 0; i < 3; i++)
+            _controlPage.CloseHistory();
+            if (page == "monitor")
             {
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                _host.Content = _monitorPage.Root;
+                _page = "monitor";
+                _group = "";
+                _groupState = "";
+                _subtitleText.Text = "监控面板";
             }
-
-            AddCell(grid, 0, 0, "服务进程", out _pidText);
-            AddCell(grid, 0, 1, "重连次数", out _reconnectText);
-            AddCell(grid, 0, 2, "性能配置", out _profileText);
-            AddCell(grid, 1, 0, "性能模式", out _benchmarkText);
-            AddCell(grid, 1, 1, "被动散热", out _passiveText);
-            AddCell(grid, 1, 2, "电池", out _batteryText);
-            AddCell(grid, 2, 0, "静音模式", out _whisperText);
-            AddCell(grid, 2, 1, "灯效", out _auroraText);
-            AddCell(grid, 2, 2, "功能项", out _featureText);
-
-            StackPanel content = new StackPanel();
-            content.Children.Add(grid);
-
-            StackPanel errorPanel = new StackPanel();
-            errorPanel.Margin = new Thickness(0, 4, 0, 0);
-            TextBlock errorCaption = new TextBlock();
-            errorCaption.Text = "最近问题";
-            errorCaption.FontSize = 11;
-            errorCaption.Foreground = Muted;
-            _lastErrorText = new TextBlock();
-            _lastErrorText.Text = "—";
-            _lastErrorText.FontSize = 12;
-            _lastErrorText.Foreground = Ink;
-            _lastErrorText.TextWrapping = TextWrapping.Wrap;
-            _lastErrorText.Margin = new Thickness(0, 2, 0, 0);
-            _errorDetailText = new TextBlock();
-            _errorDetailText.FontSize = 10;
-            _errorDetailText.Foreground = Muted;
-            _errorDetailText.TextWrapping = TextWrapping.Wrap;
-            _errorDetailText.Margin = new Thickness(0, 1, 0, 0);
-            _errorDetailText.Visibility = Visibility.Collapsed;
-            errorPanel.Children.Add(errorCaption);
-            errorPanel.Children.Add(_lastErrorText);
-            errorPanel.Children.Add(_errorDetailText);
-            content.Children.Add(errorPanel);
-
-            summary.Child = content;
-            return summary;
+            else if (page == "settings" && _settingsPage.CurrentGroup.Length > 0)
+            {
+                ControlGroup group = ControlPage.FindGroup(_settingsPage.CurrentGroup);
+                _host.Content = _settingsPage.Root;
+                _page = "settings";
+                _group = _settingsPage.CurrentGroup;
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · " + (group != null ? group.Title : _settingsPage.CurrentGroup);
+            }
+            else if (page == "profileConfig" && _settingsPage.CurrentGroup == "performance")
+            {
+                _host.Content = _profileConfigPage.Root;
+                _page = "profileConfig";
+                _group = "performance";
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · 性能档位高级设置";
+            }
+            else if (page == "placeholder" && _group.Length > 0)
+            {
+                ControlGroup group = ControlPage.FindGroup(_group);
+                _host.Content = _placeholderPage.Root;
+                _page = "placeholder";
+                _subtitleText.Text = "控制台 · " + (group != null ? group.Title : _group);
+            }
+            else
+            {
+                _host.Content = _controlPage.Root;
+                _page = "control";
+                _group = "";
+                _groupState = "";
+                _subtitleText.Text = "控制台总览";
+            }
+            Dump();
         }
 
-        private Border BuildMetrics()
+        private void OpenTile(string key)
         {
-            Border border = new Border();
-            border.Background = Brushes.White;
-            border.BorderBrush = Line;
-            border.BorderThickness = new Thickness(1);
-            border.Margin = new Thickness(18, 12, 18, 0);
-            border.Padding = new Thickness(14, 10, 14, 10);
+            ControlGroup group = ControlPage.FindGroup(key);
+            if (group == null) return;
 
-            DockPanel panel = new DockPanel();
-            TextBlock title = new TextBlock();
-            title.Text = "运行数据";
-            title.FontSize = 12;
-            title.FontWeight = FontWeights.Bold;
-            title.Foreground = Ink;
-            title.Margin = new Thickness(0, 0, 0, 6);
-            DockPanel.SetDock(title, Dock.Top);
-            panel.Children.Add(title);
-
-            ScrollViewer scroll = new ScrollViewer();
-            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            _metricsText = new TextBlock();
-            _metricsText.Text = "暂无指标";
-            _metricsText.FontFamily = new FontFamily("Consolas");
-            _metricsText.FontSize = 12;
-            _metricsText.Foreground = Ink;
-            _metricsText.TextWrapping = TextWrapping.NoWrap;
-            AutomationProperties.SetAutomationId(_metricsText, "MetricsText");
-            scroll.Content = _metricsText;
-            panel.Children.Add(scroll);
-
-            border.Child = panel;
-            return border;
+            string state = _controlPage.TileState(group.Key);
+            _group = group.Key;
+            _groupState = state;
+            if (state == "ready")
+            {
+                List<CatalogItem> items = _catalog != null ? _catalog.Items(group.Key) : new List<CatalogItem>();
+                string summary = group.Key == "performance" ? "" : group.Summary;
+                _settingsPage.Show(group.Key, group.Title, summary, items, _snapshot, _features,
+                    _snapshot != null && UiState.GetBool(_snapshot, "connected"));
+                NavigateTo("settings");
+            }
+            else
+            {
+                _placeholderPage.Show(group.Key, group.Title, group.Summary, state);
+                NavigateTo("placeholder");
+            }
         }
 
-        private DockPanel BuildFooter()
+        private void BackToControl()
         {
-            DockPanel footer = new DockPanel();
-            footer.Margin = new Thickness(18, 10, 18, 12);
-            footer.LastChildFill = false;
-
-            Button refresh = new Button();
-            refresh.Content = "刷新";
-            refresh.Padding = new Thickness(16, 5, 16, 5);
-            refresh.MinWidth = 76;
-            refresh.HorizontalAlignment = HorizontalAlignment.Right;
-            refresh.Click += delegate { RequestRefresh(); };
-            DockPanel.SetDock(refresh, Dock.Right);
-            footer.Children.Add(refresh);
-
-            _footerText = new TextBlock();
-            _footerText.Text = UiState.FooterText(DateTime.MinValue, 0);
-            _footerText.FontSize = 11;
-            _footerText.Foreground = Muted;
-            _footerText.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAutomationId(_footerText, "FooterText");
-            DockPanel.SetDock(_footerText, Dock.Left);
-            footer.Children.Add(_footerText);
-
-            return footer;
+            NavigateTo("control");
         }
 
-        private void AddCell(Grid grid, int row, int column, string caption, out TextBlock value)
+        private void OpenProfileConfig()
         {
-            StackPanel panel = new StackPanel();
-            panel.Margin = new Thickness(0, 2, 18, 8);
+            if (_settingsPage.CurrentGroup != "performance") return;
+            _profileConfigPage.Show(_snapshot,
+                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn());
+            NavigateTo("profileConfig");
+        }
 
-            TextBlock label = new TextBlock();
-            label.Text = caption;
-            label.FontSize = 11;
-            label.Foreground = Muted;
+        private void BackToSettings()
+        {
+            if (_settingsPage.CurrentGroup.Length == 0)
+            {
+                BackToControl();
+                return;
+            }
+            NavigateTo("settings");
+        }
 
-            value = new TextBlock();
-            value.Text = "—";
-            value.FontSize = 14;
-            value.Foreground = Ink;
-            value.TextTrimming = TextTrimming.CharacterEllipsis;
-            value.Margin = new Thickness(0, 2, 0, 0);
-
-            panel.Children.Add(label);
-            panel.Children.Add(value);
-            Grid.SetRow(panel, row);
-            Grid.SetColumn(panel, column);
-            grid.Children.Add(panel);
+        private bool BenchmarkOn()
+        {
+            return _snapshot != null
+                && UiState.GetBool(_snapshot, "benchmarkModeKnown")
+                && UiState.GetBool(_snapshot, "benchmarkMode");
         }
 
         private void OnSnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
@@ -317,6 +359,7 @@ namespace NUCFix.Ui
                         _lastRefreshOutcome = "error";
                         _lastRefreshUtc = DateTime.UtcNow;
                         _refreshCount++;
+                        AppendMessage(StatusLevel.Error, UiState.MessageText("request-error", detail));
                         UpdateErrorPanel();
                         Dump();
                         return;
@@ -324,6 +367,7 @@ namespace NUCFix.Ui
 
                     _phase = phase;
                     _phaseDetail = detail;
+                    LogPhase(phase, detail);
                     UpdateStatus();
                     Dump();
                 }));
@@ -331,6 +375,43 @@ namespace NUCFix.Ui
             catch
             {
             }
+        }
+
+        private void LogPhase(string phase, string detail)
+        {
+            if (phase == "watching")
+            {
+                if (_lastPhaseLogged == "watching") return;
+                AppendMessage(StatusLevel.Ok, "已连接控制服务");
+                _lastPhaseLogged = "watching";
+                return;
+            }
+
+            if (phase == "busy")
+            {
+                if (_lastPhaseLogged == "busy") return;
+                AppendMessage(StatusLevel.Wait, "控制服务正忙，稍后重试");
+                _lastPhaseLogged = "busy";
+                return;
+            }
+
+            if (phase == "disconnected")
+            {
+                if (_lastPhaseLogged == "disconnected") return;
+                AppendMessage(StatusLevel.Error, UiState.MessageText("disconnected", detail));
+                _lastPhaseLogged = "disconnected";
+                return;
+            }
+
+            if (phase != "connecting") return;
+
+            // The connecting step after busy is an automatic retry, not new information.
+            if (_lastPhaseLogged == "busy") return;
+            if (_lastPhaseLogged == "connecting") return;
+
+            bool reconnect = _lastPhaseLogged == "watching" || _lastPhaseLogged == "disconnected";
+            AppendMessage(StatusLevel.Wait, reconnect ? "正在重新连接控制服务…" : "正在连接控制服务…");
+            _lastPhaseLogged = "connecting";
         }
 
         private void ApplySnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
@@ -342,29 +423,47 @@ namespace NUCFix.Ui
                 _lastRefreshOutcome = stale ? "stale" : "fresh";
                 _lastRefreshUtc = DateTime.UtcNow;
                 _requestError = "";
+
+                if (stale)
+                {
+                    AppendMessage(StatusLevel.Wait, "刷新未读取设备");
+                }
+                else
+                {
+                    string lastError = UiState.GetString(snapshot, "lastError");
+                    if (string.IsNullOrEmpty(lastError))
+                    {
+                        AppendMessage(StatusLevel.Ok, "刷新完成");
+                    }
+                    else
+                    {
+                        AppendMessage(StatusLevel.Wait, "刷新完成，" + UiState.FriendlyError(lastError));
+                    }
+                }
             }
 
             _lastReadUtc = UiState.ParseUtc(snapshot, "lastReadUtc");
             _snapshots++;
 
-            int pid = UiState.GetInt(snapshot, "servicePid");
-            _pidText.Text = pid > 0 ? pid.ToString(CultureInfo.InvariantCulture) : "—";
-            _reconnectText.Text = UiState.GetInt(snapshot, "reconnectCount").ToString(CultureInfo.InvariantCulture);
-            _profileText.Text = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
-            _benchmarkText.Text = UiState.BoolText(UiState.GetBool(snapshot, "benchmarkMode"), UiState.GetBool(snapshot, "benchmarkModeKnown"));
-            _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), UiState.GetBool(snapshot, "passiveCoolingKnown"));
-            _batteryText.Text = BatteryText(snapshot);
-            _whisperText.Text = WhisperText(snapshot);
-            _auroraText.Text = UiState.BoolText(UiState.GetBool(snapshot, "auroraEnabled"), UiState.GetBool(snapshot, "auroraEnabledKnown"));
+            bool connected = UiState.GetBool(snapshot, "connected");
+            _catalog = CatalogModel.Parse(snapshot);
+            _features = CatalogModel.FeatureSet(snapshot);
+            _controlPage.SetCatalog(_catalog, _features, connected);
+            if (_settingsPage.CurrentGroup.Length > 0)
+            {
+                _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
+            }
+            _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
 
-            int features = UiState.GetInt(snapshot, "featureCount");
-            _featureText.Text = features < 0 ? "—" : features.ToString(CultureInfo.InvariantCulture);
+            _monitorPage.SetSnapshot(snapshot);
+            _monitorPage.SetMetrics(UiState.MetricsText(snapshot));
 
             UpdateErrorPanel();
-            _metricsText.Text = UiState.MetricsText(snapshot);
-            _footerText.Text = UiState.FooterText(_lastReadUtc, _snapshots);
+            _lastFooter = UiState.FooterText(_lastReadUtc, _snapshots);
+            _monitorPage.SetFooter(_lastFooter);
 
             UpdateStatus();
+            ObserveWrite(snapshot);
             Dump();
 
             if (!isRefresh && RefreshOnceDue(snapshot))
@@ -372,17 +471,23 @@ namespace NUCFix.Ui
                 _refreshOnceAttempts++;
                 RequestRefresh();
             }
+
+            if (!_setOnceStarted && _setOnce.Count > 0 && connected && !_writeActive)
+            {
+                StartSetOnce();
+            }
         }
 
         // Test-only bounded retry: the first watch snapshot sends once; later watch snapshots
-        // resend only after a stale or error terminal, and only while the probe is healthy.
+        // resend until a fresh terminal has no backend error, and only while connected.
         private bool RefreshOnceDue(Dictionary<string, object> snapshot)
         {
             if (!_refreshOnce) return false;
             if (_refreshOnceAttempts == 0) return true;
             if (_refreshOnceAttempts >= 3) return false;
-            if (_lastRefreshOutcome != "stale" && _lastRefreshOutcome != "error") return false;
-            return UiState.GetBool(snapshot, "connected") && UiState.GetString(snapshot, "lastError").Length == 0;
+            if (_lastRefreshOutcome == "none") return false;
+            if (!UiState.GetBool(snapshot, "connected")) return false;
+            return _lastRefreshOutcome != "fresh" || UiState.GetString(snapshot, "lastError").Length != 0;
         }
 
         private void RequestRefresh()
@@ -390,7 +495,8 @@ namespace NUCFix.Ui
             if (_client == null) return;
             if (_client.Refresh())
             {
-                _footerText.Text = "正在刷新…";
+                _lastFooter = "正在刷新…";
+                _monitorPage.SetRefreshing();
                 return;
             }
 
@@ -400,13 +506,16 @@ namespace NUCFix.Ui
             if (_phase == "busy")
             {
                 _requestError = "busy: local";
-                _footerText.Text = "控制服务正忙，刷新未发出";
+                _lastFooter = "控制服务正忙，刷新未发出";
+                AppendMessage(StatusLevel.Wait, "控制服务正忙，刷新未发出");
             }
             else
             {
                 _requestError = "send-failed";
-                _footerText.Text = "控制服务未连接，暂时无法刷新";
+                _lastFooter = "控制服务未连接，暂时无法刷新";
+                AppendMessage(StatusLevel.Error, "控制服务未连接，刷新未发出");
             }
+            _monitorPage.SetFooter(_lastFooter);
             UpdateErrorPanel();
             Dump();
         }
@@ -416,10 +525,9 @@ namespace NUCFix.Ui
             string raw = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
             bool hasReadHistory = _lastReadUtc != DateTime.MinValue;
             bool stale = _lastRefreshOutcome == "stale";
-            _lastErrorText.Text = UiState.ErrorPrimary(_requestError, stale, raw, hasReadHistory, _lastRefreshUtc);
-            string detail = UiState.ErrorDetail(_requestError, raw);
-            _errorDetailText.Text = detail;
-            _errorDetailText.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
+            _errorPrimary = UiState.ErrorPrimary(_requestError, stale, raw, hasReadHistory, _lastRefreshUtc);
+            _errorDetail = UiState.ErrorDetail(_requestError, raw);
+            _monitorPage.SetError(_errorPrimary, _errorDetail);
         }
 
         private void UpdateStatus()
@@ -427,7 +535,497 @@ namespace NUCFix.Ui
             if (_statusText == null) return;
             _statusText.Text = UiState.StatusText(_snapshot, _phase);
             StatusLevel level = UiState.Level(_snapshot, _phase);
-            _statusText.Foreground = level == StatusLevel.Ok ? Green : level == StatusLevel.Wait ? Amber : Red;
+            _statusText.Foreground = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+        }
+
+        private void ObserveWrite(Dictionary<string, object> snapshot)
+        {
+            object value;
+            if (!snapshot.TryGetValue("lastWrite", out value)) return;
+            Dictionary<string, object> lastWrite = value as Dictionary<string, object>;
+            if (lastWrite == null) return;
+
+            string atUtc = UiState.GetString(lastWrite, "atUtc");
+            if (!_lastWriteSeen)
+            {
+                _lastWriteSeen = true;
+                _lastWriteAtUtc = atUtc;
+                return;
+            }
+            if (string.IsNullOrEmpty(atUtc) || atUtc == _lastWriteAtUtc) return;
+
+            _lastWriteAtUtc = atUtc;
+            string item = UiState.GetString(lastWrite, "item");
+            if (string.IsNullOrEmpty(item)) return;
+
+            string requested = UiState.GetString(lastWrite, "requested");
+            string observed = UiState.GetString(lastWrite, "observed");
+            string error = UiState.GetString(lastWrite, "error");
+            string itemText = UiState.ItemText(item);
+
+            if (UiState.GetBool(lastWrite, "confirmed"))
+            {
+                string valueText = UiState.ItemValueText(item, string.IsNullOrEmpty(observed) ? requested : observed);
+                AppendMessage(StatusLevel.Ok, "写入" + itemText + " 已确认（" + valueText + "）");
+            }
+            else
+            {
+                string reason = string.IsNullOrEmpty(error) ? "未确认" : UiState.WriteErrorText(error);
+                AppendMessage(StatusLevel.Error, "写入" + itemText + " 失败：" + reason);
+            }
+        }
+
+        private void OnRestoreDefaults()
+        {
+            if (_writeActive)
+            {
+                AppendMessage(StatusLevel.Wait, "已有写入正在进行");
+                Dump();
+                return;
+            }
+
+            if (!_defaults.IsValid)
+            {
+                _defaultsState = _defaults.FileExists ? "invalid" : "missing";
+                _defaultsLastError = _defaults.Error;
+                AppendMessage(StatusLevel.Error, "默认配置不可用：" + _defaults.Error);
+                Dump();
+                return;
+            }
+
+            string problem;
+            if (!DefaultsSupported(out problem))
+            {
+                _defaultsLastError = problem;
+                AppendMessage(StatusLevel.Error, "默认配置包含不可用项：" + problem);
+                Dump();
+                return;
+            }
+
+            string body = "是否要全部恢复默认值？\n" + DefaultsSummary() +
+                "\n不适用项会跳过；其余项按顺序逐项写入，失败项会继续并汇报。";
+            bool confirmed = _confirmPrompt("恢复默认值", body, "恢复默认值", "取消");
+            if (!confirmed)
+            {
+                AppendMessage(StatusLevel.Wait, "已取消恢复默认");
+                Dump();
+                return;
+            }
+
+            _defaultsConfirmations++;
+            _lastDefaultsUtc = DateTime.UtcNow;
+            List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
+            _defaultsSkipped = 0;
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                DefaultsEntry entry = _defaults.Items[i];
+                if (DefaultsSkipReason(entry).Length > 0)
+                {
+                    _defaultsSkipped++;
+                    continue;
+                }
+                writes.Add(new KeyValuePair<string, string>(entry.Item, entry.Value));
+            }
+
+            string error;
+            if (!StartWriteSequence(writes, "defaults", null, out error))
+            {
+                _defaultsState = "failed";
+                _defaultsLastError = error;
+                AppendMessage(StatusLevel.Error, "恢复默认未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void StartSetOnce()
+        {
+            _setOnceStarted = true;
+            _setOnceDone = false;
+            _setOnceConfirmed = 0;
+            _setOnceFailed = 0;
+            _setOnceLastError = "";
+            _setOnceResults.Clear();
+
+            string error;
+            if (!StartWriteSequence(new List<KeyValuePair<string, string>>(_setOnce), "set-once", null, out error))
+            {
+                _setOnceDone = true;
+                _setOnceLastError = error;
+                AppendMessage(StatusLevel.Error, "测试写入未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
+            {
+                _settingsPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void StartProfileConfigApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _profileConfigPage, out error))
+            {
+                _profileConfigPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
+        private bool StartWriteSequence(List<KeyValuePair<string, string>> writes, string source,
+            IWriteProgress page, out string error)
+        {
+            error = "";
+            if (writes == null || writes.Count == 0)
+            {
+                error = "没有需要应用的更改";
+                return false;
+            }
+            if (_writeActive)
+            {
+                error = "已有写入正在进行";
+                return false;
+            }
+            if (_writeClient == null)
+            {
+                error = "控制服务未连接";
+                return false;
+            }
+            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected"))
+            {
+                error = "控制服务未连接";
+                return false;
+            }
+
+            List<KeyValuePair<string, string>> validated = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i < writes.Count; i++)
+            {
+                string item = writes[i].Key;
+                string canonical = ControlSpec.CanonicalValue(item, writes[i].Value);
+                if (canonical == null)
+                {
+                    error = "无效写入：" + item;
+                    return false;
+                }
+                validated.Add(new KeyValuePair<string, string>(item, canonical));
+            }
+
+            _writeQueue = validated;
+            _writeActive = true;
+            _writeSource = source;
+            _writeState = "running";
+            _writeTotal = validated.Count;
+            _writeConfirmed = 0;
+            _writeFailed = 0;
+            _writeLastError = "";
+            _writeCurrentItem = "";
+            _writePage = page;
+
+            if (source == "defaults")
+            {
+                _defaultsState = "applying";
+                _defaultsApplied = 0;
+                _defaultsFailed = 0;
+                _defaultsLastError = "";
+            }
+
+            AppendMessage(StatusLevel.Wait,
+                source == "defaults" ? "开始恢复默认值" : source == "set-once" ? "测试写入开始" : "开始应用更改");
+            Dump();
+            SendNextWrite();
+            return true;
+        }
+
+        private void SendNextWrite()
+        {
+            if (!_writeActive) return;
+            if (_writeQueue == null || _writeQueue.Count == 0)
+            {
+                FinishWriteSequence(false, "");
+                return;
+            }
+
+            KeyValuePair<string, string> write = _writeQueue[0];
+            _writeQueue.RemoveAt(0);
+            _writeCurrentItem = write.Key;
+
+            if (_writePage != null)
+            {
+                int index = _writeTotal - _writeQueue.Count - 1;
+                _writePage.SetApplyingProgress(index, _writeTotal, UiState.ItemText(write.Key));
+            }
+
+            _writeClient.SendSet(write.Key, write.Value, 10000, delegate(WriteReply reply)
+            {
+                if (Dispatcher.CheckAccess()) HandleWriteReply(reply);
+                else Dispatcher.BeginInvoke(new Action(delegate { HandleWriteReply(reply); }));
+            });
+        }
+
+        private void HandleWriteReply(WriteReply reply)
+        {
+            if (!_writeActive || reply == null) return;
+
+            string item = string.IsNullOrEmpty(reply.Item) ? _writeCurrentItem : reply.Item;
+            string itemLabel = UiState.ItemText(item);
+
+            if (reply.TimedOut)
+            {
+                _writeFailed++;
+                _writeLastError = "timeout";
+                RecordSetOnceResult(item, reply);
+                AppendMessage(StatusLevel.Error, "写入" + itemLabel + " 超时，正在重新读取状态");
+                if (_writeQueue != null) _writeQueue.Clear();
+                FinishWriteSequence(true, "写入超时");
+                RequestRefresh();
+                return;
+            }
+
+            if (reply.Disconnected)
+            {
+                _writeFailed++;
+                _writeLastError = "not connected";
+                RecordSetOnceResult(item, reply);
+                AppendMessage(StatusLevel.Error, "写入" + itemLabel + " 失败：控制服务未连接");
+                if (_writeQueue != null) _writeQueue.Clear();
+                FinishWriteSequence(true, "控制服务未连接");
+                return;
+            }
+
+            ObserveWriteFromReply(reply);
+            UpdateAfterWrite(reply.Snapshot);
+
+            if (reply.Confirmed)
+            {
+                _writeConfirmed++;
+                string observed = string.IsNullOrEmpty(reply.Observed) ? reply.Requested : reply.Observed;
+                AppendMessage(StatusLevel.Ok, "写入" + itemLabel + " 已确认（" +
+                    UiState.ItemValueText(item, observed) + "）");
+                RecordSetOnceResult(item, reply);
+                if (item == "profile" && _writeQueue != null && _writeQueue.Count > 0)
+                {
+                    ScheduleNextWriteAfterProfile();
+                }
+                else
+                {
+                    SendNextWrite();
+                }
+            }
+            else
+            {
+                _writeFailed++;
+                _writeLastError = reply.Error;
+                string reason = string.IsNullOrEmpty(reply.Error) ? "未确认" : UiState.WriteErrorText(reply.Error);
+                AppendMessage(StatusLevel.Error, "写入" + itemLabel + " 失败：" + reason);
+                RecordSetOnceResult(item, reply);
+                SendNextWrite();
+            }
+            Dump();
+        }
+
+        // Profile application can reset benchmark/passive shortly after the write, so give it
+        // a settle window before applying the remaining items.
+        private void ScheduleNextWriteAfterProfile()
+        {
+            if (_profileSettleMs <= 0)
+            {
+                SendNextWrite();
+                return;
+            }
+
+            DispatcherTimer timer = new DispatcherTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(_profileSettleMs);
+            timer.Tick += delegate
+            {
+                timer.Stop();
+                if (_writeActive) SendNextWrite();
+            };
+            timer.Start();
+        }
+
+        private void FinishWriteSequence(bool stopped, string reason)
+        {
+            if (!_writeActive) return;
+
+            _writeActive = false;
+            _writeQueue = null;
+            _writeState = stopped ? "stopped"
+                : (_writeFailed == 0 ? "done" : (_writeConfirmed == 0 ? "failed" : "partial"));
+
+            if (_writePage != null)
+            {
+                _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
+                _writePage = null;
+            }
+
+            if (_writeSource == "defaults")
+            {
+                _defaultsApplied = _writeConfirmed;
+                _defaultsFailed = _writeFailed;
+                _defaultsState = _writeState;
+                _defaultsLastError = _writeLastError;
+            }
+            else if (_writeSource == "set-once")
+            {
+                _setOnceDone = true;
+                _setOnceConfirmed = _writeConfirmed;
+                _setOnceFailed = _writeFailed;
+                _setOnceLastError = _writeLastError;
+            }
+
+            string prefix = _writeSource == "defaults" ? "恢复默认完成"
+                : _writeSource == "set-once" ? "测试写入完成" : "应用完成";
+            string summary = prefix + "：" + _writeConfirmed.ToString(CultureInfo.InvariantCulture) + " 成功";
+            if (_writeFailed > 0) summary += " / " + _writeFailed.ToString(CultureInfo.InvariantCulture) + " 失败";
+            if (stopped && !string.IsNullOrEmpty(reason)) summary += "（" + reason + "）";
+
+            StatusLevel level = _writeFailed == 0 && !stopped
+                ? StatusLevel.Ok
+                : (_writeConfirmed > 0 ? StatusLevel.Wait : StatusLevel.Error);
+            AppendMessage(level, summary);
+            _writeCurrentItem = "";
+            Dump();
+        }
+
+        private void RecordSetOnceResult(string item, WriteReply reply)
+        {
+            if (_writeSource != "set-once") return;
+
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            result["item"] = item;
+            result["requested"] = reply.Requested;
+            result["observed"] = reply.Observed;
+            result["confirmed"] = reply.Confirmed;
+            result["error"] = reply.Error;
+            result["timedOut"] = reply.TimedOut;
+            _setOnceResults.Add(result);
+        }
+
+        private void ObserveWriteFromReply(WriteReply reply)
+        {
+            if (reply.Snapshot == null) return;
+            object value;
+            if (!reply.Snapshot.TryGetValue("lastWrite", out value)) return;
+            Dictionary<string, object> lastWrite = value as Dictionary<string, object>;
+            if (lastWrite == null) return;
+
+            string atUtc = UiState.GetString(lastWrite, "atUtc");
+            if (string.IsNullOrEmpty(atUtc)) return;
+            _lastWriteSeen = true;
+            _lastWriteAtUtc = atUtc;
+        }
+
+        private void UpdateAfterWrite(Dictionary<string, object> snapshot)
+        {
+            if (snapshot == null) return;
+            if (_settingsPage.CurrentGroup.Length > 0)
+            {
+                List<CatalogItem> items = _catalog != null
+                    ? _catalog.Items(_settingsPage.CurrentGroup)
+                    : new List<CatalogItem>();
+                _settingsPage.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
+            }
+            bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
+                && UiState.GetBool(snapshot, "benchmarkMode");
+            _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+        }
+
+        private string DefaultsSummary()
+        {
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                DefaultsEntry entry = _defaults.Items[i];
+                ControlSpec spec = ControlSpec.FindForDefaults(entry.Item);
+                if (spec == null) continue;
+                if (text.Length > 0) text.Append("\n");
+                text.Append(spec.Label).Append("：").Append(spec.Labeler(entry.Value));
+                string skip = DefaultsSkipReason(entry);
+                if (skip.Length > 0) text.Append("（不适用：").Append(skip).Append("）");
+            }
+            return text.ToString();
+        }
+
+        private string DefaultsSkipReason(DefaultsEntry entry)
+        {
+            if (entry.Item == "whisperFps")
+            {
+                string whisperMode = DefaultValue("whisperMode");
+                if (whisperMode == "Off") return "Whisper 关闭";
+            }
+            if (entry.Item == "batteryChargeLimit")
+            {
+                string batteryMode = DefaultValue("batteryMode");
+                if (batteryMode != "Custom") return "充电上限非自定义";
+            }
+            return "";
+        }
+
+        private string DefaultValue(string item)
+        {
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                if (_defaults.Items[i].Item == item) return _defaults.Items[i].Value;
+            }
+            return "";
+        }
+
+        private bool DefaultsSupported(out string problem)
+        {
+            problem = "";
+            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected"))
+            {
+                problem = "控制服务未连接";
+                return false;
+            }
+            if (_catalog == null || !_catalog.Present)
+            {
+                problem = "能力目录不可用";
+                return false;
+            }
+
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                DefaultsEntry entry = _defaults.Items[i];
+                ControlSpec spec = ControlSpec.FindForDefaults(entry.Item);
+                if (spec == null)
+                {
+                    problem = "未知项目：" + entry.Item;
+                    return false;
+                }
+                CatalogItem catalogItem = FindTakenOverItem(_catalog.Items(spec.Group), entry.Item);
+                if (catalogItem == null)
+                {
+                    problem = "未接管：" + spec.Label;
+                    return false;
+                }
+                if (!_catalog.Supports(catalogItem, _features, true))
+                {
+                    problem = "本机不支持：" + spec.Label;
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static CatalogItem FindTakenOverItem(List<CatalogItem> items, string id)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Id == id && items[i].TakenOver) return items[i];
+            }
+            return null;
+        }
+
+        private void AppendMessage(StatusLevel level, string text)
+        {
+            _messages.Add(level, text);
         }
 
         private void Dump()
@@ -461,39 +1059,121 @@ namespace NUCFix.Ui
                 state["requestError"] = _requestError;
                 state["errorSource"] = UiState.ErrorSource(_requestError, stale, rawLastError);
                 state["refreshCount"] = _refreshCount;
-                state["errorPrimary"] = _lastErrorText != null ? _lastErrorText.Text : "";
-                state["errorDetail"] = _errorDetailText != null ? _errorDetailText.Text : "";
-                state["footer"] = _footerText != null ? _footerText.Text : "";
+                state["errorPrimary"] = _errorPrimary;
+                state["errorDetail"] = _errorDetail;
+                state["footer"] = _lastFooter;
                 state["snapshots"] = _snapshots;
+                state["page"] = _page;
+                state["group"] = _group;
+                state["groupState"] = _groupState;
+                state["tiles"] = _controlPage.TileCount;
+                state["tilePending"] = _controlPage.PendingTileCount;
+                state["tileReady"] = _controlPage.ReadyTileCount;
+                state["tileUnsupported"] = _controlPage.UnsupportedTileCount;
+                state["tileUnknown"] = _controlPage.UnknownTileCount;
+                state["catalogItems"] = _controlPage.CatalogItems;
+                state["catalogTakenOver"] = _controlPage.CatalogTakenOver;
+                state["profile"] = _snapshot != null ? UiState.GetString(_snapshot, "profile") : "";
+                object profilesValue;
+                if (_snapshot != null && _snapshot.TryGetValue("profiles", out profilesValue))
+                {
+                    state["profiles"] = profilesValue;
+                    System.Collections.IList profileList = profilesValue as System.Collections.IList;
+                    state["profileCount"] = profileList == null ? 0 : profileList.Count;
+                }
+                else
+                {
+                    state["profiles"] = new List<object>();
+                    state["profileCount"] = 0;
+                }
+                state["whisperFps"] = _snapshot != null ? UiState.GetInt(_snapshot, "whisperFps") : -1;
+                state["batteryCharge"] = _snapshot != null ? UiState.GetInt(_snapshot, "batteryCharge") : -1;
+                state["profileConfigRows"] = _profileConfigPage.RowCount;
+                state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
+                state["profileConfigLocked"] = _profileConfigPage.IsLocked;
+
+                object desiredValue;
+                if (_snapshot != null && _snapshot.TryGetValue("desired", out desiredValue))
+                {
+                    state["desired"] = desiredValue;
+                }
+                else
+                {
+                    state["desired"] = new Dictionary<string, string>();
+                }
+
+                Dictionary<string, object> restore = _snapshot != null ? UiState.GetMap(_snapshot, "restore") : null;
+                state["restoreState"] = restore != null ? UiState.GetString(restore, "state") : "";
+                state["restoreError"] = restore != null ? UiState.GetString(restore, "error") : "";
+                state["restoreTotal"] = restore != null ? UiState.GetInt(restore, "total") : 0;
+                state["restoreDone"] = restore != null ? UiState.GetInt(restore, "done") : 0;
+                state["restoreFailed"] = restore != null ? UiState.GetInt(restore, "failed") : 0;
+                state["restorePending"] = restore != null ? UiState.GetInt(restore, "pending") : 0;
+                state["restoreAttempts"] = restore != null ? UiState.GetInt(restore, "attempts") : 0;
+                state["restoreSavedUtc"] = restore != null ? UiState.GetString(restore, "savedUtc") : "";
+                state["restoreStartedUtc"] = restore != null ? UiState.GetString(restore, "startedUtc") : "";
+                state["restoreFinishedUtc"] = restore != null ? UiState.GetString(restore, "finishedUtc") : "";
+                object restoreItems;
+                state["restoreItems"] = restore != null && restore.TryGetValue("items", out restoreItems)
+                    ? restoreItems
+                    : new List<object>();
+
+                Dictionary<string, object> lastWrite = null;
+                if (_snapshot != null)
+                {
+                    object lastWriteValue;
+                    if (_snapshot.TryGetValue("lastWrite", out lastWriteValue))
+                    {
+                        lastWrite = lastWriteValue as Dictionary<string, object>;
+                    }
+                }
+                state["lastWriteItem"] = lastWrite != null ? UiState.GetString(lastWrite, "item") : "";
+                state["lastWriteRequested"] = lastWrite != null ? UiState.GetString(lastWrite, "requested") : "";
+                state["lastWriteObserved"] = lastWrite != null ? UiState.GetString(lastWrite, "observed") : "";
+                state["lastWriteConfirmed"] = lastWrite != null && UiState.GetBool(lastWrite, "confirmed");
+                state["lastWriteError"] = lastWrite != null ? UiState.GetString(lastWrite, "error") : "";
+                state["lastWriteAtUtc"] = lastWrite != null ? UiState.GetString(lastWrite, "atUtc") : "";
+
+                state["messageCount"] = _messages.Count;
+                UiMessage latest = _messages.Latest;
+                state["lastMessage"] = latest == null ? "" : latest.Text;
+                state["lastMessageLevel"] = latest == null ? "" : latest.Level.ToString();
+
+                state["defaultsState"] = _defaultsState;
+                state["defaultsEntries"] = _defaultsEntries;
+                state["defaultsConfirmations"] = _defaultsConfirmations;
+                state["defaultsApplied"] = _defaultsApplied;
+                state["defaultsFailed"] = _defaultsFailed;
+                state["defaultsSkipped"] = _defaultsSkipped;
+                state["defaultsLastError"] = _defaultsLastError;
+                state["defaultsPath"] = _defaults.Path;
+                state["lastDefaultsUtc"] = _lastDefaultsUtc == DateTime.MinValue
+                    ? ""
+                    : _lastDefaultsUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
+
+                state["writeActive"] = _writeActive;
+                state["writeSource"] = _writeSource;
+                state["writeState"] = _writeState;
+                state["writeTotal"] = _writeTotal;
+                state["writeDone"] = _writeConfirmed + _writeFailed;
+                state["writeConfirmed"] = _writeConfirmed;
+                state["writeFailed"] = _writeFailed;
+                state["writeLastError"] = _writeLastError;
+                state["writeCurrentItem"] = _writeCurrentItem;
+
+                state["setOnceTotal"] = _setOnce.Count;
+                state["setOnceDone"] = _setOnceDone;
+                state["setOnceConfirmed"] = _setOnceConfirmed;
+                state["setOnceFailed"] = _setOnceFailed;
+                state["setOnceLastError"] = _setOnceLastError;
+                state["setOnceResults"] = _setOnceResults;
+
                 state["updatedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 File.WriteAllText(_dumpPath, new JavaScriptSerializer().Serialize(state), new UTF8Encoding(false));
             }
             catch
             {
             }
-        }
-
-        private static string BatteryText(Dictionary<string, object> snapshot)
-        {
-            int charge = UiState.GetInt(snapshot, "batteryCharge");
-            string mode = UiState.BatteryModeText(UiState.GetString(snapshot, "batteryMode"));
-            if (charge < 0) return mode;
-            string chargeText = charge.ToString(CultureInfo.InvariantCulture) + "%";
-            return mode == "—" ? chargeText : chargeText + " · " + mode;
-        }
-
-        private static string WhisperText(Dictionary<string, object> snapshot)
-        {
-            string mode = UiState.WhisperModeText(UiState.GetString(snapshot, "whisperMode"));
-            int fps = UiState.GetInt(snapshot, "whisperFps");
-            if (fps < 0) return mode;
-            string fpsText = fps.ToString(CultureInfo.InvariantCulture) + " fps";
-            return mode == "—" ? fpsText : mode + " · " + fpsText;
-        }
-
-        private static SolidColorBrush Brush(byte red, byte green, byte blue)
-        {
-            return new SolidColorBrush(Color.FromRgb(red, green, blue));
         }
     }
 }

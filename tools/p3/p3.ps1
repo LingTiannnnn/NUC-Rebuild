@@ -17,8 +17,14 @@ $probeLog = Join-Path $staging 'p3-probe-core.log'
 $dump1 = Join-Path $staging 'p3-ui1.json'
 $dump2 = Join-Path $staging 'p3-ui2.json'
 $dump3 = Join-Path $staging 'p3-ui3.json'
+$dumpWrite = Join-Path $staging 'p3-ui-write.json'
 $selftestReport = Join-Path $staging 'p3-ui-selftest.txt'
 $shot = Join-Path $staging 'p3-ui.png'
+$stateMain = Join-Path $staging 'p3-state-main.json'
+$stateProbe = Join-Path $staging 'p3-state-probe.json'
+$stateFinal = Join-Path $staging 'p3-state-final.json'
+$stateRestore = Join-Path $staging 'p3-state-restore.json'
+$replayDir = Join-Path $staging 'p3-replay'
 $failures = @()
 $coreProc = $null
 $probeCore = $null
@@ -28,6 +34,8 @@ $ui3 = $null
 $patched = $false
 $startTime = $null
 $servicePid = 0
+$script:perfOriginals = $null
+$script:restoreCore = $null
 
 Start-Transcript -Path $log -Force | Out-Null
 
@@ -78,6 +86,21 @@ function Wait-CoreConnected([int]$seconds) {
     return $null
 }
 
+function Wait-CoreConnectedPipe([string]$pipe, [int]$seconds) {
+    for ($i = 0; $i -lt $seconds; $i++) {
+        try {
+            $lines = @(& $cli status $pipe)
+            if ($LASTEXITCODE -eq 0 -and $lines.Count -ge 1) {
+                $snapshot = ($lines[0] | ConvertFrom-Json).snapshot
+                if ($snapshot.connected) { return $snapshot }
+            }
+        } catch {
+        }
+        Start-Sleep -Seconds 1
+    }
+    return $null
+}
+
 function Wait-ServiceState([string]$state, [int]$seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
@@ -86,6 +109,279 @@ function Wait-ServiceState([string]$state, [int]$seconds) {
         Start-Sleep -Milliseconds 300
     }
     return $false
+}
+
+function Get-Snap([string]$pipe = '') {
+    if ($pipe) { $lines = @(& $cli status $pipe) } else { $lines = @(& $cli status) }
+    if ($LASTEXITCODE -ne 0 -or $lines.Count -lt 1) { throw ('core status failed: exit ' + $LASTEXITCODE) }
+    try { return ($lines[0] | ConvertFrom-Json) } catch { throw ('core status parse failed: ' + $lines[0]) }
+}
+
+function Normalize-Bool($value) {
+    if ($value -is [bool]) {
+        if ($value) { return 'true' }
+        return 'false'
+    }
+    $text = [string]$value
+    if ($text -ieq 'true') { return 'true' }
+    if ($text -ieq 'false') { return 'false' }
+    return $text
+}
+
+function Get-LiveValue($snapshot, [string]$item) {
+    if ($item -eq 'benchmarkMode' -or $item -eq 'passiveCooling') {
+        return (Normalize-Bool $snapshot.$item)
+    }
+    if ($item -eq 'batteryChargeLimit') { return [string]$snapshot.batteryCharge }
+    if ($item -eq 'whisperFps') { return [string]$snapshot.whisperFps }
+    return [string]$snapshot.$item
+}
+
+function Get-ProfileValue($snapshot, [string]$index) {
+    foreach ($profile in @($snapshot.profiles)) {
+        if ([string]$profile.index -eq $index) {
+            return ($index + '|' + [string]$profile.ac.cpuMode + '|' + [string]$profile.ac.fanMode +
+                '|' + [string]$profile.dc.cpuMode + '|' + [string]$profile.dc.fanMode)
+        }
+    }
+    return ''
+}
+
+function Invoke-PerfSet([string]$item, [string]$value, [string]$pipe = '') {
+    if ($pipe) { $lines = @(& $cli set $item $value $pipe) } else { $lines = @(& $cli set $item $value) }
+    $exit = $LASTEXITCODE
+    if ($lines.Count -lt 1) { throw ('set ' + $item + ' returned no response (exit ' + $exit + ')') }
+    try {
+        $response = $lines[0] | ConvertFrom-Json
+    } catch {
+        throw ('set ' + $item + ' response is not json (exit ' + $exit + '): ' + $lines[0])
+    }
+    if ($exit -ne 0 -or $response.ok -ne $true -or $response.confirmed -ne $true) {
+        throw ('set ' + $item + '=' + $value + ' failed: exit=' + $exit + ' response=' + $lines[0])
+    }
+    return $response
+}
+
+function Invoke-PerfSetExpectError([string]$item, [string]$value, [string]$expectedError, [string]$pipe = '') {
+    if ($pipe) { $lines = @(& $cli set $item $value $pipe) } else { $lines = @(& $cli set $item $value) }
+    if ($lines.Count -lt 1) { throw ('set ' + $item + ' returned no response') }
+    try { $response = $lines[0] | ConvertFrom-Json } catch { throw ('set ' + $item + ' response is not json: ' + $lines[0]) }
+    if ($response.ok -ne $false -or [string]$response.error -ne $expectedError) {
+        throw ('set ' + $item + '=' + $value + ' expected error ' + $expectedError + ' but got ' + $lines[0])
+    }
+    return $response
+}
+
+function Stop-OldConsole {
+    $procs = @(Get-Process -Name 'NucSoftwareStudio' -ErrorAction SilentlyContinue)
+    if ($procs.Count -eq 0) { return }
+    $ids = ($procs | ForEach-Object { $_.Id }) -join ','
+    $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    $left = @(Get-Process -Name 'NucSoftwareStudio' -ErrorAction SilentlyContinue)
+    if ($left.Count -gt 0) { throw ('cannot stop NucSoftwareStudio: ' + $ids) }
+    Write-Host ('stopped old console pid=' + $ids)
+}
+
+function Write-ReplayState([string]$path, [hashtable[]]$items) {
+    $directory = Split-Path $path -Parent
+    if (-not (Test-Path $directory)) { New-Item -ItemType Directory -Path $directory | Out-Null }
+    $entries = @()
+    foreach ($item in $items) {
+        $entries += [ordered]@{ key = [string]$item.key; value = [string]$item.value }
+    }
+    $payload = [ordered]@{
+        version = 1
+        savedUtc = [DateTime]::UtcNow.ToString('o')
+        items = $entries
+    }
+    [System.IO.File]::WriteAllText($path, ($payload | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Wait-Snap([string]$pipe, [scriptblock]$condition, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    $last = $null
+    while ((Get-Date) -lt $deadline) {
+        try { $last = (Get-Snap $pipe).snapshot } catch { $last = $null }
+        if ($last -ne $null -and (& $condition $last)) { return $last }
+        Start-Sleep -Milliseconds 200
+    }
+    return $null
+}
+
+function Get-ReplayItem($snapshot, [string]$key) {
+    foreach ($item in @($snapshot.restore.items)) {
+        if ($item -ne $null -and [string]$item.key -eq $key) { return $item }
+    }
+    return $null
+}
+
+function Get-AltProfileConfig([string]$value) {
+    $parts = $value.Split('|')
+    if ($parts.Length -ne 5) { throw ('invalid profile config: ' + $value) }
+    $acCpu = [int]$parts[1]
+    $acFan = 2
+    if ([int]$parts[2] -eq 2) { $acFan = 1 }
+    $dcCpu = [int]$parts[3]
+    $dcFan = 2
+    if ([int]$parts[4] -eq 2) { $dcFan = 1 }
+    return ($parts[0] + '|' + $acCpu + '|' + $acFan + '|' + $dcCpu + '|' + $dcFan)
+}
+
+function Ensure-ServiceRunning([int]$seconds = 30) {
+    $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
+    if ($svc -eq $null) { throw 'UniwillService is not registered' }
+    for ($i = 0; $i -lt 3; $i++) {
+        $svc.Refresh()
+        if ($svc.Status -eq 'Running') { return }
+        try { Start-Service -Name 'UniwillService' } catch { Start-Sleep -Seconds 1 }
+        if (Wait-ServiceState 'Running' 10) { return }
+    }
+    throw ('UniwillService did not reach Running within ' + $seconds + 's')
+}
+
+function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
+    $arguments = '--console --pipe ' + $pipe + ' --no-service-start --state "' + $statePath + '"'
+    $process = Start-Process -FilePath $core -ArgumentList $arguments -RedirectStandardOutput $logPath -WindowStyle Hidden -PassThru
+    $snapshot = Wait-CoreConnectedPipe $pipe 30
+    if ($snapshot -eq $null) {
+        Stop-Proc $process
+        throw ('replay core did not connect on ' + $pipe)
+    }
+    return $process
+}
+
+function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
+    if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps') {
+        return ((Get-LiveValue $snapshot $key) -eq $value)
+    }
+    if ($key.StartsWith('profileConfig.')) {
+        $index = $key.Substring('profileConfig.'.Length)
+        return ((Get-ProfileValue $snapshot $index) -eq $value)
+    }
+    return $false
+}
+
+function Test-PerfRestored($snapshot) {
+    $mismatch = @()
+    foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode')) {
+        $expected = [string]$script:perfOriginals[$item]
+        $live = Get-LiveValue $snapshot $item
+        if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
+    }
+    foreach ($index in @('Performance', 'Balanced', 'BatterySaver')) {
+        $expected = [string]$script:perfOriginals.profiles[$index]
+        $live = Get-ProfileValue $snapshot $index
+        if ($live -ne $expected) { $mismatch += ('profile ' + $index + ' live=' + $live + ' expected=' + $expected) }
+    }
+    $expected = [string]$script:perfOriginals.batteryCharge
+    $live = Get-LiveValue $snapshot 'batteryChargeLimit'
+    if ($live -ne $expected) { $mismatch += ('batteryChargeLimit live=' + $live + ' expected=' + $expected) }
+    if ([string]$script:perfOriginals.whisperMode -ne 'Off') {
+        $expected = [string]$script:perfOriginals.whisperFps
+        $live = Get-LiveValue $snapshot 'whisperFps'
+        if ($live -ne $expected) { $mismatch += ('whisperFps live=' + $live + ' expected=' + $expected) }
+    }
+    return $mismatch
+}
+
+function Restore-Perf([string]$pipe = '') {
+    if ($script:perfOriginals -eq $null) { return $true }
+    $ok = $true
+    try {
+        $snap = (Get-Snap $pipe).snapshot
+        $targetBenchmark = [string]$script:perfOriginals.benchmarkMode
+        $targetWhisper = [string]$script:perfOriginals.whisperMode
+        $targetPassive = [string]$script:perfOriginals.passiveCooling
+        if ($targetBenchmark -eq 'true' -and ($targetWhisper -ne 'Off' -or $targetPassive -eq 'true')) {
+            throw 'original benchmark mode conflicts with whisper/passive cooling'
+        }
+
+        if ((Get-LiveValue $snap 'benchmarkMode') -eq 'true' -and $targetBenchmark -ne 'true') {
+            $null = Invoke-PerfSet benchmarkMode false $pipe
+        }
+
+        foreach ($index in @('Performance', 'Balanced', 'BatterySaver')) {
+            $expected = [string]$script:perfOriginals.profiles[$index]
+            $live = Get-ProfileValue $snap $index
+            if ($live -ne $expected) {
+                $null = Invoke-PerfSet profileConfig $expected $pipe
+            }
+        }
+
+        $response = Invoke-PerfSet profile ([string]$script:perfOriginals.profile) $pipe
+        Write-Host ('restored profile=' + [string]$response.observed)
+        $response = Invoke-PerfSet passiveCooling $targetPassive $pipe
+        Write-Host ('restored passiveCooling=' + [string]$response.observed)
+        $response = Invoke-PerfSet whisperMode $targetWhisper $pipe
+        Write-Host ('restored whisperMode=' + [string]$response.observed)
+        if ($targetWhisper -ne 'Off') {
+            $response = Invoke-PerfSet whisperFps ([string]$script:perfOriginals.whisperFps) $pipe
+            Write-Host ('restored whisperFps=' + [string]$response.observed)
+        }
+
+        $targetBatteryMode = [string]$script:perfOriginals.batteryMode
+        $targetBatteryCharge = [string]$script:perfOriginals.batteryCharge
+        $batteryNow = (Get-Snap $pipe).snapshot
+        if ([string]$batteryNow.batteryCharge -ne $targetBatteryCharge) {
+            if ([string]$batteryNow.batteryMode -ne 'Custom') {
+                $null = Invoke-PerfSet batteryMode Custom $pipe
+            }
+            $response = Invoke-PerfSet batteryChargeLimit $targetBatteryCharge $pipe
+            Write-Host ('restored batteryChargeLimit=' + [string]$response.observed)
+        }
+        $response = Invoke-PerfSet batteryMode $targetBatteryMode $pipe
+        Write-Host ('restored batteryMode=' + [string]$response.observed)
+
+        if ($targetBenchmark -eq 'true') {
+            $response = Invoke-PerfSet benchmarkMode true $pipe
+            Write-Host ('restored benchmarkMode=' + [string]$response.observed)
+        }
+    } catch {
+        $ok = $false
+        Fail ('restore failed: ' + $_.Exception.Message)
+        Write-Host ('perf originals: ' + ($script:perfOriginals | ConvertTo-Json -Compress))
+        return $false
+    }
+
+    $mismatch = @(Test-PerfRestored (Get-Snap $pipe).snapshot)
+    if ($mismatch.Count -eq 0) {
+        Pass 'performance state matches pre-test values'
+    } else {
+        $ok = $false
+        Fail ('performance restore mismatch: ' + ($mismatch -join '; '))
+    }
+    return $ok
+}
+
+function Ensure-CoreForRestore {
+    for ($i = 0; $i -lt 3; $i++) {
+        $null = @(& $cli ping)
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+
+    if ($script:restoreCore -eq $null) {
+        Write-Host 'core unavailable; starting a temporary core for restore'
+        if (Test-Path $stateRestore) { Remove-Item $stateRestore -Force }
+        $restoreLog = Join-Path $staging 'p3-restore-core.log'
+        $restoreArgs = '--console --exit-after-ms 30000 --state "' + $stateRestore + '"'
+        $script:restoreCore = Start-Process -FilePath $core -ArgumentList $restoreArgs -RedirectStandardOutput $restoreLog -WindowStyle Hidden -PassThru
+    }
+    $snapshot = Wait-CoreConnected 20
+    return ($snapshot -ne $null)
+}
+
+function Stop-RestoreCore {
+    if ($script:restoreCore -eq $null) { return }
+    if ($script:restoreCore.WaitForExit(45000)) {
+        if ($script:restoreCore.ExitCode -eq 0) { Pass 'restore core exited gracefully' }
+        else { Fail ('restore core exit code ' + $script:restoreCore.ExitCode) }
+    } else {
+        Fail 'restore core did not exit gracefully'
+        Stop-Proc $script:restoreCore
+    }
+    $script:restoreCore = $null
 }
 
 function Capture-Ui([int]$processId, [string]$path) {
@@ -162,6 +458,16 @@ try {
     if ($refs -match 'NUCFix.Contracts' -or $refs -match 'System.ServiceModel') { Fail ('ui references a write-capable assembly: ' + $refs) }
     else { Pass 'ui references only WPF and framework assemblies' }
 
+    Step 'baseline restore dry-run'
+    $restoreDryRunText = (& $patcher restore --manifest $manifest --dry-run --stop-service 2>&1 | Out-String)
+    $restoreDryRunExit = $LASTEXITCODE
+    if ($restoreDryRunExit -eq 0) {
+        Pass 'baseline restore dry-run passed'
+    }
+    else {
+        throw ('baseline restore dry-run failed: exit=' + $restoreDryRunExit + ', output: ' + $restoreDryRunText)
+    }
+
     Step 'install patch on the live service binary'
     & $patcher verify --manifest $manifest | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ("baseline verify failed: " + $LASTEXITCODE) }
@@ -183,10 +489,218 @@ try {
     Pass ('patched binary installed, service pid=' + $servicePid)
 
     Step 'start core on the real backend'
-    $coreProc = Start-Process -FilePath $core -ArgumentList '--console' -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
+    if (Test-Path $stateMain) { Remove-Item $stateMain -Force }
+    $coreProc = Start-Process -FilePath $core -ArgumentList ('--console --state "' + $stateMain + '"') -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
     $coreSnap = Wait-CoreConnected 30
     if ($coreSnap -eq $null) { throw 'core did not connect to UniwillService' }
     Pass ('core connected pid=' + $coreSnap.servicePid)
+
+    Step 'performance writes go through core and confirm by readback'
+    Stop-OldConsole
+    $perfBefore = (Get-Snap).snapshot
+    $profileOriginals = @{}
+    foreach ($profile in @($perfBefore.profiles)) {
+        $profileOriginals[[string]$profile.index] = (Get-ProfileValue $perfBefore ([string]$profile.index))
+    }
+    $script:perfOriginals = @{
+        profile = [string]$perfBefore.profile
+        benchmarkMode = Normalize-Bool $perfBefore.benchmarkMode
+        passiveCooling = Normalize-Bool $perfBefore.passiveCooling
+        whisperMode = [string]$perfBefore.whisperMode
+        whisperFps = [string]$perfBefore.whisperFps
+        batteryMode = [string]$perfBefore.batteryMode
+        batteryCharge = [string]$perfBefore.batteryCharge
+        profiles = $profileOriginals
+    }
+
+    $profileTargets = @('Performance', 'Balanced', 'BatterySaver')
+    $whisperTargets = @('Off', 'Quieter', 'Quiet', 'Balanced')
+    $batteryTargets = @('AcMode', 'Custom', 'BestBattery')
+    $batteryLevels = @('50', '60', '70', '80', '90', '100')
+    if ($profileTargets -notcontains $script:perfOriginals.profile -or
+        $whisperTargets -notcontains $script:perfOriginals.whisperMode -or
+        $batteryTargets -notcontains $script:perfOriginals.batteryMode -or
+        $batteryLevels -notcontains [string]$script:perfOriginals.batteryCharge -or
+        $profileOriginals.Count -ne 3 -or
+        -not $perfBefore.benchmarkModeKnown -or
+        -not $perfBefore.passiveCoolingKnown) {
+        $script:perfOriginals = $null
+        throw 'performance originals are unknown; refusing to write'
+    }
+    Pass ('performance originals: profile=' + $script:perfOriginals.profile +
+        ' benchmark=' + $script:perfOriginals.benchmarkMode +
+        ' passive=' + $script:perfOriginals.passiveCooling +
+        ' whisper=' + $script:perfOriginals.whisperMode + '/' + $script:perfOriginals.whisperFps +
+        ' battery=' + $script:perfOriginals.batteryMode + '/' + $script:perfOriginals.batteryCharge)
+
+    $profileIndex = [Array]::IndexOf($profileTargets, $script:perfOriginals.profile)
+    $nextProfile = $profileTargets[($profileIndex + 1) % $profileTargets.Count]
+    $nextProfile2 = $profileTargets[($profileIndex + 2) % $profileTargets.Count]
+    $pcTarget = 'Balanced|2|2|2|2'
+    $altPcTarget = 'Balanced|2|1|2|1'
+    if ([string]$script:perfOriginals.profiles['Balanced'] -eq $pcTarget) {
+        $pcTarget = 'Balanced|2|1|2|1'
+        $altPcTarget = 'Balanced|2|2|2|2'
+    }
+
+    try {
+        Step 'core writes new items and enforces benchmark exclusion'
+        $response = Invoke-PerfSet profile $nextProfile
+        if ([string]$response.observed -ne $nextProfile -or (Get-LiveValue (Get-Snap).snapshot 'profile') -ne $nextProfile) {
+            throw ('profile write did not reach ' + $nextProfile)
+        }
+        Pass ('profile=' + $nextProfile + ' confirmed')
+
+        $response = Invoke-PerfSet profileConfig $pcTarget
+        if ([string]$response.observed -ne $pcTarget) { throw ('profileConfig observed ' + [string]$response.observed + ' != ' + $pcTarget) }
+        if ((Get-ProfileValue (Get-Snap).snapshot 'Balanced') -ne $pcTarget) { throw 'profileConfig did not update the Balanced table' }
+        Pass ('profileConfig=' + $pcTarget + ' confirmed')
+
+        $null = Invoke-PerfSet whisperMode Balanced
+        $response = Invoke-PerfSet whisperFps 45
+        $whisperSnap = (Get-Snap).snapshot
+        if ([string]$whisperSnap.whisperMode -ne 'Balanced' -or [string]$whisperSnap.whisperFps -ne '45') {
+            throw 'whisper mode/fps did not reach Balanced/45'
+        }
+        Pass 'whisper mode and target frame rate confirmed'
+
+        $null = Invoke-PerfSetExpectError benchmarkMode true 'whisper mode is on'
+        Pass 'benchmark enable is rejected while whisper is on'
+
+        $null = Invoke-PerfSet whisperMode Off
+        $null = Invoke-PerfSet passiveCooling true
+        $null = Invoke-PerfSetExpectError benchmarkMode true 'passive cooling is on'
+        Pass 'benchmark enable is rejected while passive cooling is on'
+        $null = Invoke-PerfSet passiveCooling false
+
+        $null = Invoke-PerfSet benchmarkMode true
+        $guardFailures = @()
+        $guardCases = @(
+            @('profile', $nextProfile2, 'benchmark mode is on'),
+            @('passiveCooling', 'true', 'benchmark mode is on'),
+            @('whisperMode', 'Balanced', 'benchmark mode is on'),
+            @('whisperFps', '60', 'benchmark mode is on'),
+            @('profileConfig', $altPcTarget, 'benchmark mode is on')
+        )
+        foreach ($case in $guardCases) {
+            try { $null = Invoke-PerfSetExpectError $case[0] $case[1] $case[2] }
+            catch { $guardFailures += $_.Exception.Message }
+        }
+        if ($guardFailures.Count -eq 0) { Pass 'benchmark mode guards profile, passive cooling, whisper and profile config' }
+        else { throw ('benchmark guards failed: ' + ($guardFailures -join '; ')) }
+        $null = Invoke-PerfSet benchmarkMode false
+
+        $null = Invoke-PerfSetExpectError batteryChargeLimit 80 'battery mode is not custom'
+        Pass 'custom charge limit is rejected outside custom mode'
+        $null = Invoke-PerfSet batteryMode Custom
+        $null = Invoke-PerfSet batteryChargeLimit 90
+        $batterySnap = (Get-Snap).snapshot
+        if ([string]$batterySnap.batteryMode -ne 'Custom' -or [string]$batterySnap.batteryCharge -ne '90') {
+            throw 'custom battery limit did not reach Custom/90'
+        }
+        $null = Invoke-PerfSet batteryMode AcMode
+        $batterySnap = (Get-Snap).snapshot
+        if ([string]$batterySnap.batteryMode -ne 'AcMode' -or [string]$batterySnap.batteryCharge -ne '90') {
+            throw 'AcMode did not preserve the stored custom limit'
+        }
+        $null = Invoke-PerfSetExpectError batteryChargeLimit 80 'battery mode is not custom'
+        Pass 'battery mode writes mode only and preserves the stored custom limit'
+
+        $svcNow = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
+        if ($svcNow.Count -ne 1 -or $svcNow[0].Id -ne $servicePid) {
+            throw 'UniwillService pid changed during writes'
+        }
+        Pass 'service pid unchanged after writes'
+    }
+    finally {
+        if (-not (Restore-Perf)) { throw 'performance restore failed' }
+    }
+
+    $perfAfter = (Get-Snap).snapshot
+    $mismatch = @(Test-PerfRestored $perfAfter)
+    if ($mismatch.Count -eq 0) { Pass 'performance state restored to pre-test values' }
+    else { throw ('performance state after restore: ' + ($mismatch -join '; ')) }
+
+    Step 'ui writes new items through set-once'
+    $uiTargets = [ordered]@{
+        profileConfig = $pcTarget
+        profile = $nextProfile
+        benchmarkMode = 'false'
+        whisperMode = 'Balanced'
+        whisperFps = '45'
+        batteryMode = 'Custom'
+        batteryChargeLimit = '90'
+    }
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit')
+    if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
+    $setOnceArgs = ''
+    foreach ($item in $uiOrder) {
+        $setOnceArgs += ' --set-once ' + $item + '=' + [string]$uiTargets[$item]
+    }
+    $uiWrite = $null
+    try {
+        $uiWrite = Start-Process -FilePath $ui -ArgumentList ($setOnceArgs + ' --dump-state "' + $dumpWrite + '"') -PassThru
+        $dw = Wait-Dump $dumpWrite { param($d) $d.phase -eq 'watching' -and $d.connected -eq $true -and $d.setOnceDone -eq $true } 30
+        if ($dw -eq $null) {
+            $dwLast = Read-Dump $dumpWrite
+            Fail ('ui set-once did not finish within 30s: phase=' + [string]$dwLast.phase + ' setOnceDone=' + [string]$dwLast.setOnceDone + ' writeState=' + [string]$dwLast.writeState + ' message=' + [string]$dwLast.lastMessage)
+        }
+        else {
+            $resultOk = $true
+            foreach ($item in $uiOrder) {
+                $expected = [string]$uiTargets[$item]
+                $rows = @($dw.setOnceResults | Where-Object { $_.item -eq $item })
+                if ($rows.Count -ne 1 -or $rows[0].confirmed -ne $true -or [string]$rows[0].requested -ne $expected -or [string]$rows[0].observed -ne $expected) {
+                    $resultOk = $false
+                }
+            }
+            if ($resultOk -and [int]$dw.setOnceTotal -eq $uiOrder.Count -and [int]$dw.setOnceConfirmed -eq $uiOrder.Count -and [int]$dw.setOnceFailed -eq 0 -and $dw.writeState -eq 'done') {
+                Pass ('ui set-once confirmed ' + $uiOrder.Count + ' items')
+            }
+            else {
+                Fail ('ui set-once results: total=' + [string]$dw.setOnceTotal + ' confirmed=' + [string]$dw.setOnceConfirmed + ' failed=' + [string]$dw.setOnceFailed + ' writeState=' + [string]$dw.writeState + ' message=' + [string]$dw.lastMessage)
+            }
+        }
+    }
+    finally {
+        if ($uiWrite -ne $null -and -not $uiWrite.HasExited) {
+            try {
+                $uiWrite.CloseMainWindow() | Out-Null
+                $uiWrite.WaitForExit(3000) | Out-Null
+            } catch {
+            }
+            if (-not $uiWrite.HasExited) { Stop-Proc $uiWrite }
+        }
+    }
+    if ($uiWrite -ne $null -and $uiWrite.HasExited -and $uiWrite.ExitCode -eq 0) { Pass 'ui write process closed cleanly' } else { Fail 'ui write process did not close cleanly' }
+    $uiWrite = $null
+
+    Start-Sleep -Seconds 1
+    $uiSnap = (Get-Snap).snapshot
+    $desiredOk = $true
+    $liveOk = $true
+    foreach ($item in $uiOrder) {
+        $expected = [string]$uiTargets[$item]
+        if ([string]$uiSnap.desired.$item -ne $expected) { $desiredOk = $false }
+    }
+    if ((Get-LiveValue $uiSnap 'profile') -ne [string]$uiTargets.profile) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'whisperMode') -ne [string]$uiTargets.whisperMode) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'whisperFps') -ne [string]$uiTargets.whisperFps) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'batteryMode') -ne [string]$uiTargets.batteryMode) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'batteryChargeLimit') -ne [string]$uiTargets.batteryChargeLimit) { $liveOk = $false }
+    if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
+    if ($desiredOk -and $liveOk) {
+        Pass 'ui writes updated desired state, profiles and custom battery limit'
+    }
+    else {
+        Fail ('ui write state: desiredOk=' + [string]$desiredOk + ' liveOk=' + [string]$liveOk + ' profile=' + [string]$uiSnap.profile + ' whisper=' + [string]$uiSnap.whisperMode + '/' + [string]$uiSnap.whisperFps + ' battery=' + [string]$uiSnap.batteryMode + '/' + [string]$uiSnap.batteryCharge + ' balanced=' + (Get-ProfileValue $uiSnap 'Balanced'))
+    }
+
+    if (-not (Restore-Perf)) { throw 'performance restore after ui writes failed' }
+    $afterUi = (Get-Snap).snapshot
+    $restoreMismatch = @(Test-PerfRestored $afterUi)
+    if ($restoreMismatch.Count -eq 0) { Pass 'performance restored after ui writes' }
+    else { throw ('performance state after ui writes: ' + ($restoreMismatch -join '; ')) }
 
     Step 'ui shows live metrics'
     if (Test-Path $dump1) { Remove-Item $dump1 -Force }
@@ -202,6 +716,24 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 4 -and [int]$d1.tileReady -eq 2 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 22 -and [int]$d1.catalogTakenOver -eq 8 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and $d1.profileConfigLocked -eq $false) {
+            Pass 'ui control page shows four pending and two ready groups'
+        }
+        else {
+            Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver)
+        }
+        if ([int]$d1.messageCount -ge 1 -and -not [string]::IsNullOrEmpty([string]$d1.lastMessage) -and (@('Ok', 'Wait', 'Error') -contains [string]$d1.lastMessageLevel)) {
+            Pass 'ui message bar carries a live backend message'
+        }
+        else {
+            Fail ('ui message bar: count=' + [string]$d1.messageCount + ' last=' + [string]$d1.lastMessage + ' level=' + [string]$d1.lastMessageLevel)
+        }
+        if ($d1.defaultsState -eq 'ready' -and [int]$d1.defaultsEntries -eq 10 -and [int]$d1.defaultsConfirmations -eq 0) {
+            Pass 'ui defaults file is ready and untouched'
+        }
+        else {
+            Fail ('ui defaults state: state=' + [string]$d1.defaultsState + ' entries=' + [string]$d1.defaultsEntries + ' confirmations=' + [string]$d1.defaultsConfirmations)
+        }
         $snapBefore = [int]$d1.snapshots
         Start-Sleep -Seconds 3
         $d1b = Read-Dump $dump1
@@ -209,13 +741,14 @@ try {
         else { Fail 'snapshots did not advance' }
     }
     if ($ui1 -ne $null -and -not $ui1.HasExited) { Pass 'ui process alive while streaming' } else { Fail 'ui process exited while streaming' }
-    if ($d1 -ne $null -and (Capture-Ui $ui1.Id $shot)) { Pass ('screenshot saved: ' + $shot) } else { Fail 'screenshot failed' }
+    if ($d1 -ne $null -and (Capture-Ui $ui1.Id $shot)) { Pass ('screenshot saved (control page): ' + $shot) } else { Fail 'screenshot failed' }
 
     Step 'second ui retries while the pipe is busy'
     if (Test-Path $dump2) { Remove-Item $dump2 -Force }
     $ui2 = Start-Process -FilePath $ui -ArgumentList ('--dump-state "' + $dump2 + '"') -PassThru
     $d2 = Wait-Dump $dump2 { param($d) $d.phase -eq 'busy' -and $d.level -eq 'Wait' } 15
     if ($d2 -eq $null) { Fail 'second ui did not report busy within 15s' } else { Pass 'second ui reports busy and keeps retrying' }
+    if ($d2 -ne $null -and $d2.page -eq 'control') { Pass 'second ui stays on the control page' } else { Fail ('second ui page: ' + [string]$d2.page) }
     if ($ui2 -ne $null -and -not $ui2.HasExited) { Pass 'second ui survived busy' } else { Fail 'second ui exited on busy' }
 
     Step 'killing the first ui lets the second take over'
@@ -230,11 +763,14 @@ try {
     else {
         Pass ('second ui took over: pid=' + $d2b.servicePid + ' snapshots=' + $d2b.snapshots)
         if ([int]$d2b.servicePid -eq $servicePid) { Pass 'service pid unchanged across ui failover' } else { Fail ('service pid ' + $d2b.servicePid + ' != ' + $servicePid) }
+        if ($d2b.page -eq 'control') { Pass 'second ui remains on the control page after takeover' } else { Fail ('second ui page after takeover: ' + [string]$d2b.page) }
     }
 
     Step 'first screen: probe core with an unreachable backend'
     if (Test-Path $dump3) { Remove-Item $dump3 -Force }
-    $probeCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $probePipe + ' --address ws://127.0.0.1:59999 --no-service-start') -RedirectStandardOutput $probeLog -WindowStyle Hidden -PassThru
+    if (Test-Path $stateProbe) { Remove-Item $stateProbe -Force }
+    $probeArgs = '--console --pipe ' + $probePipe + ' --address ws://127.0.0.1:59999 --no-service-start --state "' + $stateProbe + '"'
+    $probeCore = Start-Process -FilePath $core -ArgumentList $probeArgs -RedirectStandardOutput $probeLog -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 1
     $ui3 = Start-Process -FilePath $ui -ArgumentList ('--pipe ' + $probePipe + ' --refresh-once --dump-state "' + $dump3 + '"') -PassThru
     $d3 = Wait-Dump $dump3 { param($d) $d.phase -eq 'watching' -and $d.everConnected -eq $false -and $d.lastError -ne '' -and $d.level -eq 'Error' -and [int]$d.refreshCount -ge 1 -and $d.lastRefreshOutcome -eq 'stale' -and -not [string]::IsNullOrEmpty([string]$d.lastRefreshUtc) -and $d.errorSource -eq 'backend' -and [string]::IsNullOrEmpty([string]$d.lastReadUtc) } 20
@@ -284,6 +820,343 @@ try {
     if ($after -ne $null) { Pass 'core still answers status after the ui closed' } else { Fail 'core did not answer status after the ui closed' }
     if ($after -ne $null -and [int]$after.servicePid -eq $servicePid) { Pass 'service pid unchanged after ui close' } else { Fail 'service pid changed after ui close' }
 
+    Step 'startup replay waits for a stable window'
+    $null = Invoke-PerfSet benchmarkMode false
+    Stop-Proc $coreProc
+    $coreProc = $null
+    Stop-OldConsole
+    Ensure-ServiceRunning
+    if (Test-Path $replayDir) { Remove-Item $replayDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $replayDir | Out-Null
+
+    $replay1 = $null
+    $replay2 = $null
+    $replay3 = $null
+    $replay4 = $null
+    $pipe1 = 'NUCFix.P33Replay1.v1'
+    $pipe2 = 'NUCFix.P33Replay2.v1'
+    $pipe3 = 'NUCFix.P33Replay3.v1'
+    $pipe4 = 'NUCFix.P33Replay4.v1'
+
+    try {
+        $state1 = Join-Path $replayDir 'state-1.json'
+        if (Test-Path $state1) { Remove-Item $state1 -Force }
+        Write-ReplayState $state1 @(@{ key = 'profile'; value = $nextProfile })
+        $replay1 = Start-ReplayCore $pipe1 $state1 (Join-Path $staging 'p3-replay1.log')
+
+        Start-Sleep -Seconds 10
+        $s10 = (Get-Snap $pipe1).snapshot
+        Start-Sleep -Seconds 10
+        $s20 = (Get-Snap $pipe1).snapshot
+        $originalProfile = [string]$script:perfOriginals.profile
+        if ($s10.restore.state -eq 'waiting' -and [int]$s10.restore.done -eq 0 -and
+            (Get-LiveValue $s10 'profile') -eq $originalProfile -and
+            $s20.restore.state -eq 'waiting' -and [int]$s20.restore.done -eq 0 -and
+            (Get-LiveValue $s20 'profile') -eq $originalProfile -and
+            [string]$s20.restore.startedUtc -eq '') {
+            Pass 'startup replay writes nothing within the first 20 seconds'
+        }
+        else {
+            Fail ('startup replay ran early: t10=' + [string]$s10.restore.state + '/' + [string]$s10.restore.done +
+                ' live=' + (Get-LiveValue $s10 'profile') + ' t20=' + [string]$s20.restore.state +
+                '/' + [string]$s20.restore.done + ' live=' + (Get-LiveValue $s20 'profile'))
+        }
+
+        $r1Done = Wait-Snap $pipe1 { param($s) $s.restore.state -eq 'complete' } 20
+        if ($r1Done -eq $null) {
+            Fail 'startup replay did not complete after the stable window'
+        }
+        else {
+            $r1Item = Get-ReplayItem $r1Done 'profile'
+            if ((Get-LiveValue $r1Done 'profile') -eq $nextProfile -and
+                [int]$r1Done.restore.done -eq 1 -and [int]$r1Done.restore.failed -eq 0 -and
+                $r1Item -ne $null -and [int]$r1Item.attempts -eq 1 -and
+                [string]$r1Done.restore.startedUtc -ne '' -and
+                [string]$r1Done.restore.finishedUtc -ne '') {
+                Pass 'startup replay applies the saved profile after 30 stable seconds'
+            }
+            else {
+                Fail ('startup replay result: state=' + [string]$r1Done.restore.state +
+                    ' done=' + [string]$r1Done.restore.done + ' failed=' + [string]$r1Done.restore.failed +
+                    ' live=' + (Get-LiveValue $r1Done 'profile') + ' expected=' + $nextProfile)
+            }
+        }
+
+        $dumpReplay = Join-Path $staging 'p3-replay-ui.json'
+        if (Test-Path $dumpReplay) { Remove-Item $dumpReplay -Force }
+        $uiReplay = Start-Process -FilePath $ui -ArgumentList ('--pipe ' + $pipe1 + ' --refresh-once --dump-state "' + $dumpReplay + '"') -PassThru
+        $dr = Wait-Dump $dumpReplay { param($d) $d.phase -eq 'watching' -and $d.connected -eq $true } 30
+        if ($dr -eq $null) {
+            Fail 'replay ui did not watch the core'
+        }
+        else {
+            if ($dr.restoreState -eq 'complete' -and [int]$dr.restoreDone -eq 1) {
+                Pass 'ui shows the completed startup restore'
+            }
+            else {
+                Fail ('ui restore state: state=' + [string]$dr.restoreState + ' done=' + [string]$dr.restoreDone)
+            }
+        }
+        $uiClosed = $false
+        if ($uiReplay -ne $null) {
+            try { $uiClosed = $uiReplay.CloseMainWindow() } catch { $uiClosed = $false }
+            if ($uiClosed) { $uiClosed = $uiReplay.WaitForExit(3000) }
+            if (-not $uiClosed) { Stop-Proc $uiReplay }
+        }
+        if ($uiClosed) { Pass 'replay ui closed cleanly' } else { Fail 'replay ui did not close cleanly' }
+        Start-Sleep -Seconds 1
+        $afterUi = (Get-Snap $pipe1).snapshot
+        if ([string]$afterUi.restore.state -eq 'complete' -and [int]$afterUi.restore.done -eq 1 -and
+            [int]$afterUi.restore.attempts -eq 1 -and
+            (Get-LiveValue $afterUi 'profile') -eq $nextProfile) {
+            Pass 'opening and closing the ui does not repeat the startup restore'
+        }
+        else {
+            Fail ('ui changed replay state: state=' + [string]$afterUi.restore.state +
+                ' done=' + [string]$afterUi.restore.done + ' attempts=' + [string]$afterUi.restore.attempts +
+                ' live=' + (Get-LiveValue $afterUi 'profile'))
+        }
+    }
+    finally {
+        Stop-Proc $replay1
+        $replay1 = $null
+    }
+
+    Step 'a disconnect resets the stable window'
+    try {
+        $state2 = Join-Path $replayDir 'state-2.json'
+        if (Test-Path $state2) { Remove-Item $state2 -Force }
+        Write-ReplayState $state2 @(@{ key = 'profile'; value = $nextProfile2 })
+        $replay2 = Start-ReplayCore $pipe2 $state2 (Join-Path $staging 'p3-replay2.log')
+
+        Start-Sleep -Seconds 10
+        Stop-Service -Name 'UniwillService' -Force
+        if (-not (Wait-ServiceState 'Stopped' 30)) { throw 'service did not stop for the first outage' }
+        $down1 = Wait-Snap $pipe2 { param($s) -not $s.connected } 30
+        if ($down1 -eq $null) { throw 'core did not notice the first disconnect' }
+        Start-Sleep -Seconds 1
+        Start-Service -Name 'UniwillService'
+        if (-not (Wait-ServiceState 'Running' 30)) { throw 'service did not restart after the first outage' }
+        $up1 = Wait-Snap $pipe2 { param($s) $s.connected } 40
+        if ($up1 -eq $null) { throw 'core did not reconnect after the first outage' }
+        Pass 'core reported the first outage and reconnected'
+
+        Start-Sleep -Seconds 10
+        Stop-Service -Name 'UniwillService' -Force
+        if (-not (Wait-ServiceState 'Stopped' 30)) { throw 'service did not stop for the second outage' }
+        $down2 = Wait-Snap $pipe2 { param($s) -not $s.connected } 30
+        if ($down2 -eq $null) { throw 'core did not notice the second disconnect' }
+        Start-Sleep -Seconds 1
+        Start-Service -Name 'UniwillService'
+        if (-not (Wait-ServiceState 'Running' 30)) { throw 'service did not restart after the second outage' }
+        $up2 = Wait-Snap $pipe2 { param($s) $s.connected } 40
+        if ($up2 -eq $null) { throw 'core did not reconnect after the second outage' }
+        Pass 'core reported the second outage and reconnected'
+
+        $liveBefore = Get-LiveValue $up2 'profile'
+        Start-Sleep -Seconds 20
+        $s20b = (Get-Snap $pipe2).snapshot
+        if ($s20b.restore.state -eq 'waiting' -and [int]$s20b.restore.done -eq 0 -and
+            (Get-LiveValue $s20b 'profile') -eq $liveBefore) {
+            Pass 'the stable window restarts after each disconnect'
+        }
+        else {
+            Fail ('stable window did not reset: state=' + [string]$s20b.restore.state +
+                ' done=' + [string]$s20b.restore.done + ' live=' + (Get-LiveValue $s20b 'profile') +
+                ' before=' + $liveBefore)
+        }
+        $r2Done = Wait-Snap $pipe2 { param($s) $s.restore.state -eq 'complete' } 20
+        if ($r2Done -ne $null -and (Get-LiveValue $r2Done 'profile') -eq $nextProfile2 -and
+            [int]$r2Done.restore.done -eq 1 -and [int]$r2Done.restore.failed -eq 0) {
+            Pass 'replay applies the saved profile after the final stable window'
+        }
+        else {
+            Fail ('replay after outages: state=' + [string]$r2Done.restore.state +
+                ' live=' + (Get-LiveValue $r2Done 'profile') + ' expected=' + $nextProfile2)
+        }
+    }
+    finally {
+        Stop-Proc $replay2
+        $replay2 = $null
+        Ensure-ServiceRunning
+    }
+
+    Step 'killing the service during replay resumes the remaining items'
+    try {
+        $altConfigs = @{
+            Performance = Get-AltProfileConfig ([string]$script:perfOriginals.profiles['Performance'])
+            Balanced = Get-AltProfileConfig ([string]$script:perfOriginals.profiles['Balanced'])
+            BatterySaver = Get-AltProfileConfig ([string]$script:perfOriginals.profiles['BatterySaver'])
+        }
+        $passiveTarget = 'true'
+        if ([string]$script:perfOriginals.passiveCooling -eq 'true') { $passiveTarget = 'false' }
+        $state3 = Join-Path $replayDir 'state-3.json'
+        if (Test-Path $state3) { Remove-Item $state3 -Force }
+        Write-ReplayState $state3 @(
+            @{ key = 'profileConfig.Performance'; value = $altConfigs.Performance }
+            @{ key = 'profileConfig.Balanced'; value = $altConfigs.Balanced }
+            @{ key = 'profileConfig.BatterySaver'; value = $altConfigs.BatterySaver }
+            @{ key = 'profile'; value = $nextProfile }
+            @{ key = 'passiveCooling'; value = $passiveTarget }
+            @{ key = 'whisperMode'; value = 'Balanced' }
+            @{ key = 'whisperFps'; value = '45' }
+        )
+        $replay3 = Start-ReplayCore $pipe3 $state3 (Join-Path $staging 'p3-replay3.log')
+
+        $deadline = (Get-Date).AddSeconds(70)
+        $firstDone = $null
+        while ((Get-Date) -lt $deadline) {
+            $snap = $null
+            try { $snap = (Get-Snap $pipe3).snapshot } catch { $snap = $null }
+            if ($snap -ne $null) {
+                if ($snap.restore.state -eq 'complete') { break }
+                if ([int]$snap.restore.done -ge 1) { $firstDone = $snap; break }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($firstDone -eq $null) { throw 'replay finished before the service could be killed' }
+
+        $firstKey = ''
+        $firstAttempts = 0
+        foreach ($it in @($firstDone.restore.items)) {
+            if ($it -ne $null -and $it.state -eq 'done') {
+                if ($firstKey -eq '') {
+                    $firstKey = [string]$it.key
+                    $firstAttempts = [int]$it.attempts
+                }
+            }
+        }
+
+        Stop-Process -Name 'UniwillService' -Force -ErrorAction SilentlyContinue
+        $gone = $false
+        for ($i = 0; $i -lt 100; $i++) {
+            if (@(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue).Count -eq 0) { $gone = $true; break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $gone) { throw 'UniwillService did not die from the forced kill' }
+
+        $down3 = Wait-Snap $pipe3 { param($s) -not $s.connected } 30
+        if ($down3 -eq $null) { throw 'core did not notice the killed service' }
+        $doneAfterKill = [int]$down3.restore.done
+        if ($doneAfterKill -lt [int]$down3.restore.total) {
+            Pass ('service killed during replay with ' + $doneAfterKill + ' completed item(s)')
+        }
+        else {
+            Fail 'replay completed before the service was killed'
+        }
+
+        Ensure-ServiceRunning
+        $up3 = Wait-Snap $pipe3 { param($s) $s.connected } 40
+        if ($up3 -eq $null) { throw 'core did not reconnect after the killed service' }
+        $liveBefore3 = Get-LiveValue $up3 'profile'
+        Start-Sleep -Seconds 20
+        $s20c = (Get-Snap $pipe3).snapshot
+        if ($s20c.restore.state -eq 'waiting' -and [int]$s20c.restore.done -eq $doneAfterKill -and
+            (Get-LiveValue $s20c 'profile') -eq $liveBefore3) {
+            Pass 'the resumed replay waits for a fresh stable window'
+        }
+        else {
+            Fail ('resumed replay did not wait: state=' + [string]$s20c.restore.state +
+                ' done=' + [string]$s20c.restore.done + ' expectedDone=' + [string]$doneAfterKill)
+        }
+
+        $r3Done = Wait-Snap $pipe3 { param($s) $s.restore.state -eq 'complete' } 30
+        if ($r3Done -eq $null) {
+            Fail 'replay did not finish after the service was killed'
+        }
+        else {
+            $liveOk = $true
+            foreach ($it in @($down3.restore.items)) {
+                if ($it -eq $null) { continue }
+                if ($it.state -eq 'pending' -or $it.state -eq 'writing') {
+                    if (-not (Test-ReplayLive $r3Done ([string]$it.key) ([string]$it.value))) { $liveOk = $false }
+                }
+            }
+            $repeatOk = $true
+            foreach ($it in @($down3.restore.items)) {
+                if ($it -eq $null -or $it.state -ne 'done') { continue }
+                $after = Get-ReplayItem $r3Done ([string]$it.key)
+                if ($after -eq $null -or [int]$after.attempts -ne [int]$it.attempts) { $repeatOk = $false }
+            }
+            $firstAfter = Get-ReplayItem $r3Done $firstKey
+            $firstOk = $firstKey -eq '' -or ($firstAfter -ne $null -and [int]$firstAfter.attempts -eq $firstAttempts)
+            if ([int]$r3Done.restore.done -eq [int]$r3Done.restore.total -and
+                [int]$r3Done.restore.failed -eq 0 -and $liveOk -and $repeatOk -and $firstOk) {
+                Pass ('replay resumed and applied the remaining items without repeating confirmed ones (' +
+                    [string]$r3Done.restore.total + ' items)')
+            }
+            else {
+                Fail ('resumed replay mismatch: done=' + [string]$r3Done.restore.done +
+                    '/' + [string]$r3Done.restore.total + ' failed=' + [string]$r3Done.restore.failed +
+                    ' liveOk=' + [string]$liveOk + ' repeatOk=' + [string]$repeatOk + ' firstOk=' + [string]$firstOk)
+            }
+            Start-Sleep -Seconds 5
+            $again = (Get-Snap $pipe3).snapshot
+            if ([string]$again.restore.state -eq 'complete' -and
+                [int]$again.restore.attempts -eq [int]$r3Done.restore.attempts) {
+                Pass 'a resumed replay does not loop after completion'
+            }
+            else {
+                Fail ('resumed replay kept running: state=' + [string]$again.restore.state +
+                    ' attempts=' + [string]$again.restore.attempts)
+            }
+        }
+
+        Step 'replay failures are bounded and reported as partial'
+        $null = Invoke-PerfSet whisperMode Off $pipe3
+        $null = Invoke-PerfSet passiveCooling false $pipe3
+        $null = Invoke-PerfSet benchmarkMode true $pipe3
+
+        $state4 = Join-Path $replayDir 'state-4.json'
+        if (Test-Path $state4) { Remove-Item $state4 -Force }
+        Write-ReplayState $state4 @(
+            @{ key = 'profile'; value = $nextProfile2 }
+            @{ key = 'whisperMode'; value = 'Balanced' }
+        )
+        $replay4 = Start-ReplayCore $pipe4 $state4 (Join-Path $staging 'p3-replay4.log')
+
+        $partial = Wait-Snap $pipe4 { param($s) $s.restore.state -eq 'partial' } 50
+        if ($partial -eq $null) {
+            Fail 'replay did not report a partial round while benchmark mode was on'
+        }
+        else {
+            $attemptsOk = $true
+            $items = @($partial.restore.items)
+            if ($items.Count -ne 2) { $attemptsOk = $false }
+            foreach ($it in $items) {
+                if ($it -eq $null -or [int]$it.attempts -ne 3) { $attemptsOk = $false }
+            }
+            if ([int]$partial.restore.failed -eq 2 -and [int]$partial.restore.done -eq 0 -and
+                $attemptsOk -and ([string]$partial.restore.error).IndexOf('benchmark mode is on') -ge 0) {
+                Pass 'guarded replay failures stop after three attempts and report partial'
+            }
+            else {
+                Fail ('partial replay state: failed=' + [string]$partial.restore.failed +
+                    ' done=' + [string]$partial.restore.done + ' attemptsOk=' + [string]$attemptsOk +
+                    ' error=' + [string]$partial.restore.error)
+            }
+            $attemptsBefore = [int]$partial.restore.attempts
+            Start-Sleep -Seconds 8
+            $later = (Get-Snap $pipe4).snapshot
+            if ([string]$later.restore.state -eq 'partial' -and
+                [int]$later.restore.attempts -eq $attemptsBefore) {
+                Pass 'a partial replay does not retry forever'
+            }
+            else {
+                Fail ('partial replay changed after completion: state=' + [string]$later.restore.state +
+                    ' attempts=' + [string]$later.restore.attempts + ' before=' + [string]$attemptsBefore)
+            }
+        }
+        $null = Invoke-PerfSet benchmarkMode false $pipe4
+    }
+    finally {
+        Stop-Proc $replay4
+        $replay4 = $null
+        Stop-Proc $replay3
+        $replay3 = $null
+        Ensure-ServiceRunning
+    }
+
     Step 'restore original binary'
     Stop-Proc $coreProc
     $coreProc = $null
@@ -292,6 +1165,49 @@ try {
 
     & $patcher verify --manifest $manifest | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail ("verify after restore: " + $LASTEXITCODE) } else { Pass 'baseline matches after restore' }
+
+    Step 'reapply performance state after the final service restart'
+    $finalPipe = 'NUCFix.P32Final.v1'
+    $finalLog = Join-Path $staging 'p3-final-restore-core.log'
+    $svcBeforeFinal = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
+    if (Test-Path $stateFinal) { Remove-Item $stateFinal -Force }
+    $finalArgs = '--console --pipe ' + $finalPipe + ' --no-service-start --exit-after-ms 30000 --state "' + $stateFinal + '"'
+    $script:restoreCore = Start-Process -FilePath $core -ArgumentList $finalArgs -RedirectStandardOutput $finalLog -WindowStyle Hidden -PassThru
+    $finalSnap = Wait-CoreConnectedPipe $finalPipe 20
+    if ($finalSnap -eq $null) {
+        Fail 'core did not connect to the restored service for the final performance restore'
+        Stop-RestoreCore
+    }
+    else {
+        $finalOk = $false
+        try {
+            if (Restore-Perf $finalPipe) {
+                $finalState = (Get-Snap $finalPipe).snapshot
+                $finalMismatch = @(Test-PerfRestored $finalState)
+                if ($finalMismatch.Count -eq 0) {
+                    $finalOk = $true
+                    Pass 'performance state restored after the final service restart'
+                }
+                else {
+                    Fail ('final performance state mismatch: ' + ($finalMismatch -join '; '))
+                }
+            }
+        }
+        finally {
+            if ($finalOk) { $script:perfOriginals = $null }
+            Stop-RestoreCore
+        }
+    }
+
+    $svcAfterFinal = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
+    if ($svcAfterFinal.Count -eq 1 -and $svcBeforeFinal.Count -eq 1 -and $svcAfterFinal[0].Id -eq $svcBeforeFinal[0].Id) {
+        Pass 'service pid unchanged after the final performance restore'
+    }
+    else {
+        $beforeId = $(if ($svcBeforeFinal.Count -gt 0) { $svcBeforeFinal[0].Id } else { 0 })
+        $afterId = $(if ($svcAfterFinal.Count -gt 0) { $svcAfterFinal[0].Id } else { 0 })
+        Fail ('service pid changed after the final performance restore: before=' + $beforeId + ' after=' + $afterId)
+    }
 
     Step 'service left intact'
     $svcProc = Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue
@@ -319,6 +1235,19 @@ catch {
     Fail ("exception: " + $_.Exception.Message)
 }
 finally {
+    if ($script:perfOriginals -ne $null) {
+        try {
+            if (-not (Ensure-CoreForRestore)) {
+                Fail 'core unavailable; cannot restore performance settings'
+                Write-Host ('perf originals: ' + ($script:perfOriginals | ConvertTo-Json -Compress))
+            } elseif (-not (Restore-Perf)) {
+                Fail 'performance restore failed in finally'
+            }
+        } catch {
+            Fail ('performance restore in finally: ' + $_.Exception.Message)
+        }
+    }
+    Stop-RestoreCore
     Stop-Proc $ui1
     Stop-Proc $ui2
     Stop-Proc $ui3

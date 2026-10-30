@@ -1,0 +1,156 @@
+using System;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace NUCFix.Ui
+{
+    internal sealed class PlaceholderPage
+    {
+        private TextBlock _title;
+        private TextBlock _body;
+        private TextBlock _summary;
+        private TextBlock _reason;
+        private Border _badge;
+        private TextBlock _badgeText;
+
+        public event Action BackRequested;
+
+        public FrameworkElement Root { get; private set; }
+        public string ShownKey { get; private set; }
+        public string ShownState { get; private set; }
+
+        public PlaceholderPage()
+        {
+            BuildLayout();
+        }
+
+        public void Show(string key, string title, string summary, string state)
+        {
+            ShownKey = key;
+            ShownState = state;
+            _title.Text = title;
+            _summary.Text = summary;
+
+            if (state == "unsupported")
+            {
+                _badge.BorderBrush = Theme.Red;
+                _badgeText.Text = "设备不支持";
+                _badgeText.Foreground = Theme.Red;
+                _body.Text = "本机不支持「" + title + "」的所需能力。";
+                _reason.Text = "能力目录中的项目需要本机缺失的特性。";
+            }
+            else if (state == "unknown")
+            {
+                _badge.BorderBrush = Theme.Muted;
+                _badgeText.Text = "目录未知";
+                _badgeText.Foreground = Theme.Muted;
+                _body.Text = "Core 未提供「" + title + "」的能力目录。";
+                _reason.Text = "等待 Core 提供能力目录。";
+            }
+            else if (state == "ready")
+            {
+                _badge.BorderBrush = Theme.Green;
+                _badgeText.Text = "已接管";
+                _badgeText.Foreground = Theme.Green;
+                _body.Text = "「" + title + "」的控制项已接管。";
+                _reason.Text = "";
+            }
+            else
+            {
+                _badge.BorderBrush = Theme.Amber;
+                _badgeText.Text = "未接管";
+                _badgeText.Foreground = Theme.Amber;
+                _body.Text = "「" + title + "」的控制项尚未接入。";
+                _reason.Text = "该分组在能力目录中尚未标记为已接管。";
+            }
+        }
+
+        private void BuildLayout()
+        {
+            Grid root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Border card = new Border();
+            card.Background = Theme.White;
+            card.BorderBrush = Theme.Line;
+            card.BorderThickness = new Thickness(1);
+            card.Margin = new Thickness(18, 14, 18, 0);
+            card.Padding = new Thickness(24);
+
+            StackPanel content = new StackPanel();
+
+            DockPanel header = new DockPanel();
+            header.LastChildFill = false;
+            _title = new TextBlock();
+            _title.Text = "分组";
+            _title.FontSize = 20;
+            _title.FontWeight = FontWeights.Bold;
+            _title.Foreground = Theme.Ink;
+            _title.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_title, Dock.Left);
+            header.Children.Add(_title);
+
+            _badge = Theme.Badge("未接管", Theme.Amber, Theme.Amber);
+            _badgeText = _badge.Child as TextBlock;
+            DockPanel.SetDock(_badge, Dock.Right);
+            header.Children.Add(_badge);
+
+            content.Children.Add(header);
+
+            _body = new TextBlock();
+            _body.FontSize = 13;
+            _body.Foreground = Theme.Ink;
+            _body.TextWrapping = TextWrapping.Wrap;
+            _body.Margin = new Thickness(0, 22, 0, 0);
+            content.Children.Add(_body);
+
+            _summary = new TextBlock();
+            _summary.FontSize = 11;
+            _summary.Foreground = Theme.Muted;
+            _summary.TextWrapping = TextWrapping.Wrap;
+            _summary.Margin = new Thickness(0, 8, 0, 0);
+            content.Children.Add(_summary);
+
+            _reason = new TextBlock();
+            _reason.FontSize = 11;
+            _reason.Foreground = Theme.Muted;
+            _reason.TextWrapping = TextWrapping.Wrap;
+            _reason.Margin = new Thickness(0, 12, 0, 0);
+            content.Children.Add(_reason);
+
+            TextBlock note = new TextBlock();
+            note.Text = "本页只展示占位，未发出任何写请求。";
+            note.FontSize = 11;
+            note.Foreground = Theme.Muted;
+            note.Margin = new Thickness(0, 24, 0, 0);
+            content.Children.Add(note);
+
+            card.Child = content;
+            Grid.SetRow(card, 0);
+            root.Children.Add(card);
+
+            DockPanel footer = new DockPanel();
+            footer.Margin = new Thickness(18, 10, 18, 14);
+            footer.LastChildFill = false;
+
+            Button back = Theme.OutlinedButton("返回控制台", delegate { RequestBack(); });
+            AutomationProperties.SetAutomationId(back, "PlaceholderBack");
+            DockPanel.SetDock(back, Dock.Right);
+            footer.Children.Add(back);
+
+            Grid.SetRow(footer, 1);
+            root.Children.Add(footer);
+
+            Root = root;
+        }
+
+        private void RequestBack()
+        {
+            Action handler = BackRequested;
+            if (handler != null) handler();
+        }
+    }
+}
