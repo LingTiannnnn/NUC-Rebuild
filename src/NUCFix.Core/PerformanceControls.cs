@@ -26,6 +26,10 @@ namespace NUCFix.Core
     // cannot be selected. The UI maps this type name to a localized message.
     internal sealed class DisplayModeNotFoundException : Exception { }
 
+    // The keyboard LED profile has no color (for example a per-key effect); a single-color
+    // readback cannot be produced. The UI maps this type name to a localized message.
+    internal sealed class KeyboardLightingNotFoundException : Exception { }
+
     // The only write surface reachable from the pipe: item name -> one setter and one getter.
     // Anything outside this catalog is rejected before the queue, so the UI cannot name an
     // arbitrary WCF operation. The order matches the capability catalog group order.
@@ -34,7 +38,8 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit"
+            "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit",
+            "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc"
         };
 
         // Display mode types are matched by enum name in both directions so the pipe payload
@@ -100,6 +105,31 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "keyboardColor")
+            {
+                string text = raw as string;
+                RGB color;
+                if (text == null || !KeyboardLighting.TryParseColor(text, out color))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(color));
+                return true;
+            }
+
+            if (item == "keyboardBrightnessAc" || item == "keyboardBrightnessDc")
+            {
+                int level;
+                if (!TryInt(raw, out level) || level < 0 || level > 100)
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = level.ToString(CultureInfo.InvariantCulture);
+                return true;
+            }
+
             if (item == "profileConfig")
             {
                 string text = raw as string;
@@ -155,7 +185,8 @@ namespace NUCFix.Core
 
         public static bool IsBoolItem(string item)
         {
-            return item == "benchmarkMode" || item == "passiveCooling" || IsKeyLockItem(item);
+            return item == "benchmarkMode" || item == "passiveCooling" || item == "keyboardLedsEnabled"
+                || IsKeyLockItem(item);
         }
 
         private static bool IsKeyLockItem(string item)
@@ -291,6 +322,32 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "keyboardLedsEnabled")
+            {
+                client.EnableKeyboardLeds(canonical == "true");
+                return;
+            }
+
+            if (item == "keyboardColor")
+            {
+                RGB color;
+                if (!KeyboardLighting.TryParseColor(canonical, out color)) throw new KeyboardLightingNotFoundException();
+                client.ApplyKeyboardLightingColor(color);
+                return;
+            }
+
+            if (item == "keyboardBrightnessAc")
+            {
+                client.SetKeyboardBrightness(int.Parse(canonical, CultureInfo.InvariantCulture), true);
+                return;
+            }
+
+            if (item == "keyboardBrightnessDc")
+            {
+                client.SetKeyboardBrightness(int.Parse(canonical, CultureInfo.InvariantCulture), false);
+                return;
+            }
+
             if (item == "batteryMode")
             {
                 client.SetBatteryMode(ParseBattery(canonical));
@@ -325,6 +382,27 @@ namespace NUCFix.Core
             if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
 
             if (item == "displayMode") return client.ReadDisplayMode();
+
+            if (item == "keyboardLedsEnabled")
+            {
+                bool enabled;
+                return client.TryReadKeyboardLedsEnabled(out enabled) ? (enabled ? "true" : "false") : "";
+            }
+
+            if (item == "keyboardColor")
+            {
+                KeyboardLedProfile profile = client.ReadKeyboardProfile();
+                if (profile == null || profile.Color == null || profile.Color.Length == 0)
+                    throw new KeyboardLightingNotFoundException();
+                return KeyboardLighting.FormatColor(profile.Color[0]);
+            }
+
+            if (item == "keyboardBrightnessAc" || item == "keyboardBrightnessDc")
+            {
+                Tuple<int, int> brightness = client.ReadKeyboardBrightness();
+                return (item == "keyboardBrightnessAc" ? brightness.Item1 : brightness.Item2)
+                    .ToString(CultureInfo.InvariantCulture);
+            }
 
             if (item == "batteryMode") return client.ReadBatteryMode().ToString();
             return client.ReadBatteryCharge().ToString(CultureInfo.InvariantCulture);

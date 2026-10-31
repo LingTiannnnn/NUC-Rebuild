@@ -68,6 +68,11 @@ namespace NUCFix.Core
                 if (key == "whisperFps" && !WhisperFpsApplicableLocked())
                     item.Status = "skipped";
 
+                // Startup must never light a keyboard the user left off. Without a saved
+                // switch that confirms "on", the color and brightness items stay skipped.
+                if (IsKeyboardProfileKey(key) && !KeyboardProfileApplicableLocked())
+                    item.Status = "skipped";
+
                 _items.Add(item);
             }
 
@@ -288,6 +293,17 @@ namespace NUCFix.Core
         {
             string mode;
             return _values.TryGetValue("whisperMode", out mode) && mode != "Off";
+        }
+
+        private static bool IsKeyboardProfileKey(string key)
+        {
+            return key == "keyboardColor" || key == "keyboardBrightnessAc" || key == "keyboardBrightnessDc";
+        }
+
+        private bool KeyboardProfileApplicableLocked()
+        {
+            string enabled;
+            return _values.TryGetValue("keyboardLedsEnabled", out enabled) && enabled == "true";
         }
 
         private bool AllSettledLocked()

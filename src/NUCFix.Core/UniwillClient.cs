@@ -196,6 +196,22 @@ namespace NUCFix.Core
 
             try
             {
+                _cache.SetKeyboardProfile(_proxy.GetCurrentKeyboardLedProfile());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "keyboard leds " + ex.GetType().Name;
+            }
+
+            // The power switch lives in the vendor's registry, not in the WCF contract. A
+            // missing value means unknown; it must not fail an otherwise healthy refresh.
+            bool keyboardEnabled;
+            if (KeyboardLighting.TryReadEnabled(out keyboardEnabled))
+                _cache.SetKeyboardLedsEnabled(keyboardEnabled);
+
+            try
+            {
                 _cache.SetAurora(_proxy.GetProjectAuroraState());
                 anySucceeded = true;
             }
@@ -370,6 +386,59 @@ namespace NUCFix.Core
             throw new DisplayModeNotFoundException();
         }
 
+        public void EnableKeyboardLeds(bool enabled)
+        {
+            RequireProxy().EnableKeyboardLeds(enabled);
+        }
+
+        // Single-zone single-color control: keep the current AC/DC brightness (the vendor
+        // service applies one of them on its own) and replace only the effect/color fields.
+        public void ApplyKeyboardLightingColor(RGB color)
+        {
+            IUniwillService proxy = RequireProxy();
+            KeyboardLedProfile current = proxy.GetCurrentKeyboardLedProfile();
+            if (current == null) throw new KeyboardLightingNotFoundException();
+
+            KeyboardLedProfile profile = new KeyboardLedProfile();
+            profile.Effect = RGBKeyboardEffect.Monocolor;
+            profile.ColorLength = 1;
+            // The vendor dims warm colors while applying; send the inverse so its stored
+            // profile (and the readback) is the canonical color the caller asked for.
+            profile.Color = new RGB[] { KeyboardLighting.PrepareColor(color) };
+            profile.KeyColor = new RGB[0];
+            profile.Speed = 0;
+            profile.Brightness_AC = current.Brightness_AC;
+            profile.Brightness_DC = current.Brightness_DC;
+            profile.Direction = RGBKeyboardDirection.None;
+            proxy.ApplyKeyboardLedProfile(profile);
+        }
+
+        public void SetKeyboardBrightness(int level, bool ac)
+        {
+            RequireProxy().SetKeyboardBrightness(level, ac);
+        }
+
+        public KeyboardLedProfile ReadKeyboardProfile()
+        {
+            KeyboardLedProfile profile = RequireProxy().GetCurrentKeyboardLedProfile();
+            _cache.SetKeyboardProfile(profile);
+            return profile;
+        }
+
+        public Tuple<int, int> ReadKeyboardBrightness()
+        {
+            Tuple<int, int> brightness = RequireProxy().GetKeyboardBrightness();
+            if (brightness != null) _cache.SetKeyboardBrightness(brightness.Item1, brightness.Item2);
+            return brightness;
+        }
+
+        public bool TryReadKeyboardLedsEnabled(out bool enabled)
+        {
+            if (!KeyboardLighting.TryReadEnabled(out enabled)) return false;
+            _cache.SetKeyboardLedsEnabled(enabled);
+            return true;
+        }
+
         private IUniwillService RequireProxy()
         {
             IUniwillService proxy = _proxy;
@@ -458,10 +527,10 @@ namespace NUCFix.Core
 
         public void IdleTimerNotification(int AcSeconds, int DcSeconds) { }
         public void LightBarIdleTimerNotification(int AcSeconds, int DcSeconds) { }
-        public void EnableKeyboardLedsNotification(bool Enable) { }
+        public void EnableKeyboardLedsNotification(bool Enable) { Safe(delegate { _cache.SetKeyboardLedsEnabled(Enable); }); }
         public void ProjectAuroraStateNotification(bool Enable) { Safe(delegate { _cache.SetAurora(Enable); }); }
-        public void CurrentKeyboardLedProfileNotification(KeyboardLedProfile CurrentProfile) { }
-        public void KeyboardBrightnessNotification(int Ac, int Dc) { }
+        public void CurrentKeyboardLedProfileNotification(KeyboardLedProfile CurrentProfile) { Safe(delegate { _cache.SetKeyboardProfile(CurrentProfile); }); }
+        public void KeyboardBrightnessNotification(int Ac, int Dc) { Safe(delegate { _cache.SetKeyboardBrightness(Ac, Dc); }); }
         public void CurrentLightbarProfileNotification(LightbarProfile CurrentProfile) { }
         public void KeyStateNotification(KeyState State) { Safe(delegate { _cache.SetKeyState(State.Type, State.State); }); }
         public void CurrentProfile(ProfileIndex Index) { Safe(delegate { _cache.SetProfile(Index); }); }

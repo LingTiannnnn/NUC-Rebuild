@@ -24,6 +24,7 @@ namespace NUCFix.Ui
         private readonly PlaceholderPage _placeholderPage;
         private readonly SettingsPage _settingsPage;
         private readonly ProfileConfigPage _profileConfigPage;
+        private readonly LightingPage _lightingPage;
         private readonly DefaultsDocument _defaults;
         private readonly List<KeyValuePair<string, string>> _setOnce;
         private IWriteClient _writeClient;
@@ -125,6 +126,7 @@ namespace NUCFix.Ui
             _placeholderPage = new PlaceholderPage();
             _settingsPage = new SettingsPage();
             _profileConfigPage = new ProfileConfigPage();
+            _lightingPage = new LightingPage();
 
             _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
             _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
@@ -137,6 +139,8 @@ namespace NUCFix.Ui
             _settingsPage.ProfileConfigRequested += delegate { OpenProfileConfig(); };
             _profileConfigPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
             _profileConfigPage.BackRequested += delegate { BackToSettings(); };
+            _lightingPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartLightingApply(writes); };
+            _lightingPage.BackRequested += delegate { BackToControl(); };
 
             BuildLayout();
 
@@ -246,6 +250,14 @@ namespace NUCFix.Ui
                 _groupState = "";
                 _subtitleText.Text = "监控面板";
             }
+            else if (page == "lighting")
+            {
+                _host.Content = _lightingPage.Root;
+                _page = "lighting";
+                _group = "lighting";
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · 灯效";
+            }
             else if (page == "settings" && _settingsPage.CurrentGroup.Length > 0)
             {
                 ControlGroup group = ControlPage.FindGroup(_settingsPage.CurrentGroup);
@@ -291,6 +303,14 @@ namespace NUCFix.Ui
             _groupState = state;
             if (state == "ready")
             {
+                if (group.Key == "lighting")
+                {
+                    _lightingPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
+                        LightingSupported());
+                    NavigateTo("lighting");
+                    return;
+                }
+
                 List<CatalogItem> items = _catalog != null ? _catalog.Items(group.Key) : new List<CatalogItem>();
                 string summary = group.Key == "performance" ? "" : group.Summary;
                 _settingsPage.Show(group.Key, group.Title, summary, items, _snapshot, _features,
@@ -332,6 +352,12 @@ namespace NUCFix.Ui
             return _snapshot != null
                 && UiState.GetBool(_snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(_snapshot, "benchmarkMode");
+        }
+
+        private bool LightingSupported()
+        {
+            return _snapshot != null && UiState.GetBool(_snapshot, "connected")
+                && _catalog != null && _catalog.GroupState("lighting", _features, true) == "ready";
         }
 
         private void OnSnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
@@ -452,6 +478,10 @@ namespace NUCFix.Ui
             if (_settingsPage.CurrentGroup.Length > 0)
             {
                 _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
+            }
+            if (_page == "lighting")
+            {
+                _lightingPage.Update(snapshot, connected, LightingSupported());
             }
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
 
@@ -673,6 +703,17 @@ namespace NUCFix.Ui
             if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
             {
                 _settingsPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void StartLightingApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _lightingPage, out error))
+            {
+                _lightingPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();
             }
@@ -949,6 +990,10 @@ namespace NUCFix.Ui
                     : new List<CatalogItem>();
                 _settingsPage.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
             }
+            if (_page == "lighting")
+            {
+                _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported());
+            }
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
@@ -1120,6 +1165,23 @@ namespace NUCFix.Ui
                     if (displayModeList != null) displayModeCount = displayModeList.Count;
                 }
                 state["displayModeCount"] = displayModeCount;
+                state["keyboardLedsEnabled"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardLedsEnabled");
+                state["keyboardLedsEnabledKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardLedsEnabledKnown");
+                state["keyboardColor"] = _snapshot != null ? UiState.GetString(_snapshot, "keyboardColor") : "";
+                state["keyboardColorKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardColorKnown");
+                state["keyboardBrightnessAc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardBrightnessAc") : -1;
+                state["keyboardBrightnessDc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardBrightnessDc") : -1;
+                state["keyboardBrightnessKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardBrightnessKnown");
+                state["keyboardEffect"] = _snapshot != null ? UiState.GetString(_snapshot, "keyboardEffect") : "";
+                state["keyboardEffectKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardEffectKnown");
+                state["powerPluggedIn"] = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
+                state["powerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
+                state["lightingRowCount"] = _lightingPage.RowCount;
+                state["lightingStaged"] = _lightingPage.PendingChanges().Count;
+                state["lightingStagedEnabled"] = _lightingPage.StagedEnabled;
+                state["lightingStagedColor"] = _lightingPage.StagedColor;
+                state["lightingStagedBrightnessAc"] = _lightingPage.StagedBrightnessAc;
+                state["lightingStagedBrightnessDc"] = _lightingPage.StagedBrightnessDc;
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;

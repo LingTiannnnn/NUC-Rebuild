@@ -88,6 +88,7 @@ build.cmd               csc 构建入口
 | P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；接管只把对应格子由占位转为可用，不改一级页版式；未接管格子显式标注不可用 |
 | P5.1 快捷开关 | 接管 Windows 键与 Fn 锁定，建立 P5 的取证与回放模板 | 两项白名单写命令、键状态缓存、1 秒同键间隔、期望状态文件与回放、快捷开关设置页 | 两项经真机写入/回读/还原；同键快速回写被间隔保护；状态文件与启动回放可见；p3 77 项全 PASS |
 | P5.2 显示模式 | 接管已保存显示模式的选择，建立回调式回读模板 | `displayMode` 白名单写命令、5 个保存模式、回调回读、期望状态与回放、显示页 | 模式写入/回调回读/还原一致；状态文件与回放可见；一级页 4 ready/2 pending、目录 23/11；p3 78 项全 PASS |
+| P5.3 键盘灯光 | 接管整灯开关、单区单色与两侧亮度，建立注册表回读与关闭态回放门 | 四项白名单写命令、AC/DC 亮度、暖色归一、关闭态回放跳过、灯效页 | 开关/颜色/亮度写入回读一致；关闭状态下写灯效不改 `Power`；关闭态回放不点亮；一级页 5 ready/1 pending、目录 24/12；p3 88 项、p4 73 项全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -510,6 +511,30 @@ P5 的第二个切片接管「显示」组里的已保存模式选择；亮度�
 - 启动回放 `state3` 追加显示模式，杀服务后继续剩余项，最终 `done=total`。
 - 结束时显示模式回到门禁开始值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.3 键盘灯光
+
+P5 的第三个切片接管键盘灯的整灯开关、单区单色与亮度。灯条、机箱灯、逐键颜色、灯效模式、速度、方向与空闲熄灭仍不接管；不改变灯条与机箱灯的既有状态。
+
+- **真机取证。** 本机 `GetSupportedFeatures` 报告 `KeyboardLedIndividualKeyControl`（没有 `KeyboardLedSingleColor`），`GetSupportedCapabilities` 为 `KEY85`，当前 profile 为 `Monocolor`、`ColorLength=1`、单元素 `Color`、空 `KeyColor`、AC/DC 亮度 `0/0`，厂商注册表 `RGBKeyboard\Power=1`。
+- **原版 NSS。** NSS 用 `Infrastructure.Utilities.PowerUtil.IsPluggedIn()` 判断插电/离电，实现是 `SystemInformation.PowerStatus.PowerLineStatus == Online`；`KeyboardProfileManager.OnBrightnessChange` 按该判断只更新当前电源侧的亮度。开关默认值来自 `KeyboardPatternManager` 的字段初始值 `true`，`KeyboardProfileManager` 构造时调用 `ApplyProfile`，而 `ApplyProfile` 在没有从设备读取真实开关状态的前提下调用 `ApplySelectedPattern`；`set_SelectedLedControl` 在选中「Enable LEDs」时也会无条件 `set_On(true)`。这就是重启后把灯效开关重置回开的原因，Core 不复制这条路径。
+- **厂商服务。** `EnableKeyboardLeds` 映射到 `UWLedKeyboard.SetPower`，把 `bPowerOn` 持久化到 `HKLM\SOFTWARE\Uniwill\RGBKeyboard\Power`，并触发 `EnableKeyboardLedsNotification`。`SetKeyboardBrightness(value, ac)` 写 profile 的 `Brightness_AC`/`Brightness_DC`；`GetAcDcLight` 用同一 `PowerLineStatus` 在应用时选择当前侧的亮度；服务收到 `PowerStatusChange` 后经 `UM_SYSTEM_EVENT.AcDc_Changed` 调用 `UWLedKeyboard.ApplyCurrentSetting` 重应用当前侧。真机探针确认：关闭后 `Power=0` 且回调为 `false`；关闭状态下写 profile/亮度不改变 `Power`；开启后服务回读 profile 并触发 `CurrentKeyboardLedProfileNotification`。
+- **Core 写路径。** 白名单增加 `keyboardLedsEnabled`（`true`/`false`）、`keyboardColor`（`RRGGBB`，可带 `#`）、`keyboardBrightnessAc`/`keyboardBrightnessDc`（`0`–`100`）。开关写调用 `EnableKeyboardLeds` 并轮询厂商注册表 `Power` 回读；颜色写先读当前 profile，只替换为 `Effect=Monocolor`、`ColorLength=1`、`Color[0]=目标色`、空 `KeyColor`、`Speed=0`、`Direction=None`，保留两侧亮度，再 `ApplyKeyboardLedProfile` 并用 `GetCurrentKeyboardLedProfile` 回读；亮度写调用 `SetKeyboardBrightness(value, ac)` 并用 `GetKeyboardBrightness` 回读对应侧。注册表缺失或不可读时开关状态为未知，不默认成开。厂商服务在应用暖色（`R>230` 且 `B<20`）时会把绿色乘 0.7，且会把缩放后的值写回 profile，直接重复写入会逐次变暗；Core 把可到达的暖色归一为原值、只把 `G>178` 的超范围颜色投影到 0–178，并在发送前用逆值抵消一次厂商缩放，使 profile 回读与用户选择一致且重复写入幂等（代价是暖色比原版 NSS 直接发送时更亮）。
+- **电源状态。** Core 用 `GetSystemPowerStatus`（与 NSS 的 `SystemInformation` 同一数据源）在快照里输出 `powerPluggedIn` 与 `powerKnown`；插拔的实际切换由厂商服务完成，Core 不因电源变化写硬件。AC/DC 亮度在快照里分别输出。
+- **快照与回放。** 快照增加 `keyboardLedsEnabled`/`keyboardLedsEnabledKnown`、`keyboardColor`/`keyboardColorKnown`、`keyboardBrightnessAc`/`keyboardBrightnessDc`/`keyboardBrightnessKnown`、`keyboardEffect`/`keyboardEffectKnown`、`powerPluggedIn`/`powerKnown`。confirmed 写入进入 `desired` 与状态文件；回放顺序在 `displayMode` 之后追加 `keyboardLedsEnabled`、`keyboardColor`、`keyboardBrightnessAc`、`keyboardBrightnessDc`。若存档的 `keyboardLedsEnabled` 不是 `true`，颜色与两侧亮度三项在回放中标为 `skipped` 且不触碰硬件；没有存档开关时也不回放灯效。这是对原版 NSS 重启回开的直接防线。
+- **UI。** 灯效组由占位转可用：开关、单区颜色（7 个标准色 + `#RRGGBB` 输入与预览；黄色标准色取硬件暖色上限 `#FFB200`）、外接电源亮度与电池亮度两个滑块（0–100，标出当前电源）。颜色与亮度在关闭状态下仍可暂存与应用（真机确认不改变 `Power`），开启后由服务重应用；页面提示这一点。应用顺序为开启（如需要）→ 颜色 → 两侧亮度 → 关闭（如需要）；未连接、不支持或状态未知时相应控件禁用。默认值文件仍为性能与电池的 10 项，恢复默认值不改灯光。
+- **目录与门禁。** 新增目录项 `keyboardLed`（feature `KeyboardLedIndividualKeyControl`，已接管），灯效组转为 `ready`；目录 24 项/12 项已接管，一级页 5 ready/1 pending。Core 自检覆盖规范串、目录计数、快照字段、回放跳过；UI 自检覆盖灯效页、颜色解析、亮度滑块、未知/不支持、dump；p3 增加真实开关/颜色/两侧亮度写入、关闭状态下写灯效后 `Power` 不变、状态文件落盘、UI `--set-once` 14 项、关闭状态回放只应用开关、结束时恢复原值。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（229 项）；UI `--selftest` 全绿（206 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（88 项）；p4 全 PASS（73 项）：
+
+- Core 连接后四项灯效状态 known；写入关闭后应答 `confirmed`、快照 `keyboardLedsEnabled=false`、厂商注册表 `Power=0`。
+- 关闭状态下写颜色与两侧亮度，应答 `confirmed`，快照与状态文件更新，厂商注册表 `Power` 保持 0（不得因写灯效重新点亮）。
+- 开启后用 `GetCurrentKeyboardLedProfile`/`GetKeyboardBrightness` 回读颜色与两侧亮度；结束时颜色、两侧亮度与开关回到门禁开始值。
+- UI `--set-once` 按顺序写入 14 项并回读；一级页 5 ready/1 pending、目录 24/12，灯效页显示当前开关、颜色、两侧亮度与当前电源。
+- 启动回放：预置 `keyboardLedsEnabled=false` 与不同颜色/亮度，稳定窗口后只应用开关，颜色与亮度为 `skipped` 且厂商注册表 `Power=0`；预置 `keyboardLedsEnabled=true` 时四项按顺序回放。
+- 结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -666,3 +691,6 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P5.1 验收通过（`tools/p3/p3.ps1`，提权，77 项全 PASS）：键状态 known 后写入两键到相反值并回读确认；confirmed 键锁出现在状态文件；立即写回 `keyWinLock` 的调用耗时 962 ms，证明同键间隔生效；UI `--set-once` 写入 9 项并回读，一级页 3 ready/3 pending、目录 22/10；启动回放 `state3` 追加两键，杀服务后继续剩余项并以 9/9 完成；结束还原两键原值、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入快捷开关页并截图确认。
 - P5.2 完成：白名单新增 `displayMode`（Standard/Gaming/Video/Reading/Custom），写入按已保存模式的类型找到索引后调用 `SetDisplayMode`；回读走 one-way `GetCurrentDisplayMode` + `DisplayModeCallback(Current=true)`，最多 2 秒，回调同步更新缓存。快照增加 `displayMode`、`displayModeKnown` 与 `displayModes`（5 个保存模式的索引、类型、亮度、对比度、色温与 RGB）；confirmed 显示模式进入 `desired` 与状态文件，回放顺序在 `keyFnLock` 之后追加。目录新增 `displayMode` 已接管、`displaySettings` 保持未接管，目录 23 项/11 项，一级页 4 ready/2 pending；显示页只提供已保存模式选择，默认值文件仍为性能与电池的 10 项。Core 自检 188、UI 自检 187、p3 78 全 PASS。
 - P5.2 验收通过（`tools/p3/p3.ps1`，提权，78 项全 PASS）：`displayModeKnown=true` 后写入 Standard，应答 confirmed、回调回读、快照 live 与状态文件一致，随后还原 Video；UI `--set-once` 写入 10 项并回读，一级页 2 pending/4 ready、目录 23/11；启动回放 `state3` 追加显示模式，杀服务后继续剩余项并以 10/10 完成；结束显示模式回到 Video、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入显示页并截图确认五个模式与当前值。
+- P5.3 完成：白名单新增 `keyboardLedsEnabled`、`keyboardColor`、`keyboardBrightnessAc`、`keyboardBrightnessDc`；开关回读厂商注册表 `Power`，颜色按当前 profile 归一到 `Monocolor`/单色并保留两侧亮度，亮度按 AC/DC 侧写入并回读。厂商服务对暖色（`R>230`、`B<20`）把绿色乘 0.7 并写回 profile，Core 对可到达暖色归一、对超范围颜色投影并在发送前逆缩放，使回读一致且重复写入幂等。快照增加键盘灯开关/颜色/两侧亮度/效果与 `powerPluggedIn`/`powerKnown`（`GetSystemPowerStatus`）；confirmed 四项进入 `desired` 与状态文件，回放顺序在 `displayMode` 之后追加。存档开关不是 `true` 时颜色/亮度三项在回放中标为 `skipped`，不回放灯效——直接避免原版 NSS 的重启回开。UI 灯效页提供开关、7 色 + `#RRGGBB` 输入与预览、外接/电池两侧亮度滑块，关闭状态下仍可保存颜色/亮度并提示开启后生效；目录新增 `keyboardLed`，24 项/12 项已接管，一级页 5 ready/1 pending；默认值文件仍为 10 项。Core 自检 229、UI 自检 206、p3 88 全 PASS。
+- P5.3 验收通过（`tools/p3/p3.ps1`，提权，88 项全 PASS）：Core 连接后四项灯效 known；关闭后应答 confirmed、注册表 `Power=0`；关闭状态下写颜色与两侧亮度后 `Power` 仍为 0；开启后颜色/亮度存活；状态文件记录四项；UI `--set-once` 写入 14 项并回读，一级页 5 ready/1 pending、目录 24/12；启动回放 `state3` 追加四项并以 14/14 完成；另预置关闭开关与不同颜色/亮度，回放只应用开关、其余 `skipped` 且 `Power=0`；结束恢复开关/颜色/亮度、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入灯效页并截图确认开关、颜色、两侧亮度与当前电源。
+- P5.3 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数对齐 24/12，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。

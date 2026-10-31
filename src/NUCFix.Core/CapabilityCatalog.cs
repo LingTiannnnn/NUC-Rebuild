@@ -7,7 +7,8 @@ namespace NUCFix.Core
         public static readonly string[] TakenOverItems = new string[]
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit"
+            "profileConfig", "keyboardLed", "keyWinLock", "keyFnLock", "displayMode",
+            "batteryMode", "batteryChargeLimit"
         };
 
         public static Dictionary<string, object> Build()
@@ -33,6 +34,7 @@ namespace NUCFix.Core
 
             groups.Add(Group("lighting", new object[]
             {
+                Item("keyboardLed", "KeyboardLedIndividualKeyControl", true),
                 Item("keyboardLedSingleColor", "KeyboardLedSingleColor", false),
                 Item("keyboardLedIndividualKeyControl", "KeyboardLedIndividualKeyControl", false),
                 Item("lightbarSingleColor", "LightbarSingleColor", false),

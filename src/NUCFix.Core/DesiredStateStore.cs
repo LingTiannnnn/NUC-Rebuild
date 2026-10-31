@@ -21,12 +21,14 @@ namespace NUCFix.Core
         // Replay order is fixed: configurations first, then the active profile, then the
         // settings that a profile application can reset. Key locks follow because they are
         // independent of the profile and also belong to the cross-process desired state; the
-        // display mode is independent of the profile in the same way.
+        // display mode is independent of the profile in the same way. Keyboard lighting is
+        // last: the switch goes first so an off state can suppress the color/brightness items.
         public static readonly string[] Order =
         {
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
-            "displayMode"
+            "displayMode", "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc",
+            "keyboardBrightnessDc"
         };
 
         public static string BaseItem(string key)
@@ -47,7 +49,9 @@ namespace NUCFix.Core
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
                 || key == "keyWinLock" || key == "keyFnLock"
-                || key == "displayMode";
+                || key == "displayMode" || key == "keyboardLedsEnabled"
+                || key == "keyboardColor" || key == "keyboardBrightnessAc"
+                || key == "keyboardBrightnessDc";
         }
 
         // Maps a confirmed console write to the key used by the persisted replay set.
@@ -72,7 +76,9 @@ namespace NUCFix.Core
             if (item == "profile" || item == "passiveCooling"
                 || item == "whisperMode" || item == "whisperFps"
                 || item == "keyWinLock" || item == "keyFnLock"
-                || item == "displayMode")
+                || item == "displayMode" || item == "keyboardLedsEnabled"
+                || item == "keyboardColor" || item == "keyboardBrightnessAc"
+                || item == "keyboardBrightnessDc")
             {
                 key = item;
                 return true;

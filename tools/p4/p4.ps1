@@ -475,7 +475,7 @@ function Test-Installed {
     }
 
     $uiState = Test-Ui (Join-Path $installDir 'NUCFix.Ui.exe') $installDir
-    if ($uiState -ne $null -and $uiState.page -eq 'control' -and [int]$uiState.tiles -eq 6 -and [int]$uiState.catalogItems -eq 23) {
+    if ($uiState -ne $null -and $uiState.page -eq 'control' -and [int]$uiState.tiles -eq 6 -and [int]$uiState.catalogItems -eq 24) {
         Pass 'installed ui reads the live console state'
     } else {
         Fail 'installed ui did not report a healthy control page'

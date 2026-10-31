@@ -53,7 +53,15 @@ namespace NUCFix.Ui
             new ControlSpec("keyFnLock", "shortcuts", "Fn 锁定",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("displayMode", "display", "显示模式",
-                DisplayModeNames, UiState.DisplayModeText)
+                DisplayModeNames, UiState.DisplayModeText),
+            new ControlSpec("keyboardLedsEnabled", "lighting", "键盘灯",
+                new string[] { "false", "true" }, BoolLabel),
+            new ControlSpec("keyboardColor", "lighting", "单区颜色",
+                new string[0], ColorLabel),
+            new ControlSpec("keyboardBrightnessAc", "lighting", "外接电源亮度",
+                new string[0], PercentLabel),
+            new ControlSpec("keyboardBrightnessDc", "lighting", "电池亮度",
+                new string[0], PercentLabel)
         };
 
         public static ControlSpec Find(string item)
@@ -84,11 +92,23 @@ namespace NUCFix.Ui
             if (spec == null) return null;
 
             if (item == "benchmarkMode" || item == "passiveCooling"
-                || item == "keyWinLock" || item == "keyFnLock")
+                || item == "keyWinLock" || item == "keyFnLock" || item == "keyboardLedsEnabled")
             {
                 if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
                 if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
                 return null;
+            }
+
+            if (item == "keyboardColor")
+            {
+                return CanonicalColor(value);
+            }
+
+            if (item == "keyboardBrightnessAc" || item == "keyboardBrightnessDc")
+            {
+                int level;
+                if (!int.TryParse(value, out level) || level < 0 || level > 100) return null;
+                return level.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
 
             for (int i = 0; i < spec.Values.Length; i++)
@@ -108,6 +128,24 @@ namespace NUCFix.Ui
         public static string PercentLabel(string value)
         {
             return value + "%";
+        }
+
+        public static string ColorLabel(string value)
+        {
+            return string.IsNullOrEmpty(value) ? "—" : "#" + value;
+        }
+
+        public static string CanonicalColor(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            string text = value.Trim();
+            if (text.Length > 0 && text[0] == '#') text = text.Substring(1);
+            if (text.Length != 6) return null;
+            int number;
+            if (!int.TryParse(text, System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out number))
+                return null;
+            return text.ToUpperInvariant();
         }
 
         public static bool IsValidProfileConfig(string value)

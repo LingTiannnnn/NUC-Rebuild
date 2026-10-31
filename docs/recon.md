@@ -234,6 +234,16 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 - 模块目录只有 `FeatureMgr` 主动初始化；性能、键盘灯、灯条、电池、显示、监控等 12 个功能模块为 OnDemand。仅以 `tray` 启动且未打开窗口的进程中没有 `MobilePerformanceSettingsMgr` 或 `KeyboardProfileManager`，打开主窗口后才会构造。
 - `KeyboardProfileManager` 构造函数读取保存的键盘配置文件并立即 `ApplyProfile`；`MobilePerformanceSettingsMgr` 在构造时读取客户端/自定义默认值，首次启动会应用默认配置。配置应用与状态读取因此依赖主窗口打开。
 
+## 键盘灯光与电源状态
+
+真机 `GetSupportedFeatures` 报告 `KeyboardLedIndividualKeyControl`（没有 `KeyboardLedSingleColor`），`GetSupportedCapabilities` 为 `KEY85`；当前 profile 是 `Monocolor`、`ColorLength=1`、单元素 `Color`、空 `KeyColor`、AC/DC 亮度 `0/0`，厂商注册表 `HKLM\SOFTWARE\Uniwill\RGBKeyboard` 的 `Power=1`。
+
+- **AC/DC 判断。** NSS 的 `Infrastructure.Utilities.PowerUtil.IsPluggedIn()` 只有一条判断：`SystemInformation.PowerStatus.PowerLineStatus == Online`；`KeyboardProfileManager.OnBrightnessChange` 用它决定更新 AC 还是 DC 的显示值。厂商服务 `UWLedKeyboardLedData.GetAcDcLight()` 使用同一来源，`UWLedKeyboard.ApplyCurrentSetting()` 在 `UM_SYSTEM_EVENT.AcDc_Changed`（由服务 `OnPowerEvent` 的电源状态变化触发）时按当前电源重应用对应侧亮度。Core 用 `GetSystemPowerStatus` 读取同一事实，插拔切换交给厂商服务。
+- **开关持久化。** `WCFUniwillService.EnableKeyboardLeds` → `UWManager.EnableKeyboardLeds` → `UWLedKeyboard.SetPower`，后者把 `bPowerOn` 写入注册表 `Power` 并调用 `RGBKeyboard_ITE.SetPower`；服务初始化时 `UWLedKeyboard.Init` 从 `Power` 读回，缺省值才是 1。`EnableKeyboardLedsNotification`/`CurrentKeyboardLedProfileNotification`/`KeyboardBrightnessNotification` 会把状态变化转发给客户端。
+- **原版 NSS 的重启回开。** `KeyboardPatternManager` 的 `_on` 字段初始值为 `true`；`KeyboardProfileManager` 构造时调用 `ApplyProfile`，`ApplyProfile` 在未从设备读取真实开关状态的情况下调用 `ApplySelectedPattern`；`KeyboardProfileManager.SelectedLedControl` 的 setter 在选中 `ENABLE_LEDS` 时也会无条件 `set_On(true)`。这条路径没有把厂商注册表 `Power` 作为启动真值，因此重启后会回到开。Core 不复制该路径，且启动回放只在存档开关为 `true` 时应用颜色/亮度。
+- **真机探针。** `staging/LightingProbe.exe` 与临时 Core 的写探针确认：`EnableKeyboardLeds(false)` 后 `Power=0` 且回调 `false`；关闭状态下 `ApplyKeyboardLedProfile`（1 元素 `Color`）与 `SetKeyboardBrightness` 只更新 profile/`Light_AC`/`Light_DC`，不改变 `Power`；`EnableKeyboardLeds(true)` 后 `Power=1`，profile/亮度保留并触发 `CurrentKeyboardLedProfileNotification`。写入/还原后原始 profile、亮度和 `Power` 回到起点。
+- **暖色缩放。** `staging/ColorProbe.exe` 对 Monocolor 逐色写入确认：当 `R>230` 且 `B<20` 时，厂商服务把 `G` 乘以 0.7 并截断（`FFA500→FF7300`、`FF7300→FF5000`、`FFFF00→FFB200`）；`R=230`、`B=20` 或冷色不缩放。缩放后的值会写回 profile，所以同一颜色重复应用会逐次变暗。Core 对可到达的暖色保持原值、把 `G>178` 的超范围颜色投影到 0–178，并在发送前用逆值（`ceil(G/0.7)`）抵消一次缩放，使 profile 回读等于目标且重复写入幂等；黄色标准色因此使用 `#FFB200`。
+
 ## 现存偏离基线的改动
 
 `System32\UniwillService\` 下的 `UniwillConsole.exe` 已不在原位，同目录存在 `1UniwillConsole.bak`，其 SHA-256 与 DriverStore 中的 `UniwillConsole.exe` 一致，链接计数仍为 2——即该文件只是被改名，数据仍是原厂字节。

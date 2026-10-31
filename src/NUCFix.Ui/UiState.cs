@@ -296,6 +296,10 @@ namespace NUCFix.Ui
                 case "keyWinLock": return "Windows 键锁定";
                 case "keyFnLock": return "Fn 锁定";
                 case "displayMode": return "显示模式";
+                case "keyboardLedsEnabled": return "键盘灯";
+                case "keyboardColor": return "单区颜色";
+                case "keyboardBrightnessAc": return "外接电源亮度";
+                case "keyboardBrightnessDc": return "电池亮度";
                 default: return item;
             }
         }
@@ -311,10 +315,14 @@ namespace NUCFix.Ui
                 case "batteryMode": return DisplayOrRaw(BatteryModeText(value), value);
                 case "batteryChargeLimit": return value + "%";
                 case "displayMode": return DisplayOrRaw(DisplayModeText(value), value);
+                case "keyboardColor": return "#" + value;
+                case "keyboardBrightnessAc":
+                case "keyboardBrightnessDc": return value + "%";
                 case "benchmarkMode":
                 case "passiveCooling":
                 case "keyWinLock":
                 case "keyFnLock":
+                case "keyboardLedsEnabled":
                     if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "开";
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
                     return value;
@@ -349,6 +357,7 @@ namespace NUCFix.Ui
                 case "KeyStateNotFoundException": return "设备未报告该按键状态";
                 case "DisplayModeNotFoundException": return "设备未提供该显示模式";
                 case "display mode not found": return "设备未提供该显示模式";
+                case "KeyboardLightingNotFoundException": return "设备未提供键盘灯状态";
                 case "TimeoutException": return "设备服务响应超时";
                 default: return error;
             }

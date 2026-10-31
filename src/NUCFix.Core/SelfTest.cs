@@ -36,10 +36,12 @@ namespace NUCFix.Core
             ReplayRetriesAreBounded();
             ReplayInterruptionAndDisconnect();
             ReplayManualWriteAndSkip();
+            ReplayKeyboardLightingGating();
             NullKeyWritesDoNotCoalesce();
             SnapshotLifecycle();
             KeyLockStateCache();
             DisplayModeStateCache();
+            KeyboardLightingStateCache();
             EngineLifecycle();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
@@ -136,7 +138,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 11, "catalog: eleven control items");
+            Check(PerformanceControls.KnownItems.Length == 15, "catalog: fifteen control items");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -199,8 +201,51 @@ namespace NUCFix.Core
             Check(PerformanceControls.ApplyGapMs("keyWinLock") == 1000
                 && PerformanceControls.ApplyGapMs("keyFnLock") == 1000
                 && PerformanceControls.ApplyGapMs("displayMode") == 0
-                && PerformanceControls.ApplyGapMs("profile") == 0,
+                && PerformanceControls.ApplyGapMs("profile") == 0
+                && PerformanceControls.ApplyGapMs("keyboardLedsEnabled") == 0,
                 "catalog: key locks hold a one second apply gap");
+
+            Check(PerformanceControls.TryCanonicalize("keyboardLedsEnabled", true, out canonical, out error)
+                && canonical == "true", "catalog: keyboard switch json true canonical");
+            Check(PerformanceControls.TryCanonicalize("keyboardLedsEnabled", "False", out canonical, out error)
+                && canonical == "false", "catalog: keyboard switch string false canonical");
+            Check(PerformanceControls.TryCanonicalize("keyboardColor", "#00ff00", out canonical, out error)
+                && canonical == "00FF00", "catalog: keyboard color accepts a hash and lower case");
+            Check(PerformanceControls.TryCanonicalize("keyboardColor", "A1b2C3", out canonical, out error)
+                && canonical == "A1B2C3", "catalog: keyboard color canonicalizes to upper case");
+            Check(!PerformanceControls.TryCanonicalize("keyboardColor", "00FF0", out canonical, out error)
+                && error == "invalid value: 00FF0", "catalog: keyboard color rejects a short value");
+            Check(!PerformanceControls.TryCanonicalize("keyboardColor", "GG0000", out canonical, out error)
+                && error == "invalid value: GG0000", "catalog: keyboard color rejects non-hex text");
+            Check(PerformanceControls.TryCanonicalize("keyboardBrightnessAc", 55, out canonical, out error)
+                && canonical == "55", "catalog: keyboard AC brightness canonical");
+            Check(PerformanceControls.TryCanonicalize("keyboardBrightnessDc", "0", out canonical, out error)
+                && canonical == "0", "catalog: keyboard DC brightness accepts zero");
+            Check(!PerformanceControls.TryCanonicalize("keyboardBrightnessAc", "101", out canonical, out error)
+                && error == "invalid value: 101", "catalog: keyboard brightness rejects above 100");
+            Check(!PerformanceControls.TryCanonicalize("keyboardBrightnessDc", "-1", out canonical, out error)
+                && error == "invalid value: -1", "catalog: keyboard brightness rejects negatives");
+            Check(PerformanceControls.TryCanonicalize("keyboardColor", "FF7300", out canonical, out error)
+                && canonical == "FF7300", "catalog: an in-gamut warm color keeps its value");
+            Check(PerformanceControls.TryCanonicalize("keyboardColor", "FFFF00", out canonical, out error)
+                && canonical == "FFB200", "catalog: an out-of-gamut warm color is projected");
+            RGB warm = new RGB { R = 0xFF, G = 0x73, B = 0x00 };
+            Check(KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(warm)) == "FFA500"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(
+                    KeyboardLighting.PrepareColor(warm))) == "FF7300",
+                "catalog: warm color preparation round-trips through the vendor scale");
+            RGB yellow = new RGB { R = 0xFF, G = 0xFF, B = 0x00 };
+            Check(KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(yellow)) == "FFB200"
+                && KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(
+                    KeyboardLighting.CanonicalColor(yellow))) == "FFFF00"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(
+                    KeyboardLighting.PrepareColor(KeyboardLighting.CanonicalColor(yellow)))) == "FFB200",
+                "catalog: the warm gamut limit round-trips");
+            RGB green = new RGB { R = 0x00, G = 0xFF, B = 0x00 };
+            Check(KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(green)) == "00FF00"
+                && KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(green)) == "00FF00"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(green)) == "00FF00",
+                "catalog: cool colors are not scaled");
 
             Check(!PerformanceControls.TryCanonicalize("profile", "performance", out canonical, out error)
                 && error == "invalid value: performance", "catalog: enum case is exact");
@@ -244,11 +289,10 @@ namespace NUCFix.Core
                     }
                 }
             }
-            Check(itemCount == 23, "catalog: twenty-three entries are exposed");
-            Check(takenOver.Count == 11, "catalog: eleven entries are taken over");
-            Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems)
-                && string.Join(",", CapabilityCatalog.TakenOverItems) == string.Join(",", PerformanceControls.KnownItems),
-                "catalog: taken-over entries match the write whitelist");
+            Check(itemCount == 24, "catalog: twenty-four entries are exposed");
+            Check(takenOver.Count == 12, "catalog: twelve entries are taken over");
+            Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
+                "catalog: taken-over entries match the declared directory");
 
             Dictionary<string, object> snapshot = new StateCache().Build();
             Dictionary<string, object> snapshotCatalog = snapshot["catalog"] as Dictionary<string, object>;
@@ -397,18 +441,26 @@ namespace NUCFix.Core
                     "whisperMode", "Quiet",
                     "whisperFps", "45",
                     "keyWinLock", "true",
-                    "displayMode", "Video");
+                    "displayMode", "Video",
+                    "keyboardLedsEnabled", "false",
+                    "keyboardColor", "00FF00",
+                    "keyboardBrightnessAc", "40",
+                    "keyboardBrightnessDc", "60");
                 saved.Items["fanTable"] = "x";
                 Check(store.Save(saved, out error), "state: save succeeds");
                 Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
 
                 DesiredState loaded = store.Load(out error);
-                Check(error.Length == 0 && loaded.Items.Count == 7
+                Check(error.Length == 0 && loaded.Items.Count == 11
                     && loaded.Items["profile"] == "Balanced"
                     && loaded.Items["profileConfig.Balanced"] == "Balanced|2|1|2|1"
                     && loaded.Items["whisperFps"] == "45"
                     && loaded.Items["keyWinLock"] == "true"
                     && loaded.Items["displayMode"] == "Video"
+                    && loaded.Items["keyboardLedsEnabled"] == "false"
+                    && loaded.Items["keyboardColor"] == "00FF00"
+                    && loaded.Items["keyboardBrightnessAc"] == "40"
+                    && loaded.Items["keyboardBrightnessDc"] == "60"
                     && !loaded.Items.ContainsKey("fanTable"),
                     "state: roundtrip keeps only replayable items");
 
@@ -528,7 +580,20 @@ namespace NUCFix.Core
                 "replay: invalid key lock values are rejected");
             Check(ReplayItems.TryKeyFor("displayMode", "Video", out key) && key == "displayMode",
                 "replay: the display mode maps to its own key");
-            Check(ReplayItems.Order.Length == 10, "replay: the fixed order holds ten items");
+            Check(ReplayItems.TryKeyFor("keyboardLedsEnabled", "true", out key) && key == "keyboardLedsEnabled"
+                && ReplayItems.TryKeyFor("keyboardColor", "00FF00", out key) && key == "keyboardColor"
+                && ReplayItems.TryKeyFor("keyboardBrightnessAc", "40", out key) && key == "keyboardBrightnessAc"
+                && ReplayItems.TryKeyFor("keyboardBrightnessDc", "60", out key) && key == "keyboardBrightnessDc",
+                "replay: keyboard lighting maps to its own keys");
+            Check(ReplayItems.IsReplayableValue("keyboardLedsEnabled", "false")
+                && ReplayItems.IsReplayableValue("keyboardColor", "00FF00")
+                && ReplayItems.IsReplayableValue("keyboardBrightnessAc", "40")
+                && ReplayItems.IsReplayableValue("keyboardBrightnessDc", "60")
+                && !ReplayItems.IsReplayableValue("keyboardLedsEnabled", "maybe")
+                && !ReplayItems.IsReplayableValue("keyboardColor", "00ff00")
+                && !ReplayItems.IsReplayableValue("keyboardBrightnessAc", "101"),
+                "replay: keyboard lighting values must be canonical");
+            Check(ReplayItems.Order.Length == 14, "replay: the fixed order holds fourteen items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -560,11 +625,15 @@ namespace NUCFix.Core
                 "whisperFps", "45",
                 "keyWinLock", "true",
                 "keyFnLock", "false",
-                "displayMode", "Video");
+                "displayMode", "Video",
+                "keyboardLedsEnabled", "true",
+                "keyboardColor", "00FF00",
+                "keyboardBrightnessAc", "40",
+                "keyboardBrightnessDc", "60");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 10,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 14,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -584,16 +653,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 10
+                && Convert.ToInt32(status["done"]) == 14
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 10
+                && Convert.ToInt32(status["attempts"]) == 14
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 10,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 14,
                 "replay: a process runs one round");
         }
 
@@ -719,6 +788,61 @@ namespace NUCFix.Core
                 "replay: a load error stays observable");
         }
 
+        private static void ReplayKeyboardLightingGating()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            ReplayController off = new ReplayController(ReplayState(
+                "keyboardLedsEnabled", "false",
+                "keyboardColor", "00FF00",
+                "keyboardBrightnessAc", "40",
+                "keyboardBrightnessDc", "60"),
+                "", delegate { return now; }, null);
+
+            Dictionary<string, object> status = off.Status();
+            Check(Convert.ToInt32(status["total"]) == 4 && Convert.ToInt32(status["done"]) == 3
+                && Convert.ToInt32(status["pending"]) == 1,
+                "replay: an off switch skips color and both brightness items");
+
+            ReplayItem switchItem = off.Tick(now, true, true, false);
+            Check(switchItem != null && switchItem.Key == "keyboardLedsEnabled",
+                "replay: the off switch is the only lighting item that runs");
+            off.Complete(switchItem, true, "");
+            status = off.Status();
+            Check((string)status["state"] == "complete" && Convert.ToInt32(status["done"]) == 4
+                && Convert.ToInt32(status["attempts"]) == 1,
+                "replay: an off switch completes without touching lighting values");
+
+            ReplayController missing = new ReplayController(ReplayState(
+                "keyboardColor", "00FF00",
+                "keyboardBrightnessAc", "40",
+                "keyboardBrightnessDc", "60"),
+                "", delegate { return now; }, null);
+            Check(missing.Tick(now, true, true, false) == null,
+                "replay: without a saved switch no lighting item runs");
+            status = missing.Status();
+            Check((string)status["state"] == "complete" && Convert.ToInt32(status["done"]) == 3
+                && Convert.ToInt32(status["attempts"]) == 0,
+                "replay: missing switch values are skipped, never defaulted to on");
+
+            ReplayController on = new ReplayController(ReplayState(
+                "keyboardLedsEnabled", "true",
+                "keyboardColor", "00FF00",
+                "keyboardBrightnessAc", "40",
+                "keyboardBrightnessDc", "60"),
+                "", delegate { return now; }, null);
+            string[] expected = { "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc" };
+            bool orderOk = true;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                ReplayItem item = on.Tick(now, true, true, false);
+                if (item == null || item.Key != expected[i]) orderOk = false;
+                if (item != null) on.Complete(item, true, "");
+            }
+            Check(orderOk && (string)on.Status()["state"] == "complete"
+                && Convert.ToInt32(on.Status()["done"]) == 4,
+                "replay: an on switch replays switch, color and both brightness sides");
+        }
+
         private static DesiredState ReplayState(params string[] keysAndValues)
         {
             DesiredState state = new DesiredState();
@@ -796,6 +920,14 @@ namespace NUCFix.Core
                 "snapshot: passive cooling is unknown before a successful field read");
             Check(!(bool)cache.Build()["auroraEnabledKnown"],
                 "snapshot: aurora is unknown before a successful field read");
+            Check(!(bool)cache.Build()["keyboardLedsEnabledKnown"]
+                && (string)cache.Build()["keyboardColor"] == ""
+                && !(bool)cache.Build()["keyboardColorKnown"]
+                && !(bool)cache.Build()["keyboardBrightnessKnown"]
+                && !(bool)cache.Build()["keyboardEffectKnown"],
+                "snapshot: keyboard lighting starts unknown");
+            Check(cache.Build().ContainsKey("powerPluggedIn") && cache.Build().ContainsKey("powerKnown"),
+                "snapshot: AC line status is exposed without a device read");
 
             Dictionary<string, object> restore = cache.Build()["restore"] as Dictionary<string, object>;
             Check(restore != null && (string)restore["state"] == "none"
@@ -972,6 +1104,59 @@ namespace NUCFix.Core
             snap = cache.Build();
             Check((bool)snap["displayModeKnown"] && (string)snap["displayMode"] == "Reading",
                 "snapshot: a display mode read confirms the current type");
+        }
+
+        private static void KeyboardLightingStateCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> snap = cache.Build();
+            Check(!(bool)snap["keyboardLedsEnabled"] && !(bool)snap["keyboardLedsEnabledKnown"]
+                && !(bool)snap["keyboardColorKnown"] && !(bool)snap["keyboardBrightnessKnown"]
+                && !(bool)snap["keyboardEffectKnown"],
+                "snapshot: keyboard lighting starts off and unknown");
+
+            KeyboardLedProfile profile = new KeyboardLedProfile();
+            profile.Effect = RGBKeyboardEffect.Monocolor;
+            profile.ColorLength = 1;
+            profile.Color = new RGB[] { new RGB { R = 0x11, G = 0x22, B = 0x33 } };
+            profile.KeyColor = new RGB[0];
+            profile.Brightness_AC = 40;
+            profile.Brightness_DC = 60;
+            cache.SetKeyboardProfile(profile);
+
+            snap = cache.Build();
+            Check((string)snap["keyboardColor"] == "112233" && (bool)snap["keyboardColorKnown"]
+                && (string)snap["keyboardEffect"] == "Monocolor" && (bool)snap["keyboardEffectKnown"]
+                && (int)snap["keyboardBrightnessAc"] == 40 && (int)snap["keyboardBrightnessDc"] == 60
+                && (bool)snap["keyboardBrightnessKnown"],
+                "snapshot: a profile read confirms color, effect and both brightness sides");
+
+            cache.SetKeyboardBrightness(10, 20);
+            snap = cache.Build();
+            Check((int)snap["keyboardBrightnessAc"] == 10 && (int)snap["keyboardBrightnessDc"] == 20,
+                "snapshot: a brightness readback replaces both sides");
+
+            cache.SetKeyboardLedsEnabled(false);
+            snap = cache.Build();
+            Check(!(bool)snap["keyboardLedsEnabled"] && (bool)snap["keyboardLedsEnabledKnown"],
+                "snapshot: the vendor power switch is observable");
+
+            KeyboardLedProfile noColor = new KeyboardLedProfile();
+            noColor.Effect = RGBKeyboardEffect.UserMode;
+            noColor.Color = new RGB[0];
+            noColor.Brightness_AC = 5;
+            noColor.Brightness_DC = 6;
+            cache.SetKeyboardProfile(noColor);
+            snap = cache.Build();
+            Check(!(bool)snap["keyboardColorKnown"] && (bool)snap["keyboardEffectKnown"]
+                && (string)snap["keyboardEffect"] == "UserMode",
+                "snapshot: a profile without a single color leaves the color unknown");
+
+            cache.SetConnected(false, 0);
+            snap = cache.Build();
+            Check((bool)snap["keyboardLedsEnabledKnown"] && !(bool)snap["keyboardLedsEnabled"]
+                && (bool)snap["keyboardBrightnessKnown"],
+                "snapshot: disconnect preserves keyboard lighting known flags");
         }
 
         private static void EngineLifecycle()

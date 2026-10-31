@@ -33,6 +33,15 @@ namespace NUCFix.Core
         private bool _keyFnLockKnown;
         private string _displayMode = "Unknown";
         private bool _displayModeKnown;
+        private bool _keyboardLedsEnabled;
+        private bool _keyboardLedsEnabledKnown;
+        private string _keyboardColor = "";
+        private bool _keyboardColorKnown;
+        private int _keyboardBrightnessAc = -1;
+        private int _keyboardBrightnessDc = -1;
+        private bool _keyboardBrightnessKnown;
+        private string _keyboardEffect = "Unknown";
+        private bool _keyboardEffectKnown;
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
@@ -347,6 +356,53 @@ namespace NUCFix.Core
             return copy;
         }
 
+        public void SetKeyboardLedsEnabled(bool enabled)
+        {
+            lock (_gate)
+            {
+                _keyboardLedsEnabled = enabled;
+                _keyboardLedsEnabledKnown = true;
+                MarkRead();
+            }
+        }
+
+        // A successful profile read is the authoritative source for effect, color and both
+        // brightness sides; a profile without colors leaves the color unknown.
+        public void SetKeyboardProfile(KeyboardLedProfile profile)
+        {
+            if (profile == null) return;
+            lock (_gate)
+            {
+                _keyboardEffect = profile.Effect.ToString();
+                _keyboardEffectKnown = true;
+                if (profile.Color != null && profile.Color.Length > 0)
+                {
+                    _keyboardColor = KeyboardLighting.FormatColor(profile.Color[0]);
+                    _keyboardColorKnown = true;
+                }
+                else
+                {
+                    _keyboardColor = "";
+                    _keyboardColorKnown = false;
+                }
+                _keyboardBrightnessAc = profile.Brightness_AC;
+                _keyboardBrightnessDc = profile.Brightness_DC;
+                _keyboardBrightnessKnown = true;
+                MarkRead();
+            }
+        }
+
+        public void SetKeyboardBrightness(int ac, int dc)
+        {
+            lock (_gate)
+            {
+                _keyboardBrightnessAc = ac;
+                _keyboardBrightnessDc = dc;
+                _keyboardBrightnessKnown = true;
+                MarkRead();
+            }
+        }
+
         // Only a confirmed write becomes desired state; every terminal attempt is observable
         // through lastWrite, including mismatches and timeouts.
         public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
@@ -403,6 +459,9 @@ namespace NUCFix.Core
 
         public Dictionary<string, object> Build()
         {
+            bool powerPluggedIn;
+            bool powerKnown = PowerState.TryIsPluggedIn(out powerPluggedIn);
+
             lock (_gate)
             {
                 Dictionary<string, object> snap = new Dictionary<string, object>();
@@ -434,6 +493,17 @@ namespace NUCFix.Core
                 snap["displayMode"] = _displayMode;
                 snap["displayModeKnown"] = _displayModeKnown;
                 snap["displayModes"] = CopyDisplayModes(_displayModes);
+                snap["keyboardLedsEnabled"] = _keyboardLedsEnabled;
+                snap["keyboardLedsEnabledKnown"] = _keyboardLedsEnabledKnown;
+                snap["keyboardColor"] = _keyboardColor;
+                snap["keyboardColorKnown"] = _keyboardColorKnown;
+                snap["keyboardBrightnessAc"] = _keyboardBrightnessAc;
+                snap["keyboardBrightnessDc"] = _keyboardBrightnessDc;
+                snap["keyboardBrightnessKnown"] = _keyboardBrightnessKnown;
+                snap["keyboardEffect"] = _keyboardEffect;
+                snap["keyboardEffectKnown"] = _keyboardEffectKnown;
+                snap["powerPluggedIn"] = powerPluggedIn;
+                snap["powerKnown"] = powerKnown;
                 snap["batteryCharge"] = _batteryCharge;
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;

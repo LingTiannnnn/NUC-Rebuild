@@ -13,3 +13,8 @@
 | P5.2-fix | e2e | 05d3002 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate e2e |
 | P5.2-fix | p3 | 05d3002 | RESULT: PASS | 78 | 0 | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate p3 |
 | P5.2-fix | p4 | 05d3002 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate p4 |
+| P5.3 | p3 | 20a67c3 | RESULT: FAIL (4) | 23 | 4 | restore failed: set keyboardColor=FF7300 failed: exit=1 response={"ok":false,"item":"keyboardColor","requested":"FF73...; exception: performance restore failed; restore failed: set keyboardColor=FF7300 failed: exit=1 response={"ok":false,"item":"keyboardColor","requested":"FF73...; performance restore failed in finally | tools/gate/launch.ps1 -Phase P5.3 -Gate p3 |
+| P5.3 | p3 | 20a67c3 | RESULT: PASS | 88 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p3 |
+| P5.3 | p4 | 20a67c3 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p4 |
+| P5.3 | p3 | 20a67c3 | RESULT: PASS | 88 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p3 |
+| P5.3 | p4 | 20a67c3 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p4 |
