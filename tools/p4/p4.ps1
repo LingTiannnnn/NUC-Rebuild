@@ -146,8 +146,8 @@ function Set-Nss([string]$manifestPath) {
     $expected = Get-NssExpected $manifestPath
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $approvedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
-    New-Item -Path $runKey -Force | Out-Null
-    New-Item -Path $approvedKey -Force | Out-Null
+    if (-not (Test-Path $runKey)) { New-Item -Path $runKey | Out-Null }
+    if (-not (Test-Path $approvedKey)) { New-Item -Path $approvedKey | Out-Null }
     if ($expected.RunPresent) {
         Set-ItemProperty -Path $runKey -Name 'NssStartupGuard' -Value $expected.RunValue -Type String -Force
     } else {
