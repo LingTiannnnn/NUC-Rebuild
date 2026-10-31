@@ -45,9 +45,9 @@ namespace NUCFix.Installer
                                 throw new InvalidOperationException("ui did not stay on the control page");
                             if (GetInt(state, "tiles") != 6)
                                 throw new InvalidOperationException("ui tile count is not 6");
-                            if (GetInt(state, "catalogItems") != 22 || GetInt(state, "catalogTakenOver") != 8)
-                                throw new InvalidOperationException("ui catalog is not 22/8");
-                            return "phase=watching tiles=6 catalog=22/8";
+                            if (GetInt(state, "catalogItems") != 23 || GetInt(state, "catalogTakenOver") != 11)
+                                throw new InvalidOperationException("ui catalog is not 23/11");
+                            return "phase=watching tiles=6 catalog=23/11";
                         }
                         last = "phase=" + phase + " connected=" + connected;
                     }
