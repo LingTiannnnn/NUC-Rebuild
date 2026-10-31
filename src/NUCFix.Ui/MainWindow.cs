@@ -1092,6 +1092,16 @@ namespace NUCFix.Ui
                 state["keyWinLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLockKnown");
                 state["keyFnLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLock");
                 state["keyFnLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLockKnown");
+                state["displayMode"] = _snapshot != null ? UiState.GetString(_snapshot, "displayMode") : "";
+                state["displayModeKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeKnown");
+                object displayModesValue;
+                int displayModeCount = 0;
+                if (_snapshot != null && _snapshot.TryGetValue("displayModes", out displayModesValue))
+                {
+                    System.Collections.IList displayModeList = displayModesValue as System.Collections.IList;
+                    if (displayModeList != null) displayModeCount = displayModeList.Count;
+                }
+                state["displayModeCount"] = displayModeCount;
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;

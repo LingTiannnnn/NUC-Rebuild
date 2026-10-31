@@ -258,6 +258,7 @@ namespace NUCFix.Ui
             CatalogStateTest(report, ref failures);
             SettingsPageTest(report, ref failures);
             ShortcutsPageTest(report, ref failures);
+            DisplayPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
             SetOnceTest(report, ref failures);
             NavigationTest(report, ref failures);
@@ -810,6 +811,7 @@ namespace NUCFix.Ui
                 UiState.ItemText("batteryChargeLimit") == "自定义充电上限" &&
                 UiState.ItemText("keyWinLock") == "Windows 键锁定" &&
                 UiState.ItemText("keyFnLock") == "Fn 锁定" &&
+                UiState.ItemText("displayMode") == "显示模式" &&
                 UiState.ItemText("fanTable") == "fanTable",
                 "messages: item names are stable");
             Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "均衡" &&
@@ -821,7 +823,8 @@ namespace NUCFix.Ui
                 UiState.ItemValueText("batteryMode", "BestBattery") == "65%" &&
                 UiState.ItemValueText("batteryChargeLimit", "80") == "80%" &&
                 UiState.ItemValueText("keyWinLock", "true") == "开" &&
-                UiState.ItemValueText("keyFnLock", "false") == "关",
+                UiState.ItemValueText("keyFnLock", "false") == "关" &&
+                UiState.ItemValueText("displayMode", "Video") == "视频",
                 "messages: item values reuse the display names");
             Check(report, ref failures, UiState.WriteErrorText("readback mismatch") == "回读不一致" &&
                 UiState.WriteErrorText("readback timeout") == "回读超时" &&
@@ -830,7 +833,9 @@ namespace NUCFix.Ui
                 UiState.WriteErrorText("write timeout") == "写入超时" &&
                 UiState.WriteErrorText("unknown item: fanTable") == "未知项目（fanTable）" &&
                 UiState.WriteErrorText("invalid value: 9") == "无效值（9）" &&
-                UiState.WriteErrorText("KeyStateNotFoundException") == "设备未报告该按键状态",
+                UiState.WriteErrorText("KeyStateNotFoundException") == "设备未报告该按键状态" &&
+                UiState.WriteErrorText("DisplayModeNotFoundException") == "设备未提供该显示模式" &&
+                UiState.WriteErrorText("TimeoutException") == "设备服务响应超时",
                 "messages: write errors are localized");
         }
 
@@ -1201,6 +1206,83 @@ namespace NUCFix.Ui
                 "shortcuts: key lock values canonicalize as booleans");
         }
 
+        private static void DisplayPageTest(StringBuilder report, ref int failures)
+        {
+            List<CatalogItem> items = new List<CatalogItem>();
+            items.Add(new CatalogItem("display", "displayMode", "DisplaySettings", true));
+            items.Add(new CatalogItem("display", "displaySettings", "DisplaySettings", false));
+
+            HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
+            features.Add("DisplaySettings");
+
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["displayMode"] = "Video";
+            snapshot["displayModeKnown"] = true;
+            List<object> modes = new List<object>();
+            for (int i = 0; i < ControlSpec.DisplayModeNames.Length; i++)
+            {
+                modes.Add(DisplayModeEntry(i + 1, ControlSpec.DisplayModeNames[i]));
+            }
+            snapshot["displayModes"] = modes;
+
+            Check(report, ref failures, items[0].Id == "displayMode" &&
+                items[0].Feature == "DisplaySettings" && items[0].TakenOver &&
+                items[1].Id == "displaySettings" && items[1].Feature == "DisplaySettings" &&
+                !items[1].TakenOver && features.Contains("DisplaySettings"),
+                "display: the directory takes over the mode item only");
+
+            SettingsPage page = new SettingsPage();
+            page.Show("display", "显示设置", "五个已保存显示模式", items, snapshot, features, true);
+            Check(report, ref failures, page.CurrentGroup == "display" && page.RowCount == 1 &&
+                page.RowState(0) == "ready" && page.RowCurrent(0) == "当前：视频" &&
+                page.RowLabel(0) == "显示模式",
+                "display: the saved mode row renders its live value");
+
+            Check(report, ref failures, page.SelectValue("displayMode", "Standard") &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "displayMode" &&
+                page.PendingChanges()[0].Value == "Standard" &&
+                page.ApplyButton.IsEnabled,
+                "display: a mode change is staged and enables apply");
+
+            Dictionary<string, object> unread = Snapshot(true, true, "");
+            SettingsPage unreadPage = new SettingsPage();
+            unreadPage.Show("display", "显示设置", "", items, unread, features, true);
+            Check(report, ref failures, unreadPage.RowCount == 1 && unreadPage.RowState(0) == "unknown" &&
+                !unreadPage.RowEnabled(0) && !unreadPage.SelectValue("displayMode", "Standard") &&
+                unreadPage.PendingChanges().Count == 0,
+                "display: an unread mode stays unknown and read-only");
+
+            HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
+            SettingsPage unsupported = new SettingsPage();
+            unsupported.Show("display", "显示设置", "", items, snapshot, noFeatures, true);
+            Check(report, ref failures, unsupported.RowCount == 1 && unsupported.RowState(0) == "unsupported" &&
+                !unsupported.RowEnabled(0) && !unsupported.SelectValue("displayMode", "Standard") &&
+                unsupported.PendingChanges().Count == 0,
+                "display: a missing display feature is unsupported and read-only");
+
+            Check(report, ref failures, ControlSpec.CanonicalValue("displayMode", "Reading") == "Reading" &&
+                ControlSpec.CanonicalValue("displayMode", "video") == null &&
+                ControlSpec.CanonicalValue("displayMode", "Standard ") == null &&
+                ControlSpec.CanonicalValue("displayMode", "Unknown") == null,
+                "display: mode values canonicalize as exact names");
+        }
+
+        private static Dictionary<string, object> DisplayModeEntry(int index, string type)
+        {
+            Dictionary<string, object> mode = new Dictionary<string, object>();
+            mode["index"] = index;
+            mode["type"] = type;
+            mode["brightnessAc"] = 50;
+            mode["brightnessDc"] = 40;
+            mode["contrast"] = 60;
+            mode["colorTemp"] = 6500;
+            mode["red"] = 100;
+            mode["green"] = 100;
+            mode["blue"] = 100;
+            return mode;
+        }
+
         private static void ProfileConfigPageTest(StringBuilder report, ref int failures)
         {
             ProfileConfigPage page = new ProfileConfigPage();
@@ -1304,6 +1386,13 @@ namespace NUCFix.Ui
                 snapshot["keyWinLockKnown"] = true;
                 snapshot["keyFnLock"] = false;
                 snapshot["keyFnLockKnown"] = true;
+                snapshot["displayMode"] = "Video";
+                snapshot["displayModeKnown"] = true;
+                List<object> displayModes = new List<object>();
+                displayModes.Add(DisplayModeEntry(1, "Video"));
+                displayModes.Add(DisplayModeEntry(2, "Reading"));
+                displayModes.Add(DisplayModeEntry(3, "Standard"));
+                snapshot["displayModes"] = displayModes;
                 Dictionary<string, object> fan = new Dictionary<string, object>();
                 fan["ageMs"] = 1200;
                 fan["fields"] = new Dictionary<string, object> { { "fan0", "2400" } };
@@ -1320,6 +1409,10 @@ namespace NUCFix.Ui
                     !UiState.GetBool(dump, "keyFnLock") &&
                     UiState.GetBool(dump, "keyFnLockKnown"),
                     "navigation: key lock snapshot fields are dumped");
+                Check(report, ref failures, UiState.GetString(dump, "displayMode") == "Video" &&
+                    UiState.GetBool(dump, "displayModeKnown") &&
+                    UiState.GetInt(dump, "displayModeCount") == 3,
+                    "navigation: display mode snapshot fields are dumped");
 
                 CallWindow(window, "BackToControl");
                 dump = ReadDump(dumpPath);

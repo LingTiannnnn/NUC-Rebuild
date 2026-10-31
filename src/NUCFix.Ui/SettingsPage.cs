@@ -30,6 +30,8 @@ namespace NUCFix.Ui
             Labeler = labeler;
         }
 
+        public static readonly string[] DisplayModeNames = { "Standard", "Gaming", "Video", "Reading", "Custom" };
+
         public static readonly ControlSpec[] All = new ControlSpec[]
         {
             new ControlSpec("benchmarkMode", "performance", "基准模式",
@@ -49,7 +51,9 @@ namespace NUCFix.Ui
             new ControlSpec("keyWinLock", "shortcuts", "Windows 键锁定",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyFnLock", "shortcuts", "Fn 锁定",
-                new string[] { "false", "true" }, BoolLabel)
+                new string[] { "false", "true" }, BoolLabel),
+            new ControlSpec("displayMode", "display", "显示模式",
+                DisplayModeNames, UiState.DisplayModeText)
         };
 
         public static ControlSpec Find(string item)
@@ -59,6 +63,16 @@ namespace NUCFix.Ui
                 if (All[i].Item == item) return All[i];
             }
             return null;
+        }
+
+        public static bool IsDisplayModeName(string value)
+        {
+            if (value == null) return false;
+            for (int i = 0; i < DisplayModeNames.Length; i++)
+            {
+                if (DisplayModeNames[i] == value) return true;
+            }
+            return false;
         }
 
         public static string CanonicalValue(string item, string value)
@@ -344,6 +358,10 @@ namespace NUCFix.Ui
             {
                 AddStaged(changes, "keyWinLock");
                 AddStaged(changes, "keyFnLock");
+            }
+            else if (CurrentGroup == "display")
+            {
+                AddStaged(changes, "displayMode");
             }
 
             return changes;
@@ -646,9 +664,10 @@ namespace NUCFix.Ui
         {
             row.Options.Children.Clear();
             string selected = row.Staged.Length > 0 ? row.Staged : row.Live;
-            for (int i = 0; i < row.Spec.Values.Length; i++)
+            string[] values = row.Spec.Item == "displayMode" ? AvailableDisplayModes() : row.Spec.Values;
+            for (int i = 0; i < values.Length; i++)
             {
-                string value = row.Spec.Values[i];
+                string value = values[i];
                 string item = row.Spec.Item;
                 bool isSelected = value == selected;
                 Button option = isSelected
@@ -674,6 +693,31 @@ namespace NUCFix.Ui
                 AutomationProperties.SetAutomationId(config, "Setting.profile.Config");
                 row.Options.Children.Add(config);
             }
+        }
+
+        // Saved modes are the source of the buttons; the full whitelist is only a fallback.
+        private string[] AvailableDisplayModes()
+        {
+            List<string> modes = new List<string>();
+            if (_snapshot != null)
+            {
+                object value;
+                if (_snapshot.TryGetValue("displayModes", out value))
+                {
+                    System.Collections.IList list = value as System.Collections.IList;
+                    if (list != null)
+                    {
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            Dictionary<string, object> mode = list[i] as Dictionary<string, object>;
+                            if (mode == null) continue;
+                            string type = UiState.GetString(mode, "type");
+                            if (ControlSpec.IsDisplayModeName(type)) modes.Add(type);
+                        }
+                    }
+                }
+            }
+            return modes.Count > 0 ? modes.ToArray() : ControlSpec.DisplayModeNames;
         }
 
         private void UpdateStatus()
@@ -833,6 +877,12 @@ namespace NUCFix.Ui
                 if (level < 0) return false;
                 value = level.ToString();
                 return true;
+            }
+            if (spec.Item == "displayMode")
+            {
+                if (!UiState.GetBool(snapshot, "displayModeKnown")) return false;
+                value = UiState.GetString(snapshot, "displayMode");
+                return !string.IsNullOrEmpty(value) && spec.Labeler(value) != "—";
             }
             if (spec.Item == "profile") value = UiState.GetString(snapshot, "profile");
             else if (spec.Item == "whisperMode") value = UiState.GetString(snapshot, "whisperMode");

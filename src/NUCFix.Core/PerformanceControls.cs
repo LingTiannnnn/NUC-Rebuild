@@ -22,6 +22,10 @@ namespace NUCFix.Core
     // confirm a key lock. The UI maps this type name to a localized message.
     internal sealed class KeyStateNotFoundException : Exception { }
 
+    // The vendor service stores display modes by index; a mode the catalog does not know
+    // cannot be selected. The UI maps this type name to a localized message.
+    internal sealed class DisplayModeNotFoundException : Exception { }
+
     // The only write surface reachable from the pipe: item name -> one setter and one getter.
     // Anything outside this catalog is rejected before the queue, so the UI cannot name an
     // arbitrary WCF operation. The order matches the capability catalog group order.
@@ -30,7 +34,14 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyWinLock", "keyFnLock", "batteryMode", "batteryChargeLimit"
+            "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit"
+        };
+
+        // Display mode types are matched by enum name in both directions so the pipe payload
+        // stays readable and never depends on the vendor's numeric indices.
+        public static readonly string[] DisplayModeNames =
+        {
+            "Standard", "Gaming", "Video", "Reading", "Custom"
         };
 
         public static bool TryCanonicalize(string item, object raw, out string canonical, out string error)
@@ -122,6 +133,26 @@ namespace NUCFix.Core
             return false;
         }
 
+        public static bool IsDisplayModeName(string name)
+        {
+            for (int i = 0; i < DisplayModeNames.Length; i++)
+            {
+                if (DisplayModeNames[i] == name) return true;
+            }
+            return false;
+        }
+
+        public static bool TryParseDisplayMode(string name, out DisplayModeType type)
+        {
+            type = DisplayModeType.Standard;
+            if (name == "Standard") { type = DisplayModeType.Standard; return true; }
+            if (name == "Gaming") { type = DisplayModeType.Gaming; return true; }
+            if (name == "Video") { type = DisplayModeType.Video; return true; }
+            if (name == "Reading") { type = DisplayModeType.Reading; return true; }
+            if (name == "Custom") { type = DisplayModeType.Custom; return true; }
+            return false;
+        }
+
         public static bool IsBoolItem(string item)
         {
             return item == "benchmarkMode" || item == "passiveCooling" || IsKeyLockItem(item);
@@ -151,6 +182,24 @@ namespace NUCFix.Core
         {
             // Key locks are independent of the performance profile; no exclusivity applies.
             if (IsKeyLockItem(item)) return "";
+
+            if (item == "displayMode")
+            {
+                // The vendor service addresses modes by index, so only a saved mode can be
+                // selected; the type name is matched against the current saved list.
+                DisplayModeType target;
+                if (!TryParseDisplayMode(canonical, out target)) return "display mode not found";
+
+                List<DisplayMode> modes = client.ReadDisplayModes();
+                if (modes != null)
+                {
+                    foreach (DisplayMode mode in modes)
+                    {
+                        if (mode != null && mode.Type == target) return "";
+                    }
+                }
+                return "display mode not found";
+            }
 
             if (item == "batteryChargeLimit")
             {
@@ -236,6 +285,12 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "displayMode")
+            {
+                client.SetDisplayModeType(canonical);
+                return;
+            }
+
             if (item == "batteryMode")
             {
                 client.SetBatteryMode(ParseBattery(canonical));
@@ -269,6 +324,8 @@ namespace NUCFix.Core
             if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "true" : "false";
             if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
 
+            if (item == "displayMode") return client.ReadDisplayMode();
+
             if (item == "batteryMode") return client.ReadBatteryMode().ToString();
             return client.ReadBatteryCharge().ToString(CultureInfo.InvariantCulture);
         }
@@ -290,6 +347,11 @@ namespace NUCFix.Core
             if (item == "whisperMode")
             {
                 return name == "Off" || name == "Quieter" || name == "Quiet" || name == "Balanced";
+            }
+
+            if (item == "displayMode")
+            {
+                return IsDisplayModeName(name);
             }
 
             return name == "AcMode" || name == "Custom" || name == "BestBattery";

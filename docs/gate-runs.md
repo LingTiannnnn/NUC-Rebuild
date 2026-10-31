@@ -6,3 +6,5 @@
 |---|---|---|---|---|---|---|---|
 | P4 | p4 | a76a086 | RESULT: PASS | 36 | 0 | - | tools/gate/launch.ps1 -Phase P4 -Gate p4 |
 | P5.1 | p3 | bc45ef0 | RESULT: PASS | 77 | 0 | - | tools/gate/launch.ps1 -Phase P5.1 -Gate p3 |
+| P5.2 | p3 | f60c199 | RESULT: PASS | 78 | 0 | - | tools/gate/launch.ps1 -Phase P5.2 -Gate p3 |
+| P4 | p4 | 05f7c6e | RESULT: FAIL (3) | 21 | 3 | native startup install returned 1; full install failed: exit 1; exception: full install failed | tools/gate/launch.ps1 -Phase P4 -Gate p4 |

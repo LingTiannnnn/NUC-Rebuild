@@ -87,6 +87,7 @@ build.cmd               csc 构建入口
 | P4 安装 / 卸载 | 事务化 | 状态机安装器 | 每个阶段注入故障都能自动还原；卸载后哈希、服务配置、启动项全部回到基线；p4 73 项全 PASS |
 | P5 功能替换 | 逐功能接管 | 风扇曲线、LED、电源策略等模块 | 每项真机验证通过才上线；接管只把对应格子由占位转为可用，不改一级页版式；未接管格子显式标注不可用 |
 | P5.1 快捷开关 | 接管 Windows 键与 Fn 锁定，建立 P5 的取证与回放模板 | 两项白名单写命令、键状态缓存、1 秒同键间隔、期望状态文件与回放、快捷开关设置页 | 两项经真机写入/回读/还原；同键快速回写被间隔保护；状态文件与启动回放可见；p3 77 项全 PASS |
+| P5.2 显示模式 | 接管已保存显示模式的选择，建立回调式回读模板 | `displayMode` 白名单写命令、5 个保存模式、回调回读、期望状态与回放、显示页 | 模式写入/回调回读/还原一致；状态文件与回放可见；一级页 4 ready/2 pending、目录 23/11；p3 78 项全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -489,6 +490,26 @@ P5 的首个切片只接管快捷开关组里的两个键锁，先把「取证 �
 - 启动回放的 `state3` 追加两键，杀服务后继续剩余项，最终 `done=total`。
 - 结束时两键回到门禁开始值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.2 显示模式
+
+P5 的第二个切片接管「显示」组里的已保存模式选择；亮度、对比度、色温、自定义颜色与模式编辑仍不接管。真机取证：`GetSavedDisplayModes` 返回 5 个模式（Standard/Gaming/Video/Reading/Custom，含亮度、对比度、色温与 RGB），当前为 Video；`SetDisplayMode(index)` 写入后 `DisplayModeCallback` 以 `Current=true` 回报新模式，Standard → Video 的写入与还原均成功。`UpdateDisplayMode`、`RecoverDisplayMode`、`EnableDisplay` 与 `EnableDisplayModeManagement` 不在本阶段范围。
+
+- **Core 写路径。** 白名单增加 `displayMode`（值 `Standard`/`Gaming`/`Video`/`Reading`/`Custom`），写入时从 `GetSavedDisplayModes` 按类型找到索引并调用 `SetDisplayMode`，设备没有该模式返回 `display mode not found`。回读调用 one-way 的 `GetCurrentDisplayMode`，等待 `DisplayModeCallback` 的 `Current=true` 回调（最多 2 秒），回调同时更新缓存；超时返回 `TimeoutException`，其余读取项仍可继续。`displayMode` 不参与基准互斥，也不受性能锁影响。
+- **目录。** 新增 `displayMode` 目录项（feature `DisplaySettings`，已接管），原 `displaySettings` 保留为未接管，表示亮度/对比度/自定义颜色/模式编辑仍未接管；目录变为 23 项/11 项已接管。显示组因 `displayMode` 受支持转为 `ready`，设置页只渲染「显示模式」一行，并显示「本组其余 1 项尚未接管」。
+- **快照与回放。** 快照增加 `displayMode`、`displayModeKnown` 与 `displayModes`（每项 `index`/`type`/`brightnessAc`/`brightnessDc`/`contrast`/`colorTemp`/`red`/`green`/`blue`）。confirmed 的 `displayMode` 进入 `desired` 与状态文件，回放顺序在 `keyFnLock` 之后追加；先读 live，相等跳过，否则走同一写入口。模式由厂商服务持久化，Core 回放用于把用户确认值带回；`displaySettings` 不进入文件。
+- **UI。** 显示页一行「显示模式」，选项由快照 `displayModes` 过滤，只显示本机实际保存的模式，标签为中文（标准/游戏/视频/阅读/自定义）；当前模式未知或列表缺失时行禁用。暂存后点「应用更改」写入，收到 confirmed 后以新快照为准。`displayMode` 不进入 `console-defaults.json`：默认文件仍为性能与电池的 10 项，恢复默认值不改显示模式。
+- **门禁。** Core 自检覆盖规范串、目录 23/11、缓存与回放映射；UI 自检覆盖显示页、选项过滤、未知状态与 dump 字段；p3 增加真实写入、回调回读、状态文件落盘、UI `--set-once`、一级页 4 ready/2 pending 与启动回放追加项断言；另以真实 UI 进入显示页并截图。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（188 项）；UI `--selftest` 全绿（187 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（78 项）：
+
+- 启动 Core 后 `displayModeKnown=true`，写入与当前不同的已保存模式后应答 `confirmed`、回调回读、快照 live 与 `desired` 一致。
+- confirmed `displayMode` 出现在状态文件；写回原模式后 live 与 `desired` 回到原值。
+- UI 经 `--set-once` 写入显示模式并回读；一级页 4 ready/2 pending、目录 23/11，显示页只显示本机 5 个模式。
+- 启动回放 `state3` 追加显示模式，杀服务后继续剩余项，最终 `done=total`。
+- 结束时显示模式回到门禁开始值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -643,3 +664,5 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P4 备份闭环修复完成：补丁落位（Patcher `patch`/`place`、安装器 `PatchVendor`）在目标为原厂字节时创建同目录 `<名>.bak`，受管备份按「基名 + 原厂哈希」被 verify/`--prune` 识别并豁免；`restore --degraded` 只消费受管 `.bak` 做点对点还原并返回退出码 4，正常 restore 复核不匹配时只对这些文件再尝试一次 `.bak`；安装器卸载/回滚在 T0 缺失或损坏时自动走降级路径并记录 `Degraded`；快照 manifest 增加 NSS 包身份块（`Installed`/`PackageFullName`/`Version`/`Publisher`/`PackageRoot`/`EntryPoint`/`Healthy`/`BinaryBackedUp=false`/`BackupScope`），`detect` 与预检输出包状态，restore/卸载报告 NSS 边界声明。`tools/e2e/e2e.ps1` 断言 `.bak` 创建、驱动存储不变、verify/prune 豁免与还原后清理。
 - P5.1 完成：白名单新增 `keyWinLock`、`keyFnLock`，键状态随 `refresh` 与 `KeyStateNotification` 写入快照（`keyWinLock`/`keyWinLockKnown`/`keyFnLock`/`keyFnLockKnown`）；同一 item 的两次 apply 间隔 1 秒，回读缺失返回 `KeyStateNotFoundException`；confirmed 键锁进入 `desired` 与状态文件，启动回放顺序在 `whisperFps` 之后追加两键。能力目录 22 项/10 项已接管，快捷键组转为可用；快捷开关设置页提供两行开关，默认值文件仍为性能与电池的 10 项。真机探针确认 WinKey 去抖约 800 ms、FnKey 无去抖、`keyNumPad` 在 KEY85 上写入不生效、`keyOSD` 无 getter，后两者未接管。Core 自检 172、UI 自检 180、p3 77 全 PASS。
 - P5.1 验收通过（`tools/p3/p3.ps1`，提权，77 项全 PASS）：键状态 known 后写入两键到相反值并回读确认；confirmed 键锁出现在状态文件；立即写回 `keyWinLock` 的调用耗时 962 ms，证明同键间隔生效；UI `--set-once` 写入 9 项并回读，一级页 3 ready/3 pending、目录 22/10；启动回放 `state3` 追加两键，杀服务后继续剩余项并以 9/9 完成；结束还原两键原值、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入快捷开关页并截图确认。
+- P5.2 完成：白名单新增 `displayMode`（Standard/Gaming/Video/Reading/Custom），写入按已保存模式的类型找到索引后调用 `SetDisplayMode`；回读走 one-way `GetCurrentDisplayMode` + `DisplayModeCallback(Current=true)`，最多 2 秒，回调同步更新缓存。快照增加 `displayMode`、`displayModeKnown` 与 `displayModes`（5 个保存模式的索引、类型、亮度、对比度、色温与 RGB）；confirmed 显示模式进入 `desired` 与状态文件，回放顺序在 `keyFnLock` 之后追加。目录新增 `displayMode` 已接管、`displaySettings` 保持未接管，目录 23 项/11 项，一级页 4 ready/2 pending；显示页只提供已保存模式选择，默认值文件仍为性能与电池的 10 项。Core 自检 188、UI 自检 187、p3 78 全 PASS。
+- P5.2 验收通过（`tools/p3/p3.ps1`，提权，78 项全 PASS）：`displayModeKnown=true` 后写入 Standard，应答 confirmed、回调回读、快照 live 与状态文件一致，随后还原 Video；UI `--set-once` 写入 10 项并回读，一级页 2 pending/4 ready、目录 23/11；启动回放 `state3` 追加显示模式，杀服务后继续剩余项并以 10/10 完成；结束显示模式回到 Video、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入显示页并截图确认五个模式与当前值。

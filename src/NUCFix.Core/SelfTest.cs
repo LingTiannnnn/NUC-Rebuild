@@ -38,6 +38,7 @@ namespace NUCFix.Core
             NullKeyWritesDoNotCoalesce();
             SnapshotLifecycle();
             KeyLockStateCache();
+            DisplayModeStateCache();
             EngineLifecycle();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
@@ -134,7 +135,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 10, "catalog: ten control items");
+            Check(PerformanceControls.KnownItems.Length == 11, "catalog: eleven control items");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -146,6 +147,18 @@ namespace NUCFix.Core
                 && canonical == "Quieter", "catalog: whisper mode canonical");
             Check(PerformanceControls.TryCanonicalize("batteryMode", "BestBattery", out canonical, out error)
                 && canonical == "BestBattery", "catalog: battery mode canonical");
+            for (int i = 0; i < PerformanceControls.DisplayModeNames.Length; i++)
+            {
+                string modeName = PerformanceControls.DisplayModeNames[i];
+                Check(PerformanceControls.TryCanonicalize("displayMode", modeName, out canonical, out error)
+                    && canonical == modeName, "catalog: display mode canonical " + modeName);
+            }
+            Check(!PerformanceControls.TryCanonicalize("displayMode", "video", out canonical, out error)
+                && error == "invalid value: video", "catalog: display mode case is exact");
+            Check(!PerformanceControls.TryCanonicalize("displayMode", "2", out canonical, out error)
+                && error == "invalid value: 2", "catalog: display mode rejects numeric strings");
+            Check(!PerformanceControls.TryCanonicalize("displayMode", "Cinema", out canonical, out error)
+                && error == "invalid value: Cinema", "catalog: display mode rejects unknown names");
             Check(PerformanceControls.TryCanonicalize("whisperFps", "45", out canonical, out error)
                 && canonical == "45", "catalog: whisper fps canonical");
             Check(PerformanceControls.TryCanonicalize("whisperFps", 60.0, out canonical, out error)
@@ -184,6 +197,7 @@ namespace NUCFix.Core
                 && error == "invalid value: maybe", "catalog: key fn lock rejects non-boolean text");
             Check(PerformanceControls.ApplyGapMs("keyWinLock") == 1000
                 && PerformanceControls.ApplyGapMs("keyFnLock") == 1000
+                && PerformanceControls.ApplyGapMs("displayMode") == 0
                 && PerformanceControls.ApplyGapMs("profile") == 0,
                 "catalog: key locks hold a one second apply gap");
 
@@ -229,8 +243,8 @@ namespace NUCFix.Core
                     }
                 }
             }
-            Check(itemCount == 22, "catalog: twenty-two entries are exposed");
-            Check(takenOver.Count == 10, "catalog: ten entries are taken over");
+            Check(itemCount == 23, "catalog: twenty-three entries are exposed");
+            Check(takenOver.Count == 11, "catalog: eleven entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems)
                 && string.Join(",", CapabilityCatalog.TakenOverItems) == string.Join(",", PerformanceControls.KnownItems),
                 "catalog: taken-over entries match the write whitelist");
@@ -381,17 +395,19 @@ namespace NUCFix.Core
                     "passiveCooling", "true",
                     "whisperMode", "Quiet",
                     "whisperFps", "45",
-                    "keyWinLock", "true");
+                    "keyWinLock", "true",
+                    "displayMode", "Video");
                 saved.Items["fanTable"] = "x";
                 Check(store.Save(saved, out error), "state: save succeeds");
                 Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
 
                 DesiredState loaded = store.Load(out error);
-                Check(error.Length == 0 && loaded.Items.Count == 6
+                Check(error.Length == 0 && loaded.Items.Count == 7
                     && loaded.Items["profile"] == "Balanced"
                     && loaded.Items["profileConfig.Balanced"] == "Balanced|2|1|2|1"
                     && loaded.Items["whisperFps"] == "45"
                     && loaded.Items["keyWinLock"] == "true"
+                    && loaded.Items["displayMode"] == "Video"
                     && !loaded.Items.ContainsKey("fanTable"),
                     "state: roundtrip keeps only replayable items");
 
@@ -468,6 +484,19 @@ namespace NUCFix.Core
                 && !ReplayItems.IsReplayableValue("keyFnLock", "1")
                 && !ReplayItems.IsReplayableValue("keyWinLock", "True"),
                 "replay: invalid key lock values are rejected");
+            Check(ReplayItems.TryKeyFor("displayMode", "Video", out key) && key == "displayMode",
+                "replay: the display mode maps to its own key");
+            Check(ReplayItems.Order.Length == 10, "replay: the fixed order holds ten items");
+            Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
+                && ReplayItems.IsReplayableValue("displayMode", "Gaming")
+                && ReplayItems.IsReplayableValue("displayMode", "Video")
+                && ReplayItems.IsReplayableValue("displayMode", "Reading")
+                && ReplayItems.IsReplayableValue("displayMode", "Custom"),
+                "replay: every display mode name is replayable");
+            Check(!ReplayItems.IsReplayableValue("displayMode", "video")
+                && !ReplayItems.IsReplayableValue("displayMode", "2")
+                && !ReplayItems.IsReplayableValue("displayMode", "Cinema"),
+                "replay: invalid display mode values are rejected");
             Check(!ReplayItems.TryKeyFor("fanTable", "x", out key),
                 "replay: unknown items are rejected");
             Check(!ReplayItems.IsReplayableValue("profileConfig.Balanced", "Performance|1|1|1|1"),
@@ -488,11 +517,12 @@ namespace NUCFix.Core
                 "whisperMode", "Quiet",
                 "whisperFps", "45",
                 "keyWinLock", "true",
-                "keyFnLock", "false");
+                "keyFnLock", "false",
+                "displayMode", "Video");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 9,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 10,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -512,16 +542,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 9
+                && Convert.ToInt32(status["done"]) == 10
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 9
+                && Convert.ToInt32(status["attempts"]) == 10
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 9,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 10,
                 "replay: a process runs one round");
         }
 
@@ -858,6 +888,48 @@ namespace NUCFix.Core
             Check(!(bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
                 && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
                 "snapshot: a key notification only changes its own key");
+        }
+
+        private static void DisplayModeStateCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> snap = cache.Build();
+            List<Dictionary<string, object>> modes = snap["displayModes"] as List<Dictionary<string, object>>;
+            Check((string)snap["displayMode"] == "Unknown" && !(bool)snap["displayModeKnown"]
+                && modes != null && modes.Count == 0,
+                "snapshot: display mode starts unknown with no saved modes");
+
+            DisplayMode video = new DisplayMode();
+            video.Index = 1;
+            video.Type = DisplayModeType.Video;
+            video.BrightnessAC = 60;
+            video.BrightnessDC = 40;
+            video.Contrast = 50f;
+            video.ColorTemp = 6500;
+            video.Red = 100;
+            video.Green = 110;
+            video.Blue = 120;
+
+            DisplayMode reading = new DisplayMode();
+            reading.Index = 2;
+            reading.Type = DisplayModeType.Reading;
+
+            cache.SetDisplayModes(new List<DisplayMode> { video, reading });
+            snap = cache.Build();
+            modes = snap["displayModes"] as List<Dictionary<string, object>>;
+            Check(modes != null && modes.Count == 2
+                && (int)modes[0]["index"] == 1 && (string)modes[0]["type"] == "Video"
+                && (int)modes[0]["brightnessAc"] == 60 && (int)modes[0]["brightnessDc"] == 40
+                && (float)modes[0]["contrast"] == 50f && (int)modes[0]["colorTemp"] == 6500
+                && (int)modes[0]["red"] == 100 && (int)modes[0]["green"] == 110
+                && (int)modes[0]["blue"] == 120
+                && (int)modes[1]["index"] == 2 && (string)modes[1]["type"] == "Reading",
+                "snapshot: saved display modes keep their fields");
+
+            cache.SetDisplayMode(DisplayModeType.Reading);
+            snap = cache.Build();
+            Check((bool)snap["displayModeKnown"] && (string)snap["displayMode"] == "Reading",
+                "snapshot: a display mode read confirms the current type");
         }
 
         private static void EngineLifecycle()

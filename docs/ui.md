@@ -6,10 +6,11 @@
 
 ## 页面与导航
 
-- 一级页为 3×2 六格：性能、风扇、灯效、快捷开关、显示设置、电池。每格显示标题、态徽标、一行范围摘要与进入/查看。状态来自快照 `catalog` 与 `features`：`ready`（已接管）、`pending`（未接管）、`unsupported`（设备不支持）、`unknown`（目录未知）。本机当前为性能、快捷开关、电池三格 `ready`，风扇、灯效、显示三格 `pending`，不支持与未知均为 0。
-- 只有 `ready` 格进入设置页：性能页提供基准模式、性能配置、被动散热与 NVIDIA Whisper Mode；快捷开关页提供 Windows 键锁定与 Fn 锁定；电池页提供充电上限与自定义充电上限。其余三格进入同一个只读占位页，页面显示原因，不出现控件、不发写请求。
+- 一级页为 3×2 六格：性能、风扇、灯效、快捷开关、显示设置、电池。每格显示标题、态徽标、一行范围摘要与进入/查看。状态来自快照 `catalog` 与 `features`：`ready`（已接管）、`pending`（未接管）、`unsupported`（设备不支持）、`unknown`（目录未知）。本机当前为性能、快捷开关、显示设置、电池四格 `ready`，风扇、灯效两格 `pending`，不支持与未知均为 0。
+- 只有 `ready` 格进入设置页：性能页提供基准模式、性能配置、被动散热与 NVIDIA Whisper Mode；快捷开关页提供 Windows 键锁定与 Fn 锁定；显示设置页提供已保存显示模式选择；电池页提供充电上限与自定义充电上限。其余两格进入同一个只读占位页，页面显示原因，不出现控件、不发写请求。
 - 快捷开关页只展示已接管的两个键锁；数字键盘与 OSD 仍在目录中标记为未接管，页面显示「本组其余 2 项尚未接管」，不渲染控件。同一键在 Core 内两次写入至少间隔 1 秒。
-- 设置页采用暂存后应用：选项只改本地暂存，点「应用更改」才发送。性能页顺序为「关闭基准（如有）→ profile → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启基准（如有）」；profile 确认后等待 3 秒再写后续项。Whisper 风量写入后必须再写目标帧率，因为后端设置风量会把帧率重置为该档默认值。电池页顺序为「充电上限 → 自定义上限」（仅自定义档位）；快捷开关页顺序为「Windows 键锁定 → Fn 锁定」。
+- 显示设置页只展示「显示模式」一行，选项由快照 `displayModes` 过滤，只显示本机实际保存的模式，标签为中文（标准/游戏/视频/阅读/自定义）；页面显示「本组其余 1 项尚未接管」，亮度、对比度、色温和自定义颜色不渲染。当前模式未知或列表缺失时该行禁用。
+- 设置页采用暂存后应用：选项只改本地暂存，点「应用更改」才发送。性能页顺序为「关闭基准（如有）→ profile → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启基准（如有）」；profile 确认后等待 3 秒再写后续项。Whisper 风量写入后必须再写目标帧率，因为后端设置风量会把帧率重置为该档默认值。电池页顺序为「充电上限 → 自定义上限」（仅自定义档位）；快捷开关页顺序为「Windows 键锁定 → Fn 锁定」；显示设置页只有一项「显示模式」。
 - 性能页的「性能配置」行保留快捷档位选择，并带「配置 ›」进入三级页；三级页标题为「性能档位高级设置」，只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位，暂存后只写各档 `profileConfig`。三级页「返回性能」回到设置页。
 - 基准模式与其他性能项互斥：基准开启时，性能配置、档位选择、被动散热、Whisper 风量与帧率全部锁灰；Whisper 或被动散热开启时不能打开基准，相应行会显示原因。电池页不受基准模式影响。
 - 自定义充电上限只在「充电上限」为「自定义」时可用；切到 65%/100% 时该行锁灰、暂存值清除，且不向后端发送自定义上限。该行显示后端存档的自定义上限，不是当前 EC 生效阈值。
@@ -26,10 +27,11 @@
 - 自定义充电上限：70% / 80% / 90%。页面只提供三档；后端存档值不在三档内时只读显示，不自动改写。
 - Windows 键锁定：开/关。开启表示屏蔽 Windows 键；写入经 Core 的 `keyWinLock` 白名单回读确认。状态未知或设备不支持时行禁用。
 - Fn 锁定：开/关。写入经 Core 的 `keyFnLock` 白名单回读确认。同一键在 Core 内两次写入至少间隔 1 秒，避免厂商服务去抖丢弃第二次写。
+- 显示模式：从本机已保存的模式中选择一个；写入经 Core 的 `displayMode` 白名单，Core 调用 `SetDisplayMode` 并通过 `DisplayModeCallback` 的 `Current=true` 回调回读。页面不编辑亮度、对比度、色温或自定义颜色。
 
 ## 恢复默认值
 
-默认文件 `console-defaults.json`（构建时从 `config\console-defaults.json` 复制到 UI 输出目录）为版本 2，包含性能与电池的全部已接管项（键锁不在默认值范围内，恢复默认值不重置用户的键位偏好）：
+默认文件 `console-defaults.json`（构建时从 `config\console-defaults.json` 复制到 UI 输出目录）为版本 2，包含性能与电池的全部已接管项（键锁与显示模式不在默认值范围内，恢复默认值不重置用户的键位与显示偏好）：
 
 ```
 profileConfig Performance|1|1|1|1
@@ -63,8 +65,9 @@ src\NUCFix.Ui\bin\NUCFix.Ui.exe
 dump 保留原有 `lastReadUtc`、`lastRefreshOutcome`、`lastRefreshUtc`、`errorSource`、`refreshCount`、`requestError`、`firstMetricValue` 与监控页字段，并包含：
 
 - `page`（`control` / `monitor` / `settings` / `placeholder` / `profileConfig`）、`group`（当前分组键，否则空串）、`groupState`（当前分组的态）。
-- `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`：一级页计数与目录摘要；本机为 6/3/3/0/0、22/10。
+- `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`：一级页计数与目录摘要；本机为 6/2/4/0/0、23/11。
 - `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`：来自最新快照的键锁值与有效性，缺失时为 false。
+- `displayMode`、`displayModeKnown`、`displayModeCount`：来自最新快照的显示模式、有效性与已保存模式数量。
 - `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`：当前档位与配置表。
 - `profileConfigRows`、`profileConfigStaged`、`profileConfigLocked`：三级页行数、待应用项数与锁定状态。
 - `desired`、`lastWriteItem`、`lastWriteRequested`、`lastWriteObserved`、`lastWriteConfirmed`、`lastWriteError`、`lastWriteAtUtc`：来自最新快照的期望状态与写终态。
@@ -104,13 +107,14 @@ src\NUCFix.Ui\bin\NUCFix.Ui.exe --selftest staging\ui-selftest.txt
 tools\p3\launch.ps1     提权全流程：装补丁 → Core/UI 验收 → 还原
 ```
 
-`p3.ps1` 共 77 项验收：装补丁前校验仓库 baseline/manifest 哈希（`restore --dry-run --stop-service`，不写盘），并直接执行 Core 自检，要求退出码 0、输出含 `selftest: PASS` 且 PASS 数不少于 50（当前 172）。所有 Core 启动都带独立 `--state`，不读写生产状态文件。Core 连接后先停止旧控制台，执行新写项与互斥守卫：`profile`、`profileConfig`、Whisper 类型 + 帧率、Whisper/被动散热开启时拒绝基准、基准开启时拒绝 profile/被动散热/Whisper/性能配置、`batteryChargeLimit` 非自定义拒绝、`Custom` + 90% 写入、`AcMode` 只写模式并保留存档上限，随后按安全顺序恢复原值。键锁段写入 `keyWinLock`/`keyFnLock` 到相反值，断言应答、live 与状态文件；立即写回 `keyWinLock` 验证 1 秒同键间隔，再恢复 `keyFnLock`。UI `--set-once` 按兼容顺序写 9 项（`profileConfig`、`profile`、`benchmarkMode=false`、`whisperMode`、`whisperFps`、`batteryMode=Custom`、`batteryChargeLimit=90`、`keyWinLock`、`keyFnLock`），断言逐项结果、`desired`、live、profile 表、自定义上限与键锁；关闭 UI 后恢复。二进制还原重启服务后会再恢复一次原值并断言服务 PID 不变。启动回放段预置独立状态文件：Core 启动后 20 秒内不写、稳定 30 秒后应用并回读；第 10 秒与重连后第 10 秒各断开一次服务，计时重置且恢复前不写；回放中强杀服务后只继续剩余项且已完成项 attempts 不增加；`state3` 追加两个键锁并随回放应用；基准开启时每项尝试 3 次后整轮 `partial` 且不再重试；打开/关闭 UI 不重复恢复。UI 自检 180 项覆盖初始页脚、历史主行、未连接发送失败的终态/计数/时刻、消息日志与级别、目录三态、设置页暂存/顺序/基准锁/Whisper 依赖/自定义上限灰置与存档值记忆、快捷开关页两行键锁/暂存顺序/未知与不支持状态、键锁 dump 映射、性能档位高级设置页、启动恢复文案、默认值 v2 解析/确认/应用/失败、六格导航与隐藏页快照、set 请求体/id 路由/confirmed/mismatch/timeout/断连/单飞行/迟到应答、dump 不含 `lastRefreshStale`。UI 结构断言要求 `page=control`、六格 3 pending/3 ready/0 unsupported/0 unknown、目录 22/10、键锁 known 且值等于门禁开始值、profile 表 3 行、性能档位高级设置页 3 块、消息条有真实后端消息、默认值文件 ready 且 10 条、未发生确认；第二个 UI 的 busy 与接管后仍保持 `page=control`。其余包括引用表无 `NUCFix.Contracts` 与 `System.ServiceModel`、实时指标且首值非空；真实后端 `--refresh-once` 在 30 秒内等待健康样本，探针 Core 验证 stale/backend、上次读取不前进；另含快照递增、busy 重试、强杀首个 UI 后接管、关闭窗口后 UI 3 秒内退出且 Core 仍可 `status`、还原基线与事件断言。
+`p3.ps1` 共 78 项验收：装补丁前校验仓库 baseline/manifest 哈希（`restore --dry-run --stop-service`，不写盘），并直接执行 Core 自检，要求退出码 0、输出含 `selftest: PASS` 且 PASS 数不少于 50（当前 188）。所有 Core 启动都带独立 `--state`，不读写生产状态文件。Core 连接后先停止旧控制台，执行新写项与互斥守卫：`profile`、`profileConfig`、Whisper 类型 + 帧率、Whisper/被动散热开启时拒绝基准、基准开启时拒绝 profile/被动散热/Whisper/性能配置、`batteryChargeLimit` 非自定义拒绝、`Custom` + 90% 写入、`AcMode` 只写模式并保留存档上限，随后按安全顺序恢复原值。键锁段写入 `keyWinLock`/`keyFnLock` 到相反值，断言应答、live 与状态文件；立即写回 `keyWinLock` 验证 1 秒同键间隔，再恢复 `keyFnLock`。显示段写入与当前不同的已保存模式，断言回调回读、快照 live 与状态文件，再写回原模式。UI `--set-once` 按兼容顺序写 10 项（`profileConfig`、`profile`、`benchmarkMode=false`、`whisperMode`、`whisperFps`、`batteryMode=Custom`、`batteryChargeLimit=90`、`keyWinLock`、`keyFnLock`、`displayMode`），断言逐项结果、`desired`、live、profile 表、自定义上限、键锁与显示模式；关闭 UI 后恢复。二进制还原重启服务后会再恢复一次原值并断言服务 PID 不变。启动回放段预置独立状态文件：Core 启动后 20 秒内不写、稳定 30 秒后应用并回读；第 10 秒与重连后第 10 秒各断开一次服务，计时重置且恢复前不写；回放中强杀服务后只继续剩余项且已完成项 attempts 不增加；`state3` 追加两个键锁与显示模式并随回放应用；基准开启时每项尝试 3 次后整轮 `partial` 且不再重试；打开/关闭 UI 不重复恢复。UI 自检 187 项覆盖初始页脚、历史主行、未连接发送失败的终态/计数/时刻、消息日志与级别、目录三态、设置页暂存/顺序/基准锁/Whisper 依赖/自定义上限灰置与存档值记忆、快捷开关页两行键锁/暂存顺序/未知与不支持状态、显示页模式行/暂存/未知与不支持状态、键锁与显示模式 dump 映射、性能档位高级设置页、启动恢复文案、默认值 v2 解析/确认/应用/失败、六格导航与隐藏页快照、set 请求体/id 路由/confirmed/mismatch/timeout/断连/单飞行/迟到应答、dump 不含 `lastRefreshStale`。UI 结构断言要求 `page=control`、六格 2 pending/4 ready/0 unsupported/0 unknown、目录 23/11、键锁与显示模式 known 且值等于门禁开始值、profile 表 3 行、性能档位高级设置页 3 块、消息条有真实后端消息、默认值文件 ready 且 10 条、未发生确认；第二个 UI 的 busy 与接管后仍保持 `page=control`。其余包括引用表无 `NUCFix.Contracts` 与 `System.ServiceModel`、实时指标且首值非空；真实后端 `--refresh-once` 在 30 秒内等待健康样本，探针 Core 验证 stale/backend、上次读取不前进；另含快照递增、busy 重试、强杀首个 UI 后接管、关闭窗口后 UI 3 秒内退出且 Core 仍可 `status`、还原基线与事件断言。
 
 ## 当前边界
 
-- UI 只发送意图：写请求经 Core 的十项白名单 `set` 执行并回读确认；UI 不引用 Contracts/ServiceModel，不直接接触硬件。
-- 性能、快捷开关、电池三格已可用；风扇、灯效、显示设置三格仍是未接管占位。设备不支持与目录未知的格子不渲染控件，也不发写请求。
+- UI 只发送意图：写请求经 Core 的十一项白名单 `set` 执行并回读确认；UI 不引用 Contracts/ServiceModel，不直接接触硬件。
+- 性能、快捷开关、显示设置、电池四格已可用；风扇、灯效两格仍是未接管占位。设备不支持与目录未知的格子不渲染控件，也不发写请求。
 - 快捷开关只接管 Windows 键与 Fn 锁定；两键进入 Core 期望状态与启动回放，但不进入默认值文件。数字键盘（KEY85 无数字键盘，写入不生效）与 OSD（无 getter）仍未接管。
+- 显示设置只接管已保存模式选择；`displayMode` 进入 Core 期望状态与启动回放，但不进入默认值文件。亮度、对比度、色温、自定义颜色与模式编辑仍未接管。
 - 基准模式互斥由 UI 锁灰与 Core 写入口双层保证；Whisper 风量切换会重置后端帧率，UI 按「先风量、后帧率」发送。
 - 充电上限预设与自定义上限已接入；跨进程期望状态由 Core 的版本化文件保存并在连接稳定 30 秒后回放，UI 只显示监控页的启动恢复状态，不触发回放。
 - `desired` 会保留最后确认的 `whisperFps` 与 `batteryChargeLimit`，即使当前 Whisper 关闭或充电上限不是自定义；跨进程回放集由 Core 状态文件保存，电池项由厂商服务按注册表重放，不进入 Core 启动回放，其余恢复逻辑必须按当前模式判断是否适用。

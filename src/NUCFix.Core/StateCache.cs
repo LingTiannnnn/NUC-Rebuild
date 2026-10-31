@@ -31,11 +31,14 @@ namespace NUCFix.Core
         private bool _keyWinLockKnown;
         private bool _keyFnLock;
         private bool _keyFnLockKnown;
+        private string _displayMode = "Unknown";
+        private bool _displayModeKnown;
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
         private int _whisperFps = -1;
         private readonly List<Dictionary<string, object>> _profiles = new List<Dictionary<string, object>>();
+        private readonly List<Dictionary<string, object>> _displayModes = new List<Dictionary<string, object>>();
         private bool _auroraEnabled;
         private bool _auroraEnabledKnown;
         private long _notifications;
@@ -294,6 +297,56 @@ namespace NUCFix.Core
             }
         }
 
+        public void SetDisplayMode(DisplayModeType type)
+        {
+            lock (_gate)
+            {
+                _displayMode = type.ToString();
+                _displayModeKnown = true;
+                MarkRead();
+            }
+        }
+
+        // The saved-mode table is replaced wholesale: it is a catalog, not incremental state.
+        public void SetDisplayModes(List<DisplayMode> modes)
+        {
+            lock (_gate)
+            {
+                _displayModes.Clear();
+                if (modes != null)
+                {
+                    foreach (DisplayMode mode in modes)
+                    {
+                        if (mode != null) _displayModes.Add(DisplayModeMap(mode));
+                    }
+                }
+                MarkRead();
+            }
+        }
+
+        private static Dictionary<string, object> DisplayModeMap(DisplayMode mode)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["index"] = mode.Index;
+            map["type"] = mode.Type.ToString();
+            map["brightnessAc"] = mode.BrightnessAC;
+            map["brightnessDc"] = mode.BrightnessDC;
+            map["contrast"] = mode.Contrast;
+            map["colorTemp"] = mode.ColorTemp;
+            map["red"] = mode.Red;
+            map["green"] = mode.Green;
+            map["blue"] = mode.Blue;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> CopyDisplayModes(List<Dictionary<string, object>> modes)
+        {
+            List<Dictionary<string, object>> copy = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> mode in modes)
+                copy.Add(new Dictionary<string, object>(mode));
+            return copy;
+        }
+
         // Only a confirmed write becomes desired state; every terminal attempt is observable
         // through lastWrite, including mismatches and timeouts.
         public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
@@ -378,6 +431,9 @@ namespace NUCFix.Core
                 snap["keyWinLockKnown"] = _keyWinLockKnown;
                 snap["keyFnLock"] = _keyFnLock;
                 snap["keyFnLockKnown"] = _keyFnLockKnown;
+                snap["displayMode"] = _displayMode;
+                snap["displayModeKnown"] = _displayModeKnown;
+                snap["displayModes"] = CopyDisplayModes(_displayModes);
                 snap["batteryCharge"] = _batteryCharge;
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;

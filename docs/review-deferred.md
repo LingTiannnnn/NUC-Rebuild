@@ -85,3 +85,19 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 ## P5.1：WinKey 去抖阈值来自实测
 
 WinKey 同一键连续写入的去抖约 800 ms，Core 固定 1 秒间隔；该阈值来自本机探针，不是厂商契约。不同固件版本可能需要更长间隔，门禁的同键写回断言会暴露回归。
+
+## P5.2：显示设置只接管已保存模式选择
+
+`displaySettings` 目录项保留为未接管：亮度、对比度、色温、RGB 自定义颜色、`UpdateDisplayMode` 编辑保存模式、`RecoverDisplayMode` 与 `EnableDisplay`/`EnableDisplayModeManagement` 都不在本阶段。当前设置页只渲染「显示模式」一行。
+
+## P5.2：显示模式回读依赖回调
+
+`GetCurrentDisplayMode` 是 one-way，回读依赖 `DisplayModeCallback(Current=true)`；Core 最多等 2 秒，超时记为 `TimeoutException`。如果厂商服务未开启显示模式管理或回调丢失，`displayModeKnown` 会保持 false，设置页禁用该行。门禁只覆盖本机回调正常路径，未覆盖回调丢失时的 UI 重试。
+
+## P5.2：显示模式不进入默认值文件
+
+`console-defaults.json` 仍只包含性能与电池的 10 项。显示模式没有跨机型默认值，恢复默认值不改用户的显示偏好；显示模式仍可通过显示设置页单独修改，并经 Core 期望状态回放。
+
+## P5.2：显示模式的跨重启时延未单独验证
+
+门禁验证了显示模式写入、回调回读、状态文件落盘与 Core 启动回放；厂商服务自身也会持久化当前模式，门禁没有重启整机验证冷启动后两者先后顺序。若厂商服务在 Core 回放前自行套用另一模式，用户可能看到一次短暂切换。

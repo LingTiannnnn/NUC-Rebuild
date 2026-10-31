@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ServiceModel;
+using System.Threading;
 using IntelSDK;
 using WCFService;
 
@@ -17,6 +18,14 @@ namespace NUCFix.Core
         private IClientChannel _channel;
         private volatile bool _faulted;
         private volatile bool _closing;
+
+        // GetCurrentDisplayMode is one-way: the answer arrives through DisplayModeCallback.
+        // A reader records the generation, asks the service, then waits for the next callback.
+        private const int DisplayReadbackTimeoutMs = 2000;
+        private readonly object _displayGate = new object();
+        private int _displayGeneration;
+        private string _displayType = "";
+        private int _displayIndex = -1;
 
         public UniwillClient(string address, StateCache cache, Logger log)
         {
@@ -159,6 +168,31 @@ namespace NUCFix.Core
 
             try
             {
+                _cache.SetDisplayModes(_proxy.GetSavedDisplayModes());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "display modes " + ex.GetType().Name;
+            }
+
+            try
+            {
+                // The callback updates the cache; re-apply the returned type as a fallback so
+                // the snapshot that follows this refresh always carries the current mode.
+                string mode = ReadDisplayMode();
+                DisplayModeType modeType;
+                if (PerformanceControls.TryParseDisplayMode(mode, out modeType))
+                    _cache.SetDisplayMode(modeType);
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "display " + ex.GetType().Name;
+            }
+
+            try
+            {
                 _cache.SetAurora(_proxy.GetProjectAuroraState());
                 anySucceeded = true;
             }
@@ -277,6 +311,62 @@ namespace NUCFix.Core
             throw new KeyStateNotFoundException();
         }
 
+        // The vendor service answers GetCurrentDisplayMode through the callback channel, so a
+        // blocking read records the generation, asks the service, then waits for the next
+        // Current callback instead of a return value.
+        public string ReadDisplayMode()
+        {
+            IUniwillService proxy = RequireProxy();
+
+            int generation;
+            lock (_displayGate) generation = _displayGeneration;
+
+            proxy.GetCurrentDisplayMode();
+
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(DisplayReadbackTimeoutMs);
+            lock (_displayGate)
+            {
+                while (_displayGeneration == generation)
+                {
+                    int remainingMs = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                    if (remainingMs <= 0) throw new TimeoutException("display mode readback timeout");
+                    Monitor.Wait(_displayGate, remainingMs);
+                }
+                return _displayType;
+            }
+        }
+
+        public List<DisplayMode> ReadDisplayModes()
+        {
+            List<DisplayMode> modes = RequireProxy().GetSavedDisplayModes();
+            _cache.SetDisplayModes(modes);
+            return modes;
+        }
+
+        // Writes are addressed by the index the vendor service assigned to each saved mode, so
+        // the type name is resolved against the live list before the one-way set call.
+        public void SetDisplayModeType(string type)
+        {
+            DisplayModeType target;
+            if (!PerformanceControls.TryParseDisplayMode(type, out target))
+                throw new DisplayModeNotFoundException();
+
+            List<DisplayMode> modes = ReadDisplayModes();
+            if (modes != null)
+            {
+                foreach (DisplayMode mode in modes)
+                {
+                    if (mode != null && mode.Type == target)
+                    {
+                        RequireProxy().SetDisplayMode(mode.Index);
+                        return;
+                    }
+                }
+            }
+
+            throw new DisplayModeNotFoundException();
+        }
+
         private IUniwillService RequireProxy()
         {
             IUniwillService proxy = _proxy;
@@ -381,7 +471,22 @@ namespace NUCFix.Core
         public void UpdateFanCurveSetting(FanCurveSetting Setting) { }
         public void BatteryStateNotification(BatteryState CurrentState) { }
         public void OsdNotification(OsdType Type, int Status) { }
-        public void DisplayModeCallback(DisplayMode Mode, bool Current) { }
+        public void DisplayModeCallback(DisplayMode Mode, bool Current)
+        {
+            // Only the current-mode callback is a readback; edits of saved modes use Current=false.
+            if (!Current || Mode == null) return;
+            Safe(delegate
+            {
+                lock (_displayGate)
+                {
+                    _displayType = Mode.Type.ToString();
+                    _displayIndex = Mode.Index;
+                    _displayGeneration++;
+                    Monitor.PulseAll(_displayGate);
+                }
+                _cache.SetDisplayMode(Mode.Type);
+            });
+        }
         public void SysMonitorNotification(SystemMonitorData Data) { Safe(delegate { _cache.ApplySysMon(Data); }); }
 
         private static void Safe(Action action)

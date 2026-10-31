@@ -177,6 +177,19 @@ namespace NUCFix.Ui
             return "—";
         }
 
+        public static string DisplayModeText(string value)
+        {
+            switch (value)
+            {
+                case "Standard": return "标准";
+                case "Gaming": return "游戏";
+                case "Video": return "视频";
+                case "Reading": return "阅读";
+                case "Custom": return "自定义";
+                default: return "—";
+            }
+        }
+
         public static string RestoreText(Dictionary<string, object> snapshot)
         {
             Dictionary<string, object> restore = GetMap(snapshot, "restore");
@@ -282,6 +295,7 @@ namespace NUCFix.Ui
                 case "batteryChargeLimit": return "自定义充电上限";
                 case "keyWinLock": return "Windows 键锁定";
                 case "keyFnLock": return "Fn 锁定";
+                case "displayMode": return "显示模式";
                 default: return item;
             }
         }
@@ -296,6 +310,7 @@ namespace NUCFix.Ui
                 case "whisperFps": return WhisperFpsText(value);
                 case "batteryMode": return DisplayOrRaw(BatteryModeText(value), value);
                 case "batteryChargeLimit": return value + "%";
+                case "displayMode": return DisplayOrRaw(DisplayModeText(value), value);
                 case "benchmarkMode":
                 case "passiveCooling":
                 case "keyWinLock":
@@ -332,6 +347,9 @@ namespace NUCFix.Ui
                 case "passive cooling is on": return "被动散热已开启，请先关闭";
                 case "battery mode is not custom": return "充电上限未设为自定义";
                 case "KeyStateNotFoundException": return "设备未报告该按键状态";
+                case "DisplayModeNotFoundException": return "设备未提供该显示模式";
+                case "display mode not found": return "设备未提供该显示模式";
+                case "TimeoutException": return "设备服务响应超时";
                 default: return error;
             }
         }

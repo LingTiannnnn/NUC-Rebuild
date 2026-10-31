@@ -253,7 +253,7 @@ function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
 
 function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
     if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps' -or
-        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock') {
+        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'displayMode') {
         return ((Get-LiveValue $snapshot $key) -eq $value)
     }
     if ($key.StartsWith('profileConfig.')) {
@@ -265,7 +265,7 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
 
 function Test-PerfRestored($snapshot) {
     $mismatch = @()
-    foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode', 'keyWinLock', 'keyFnLock')) {
+    foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode', 'keyWinLock', 'keyFnLock', 'displayMode')) {
         $expected = [string]$script:perfOriginals[$item]
         $live = Get-LiveValue $snapshot $item
         if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
@@ -346,6 +346,12 @@ function Restore-Perf([string]$pipe = '') {
                 $response = Invoke-PerfSet $keyItem $targetKey $pipe
                 Write-Host ('restored ' + $keyItem + '=' + [string]$response.observed)
             }
+        }
+
+        $targetDisplay = [string]$script:perfOriginals.displayMode
+        if ((Get-LiveValue $keyNow 'displayMode') -ne $targetDisplay) {
+            $response = Invoke-PerfSet displayMode $targetDisplay $pipe
+            Write-Host ('restored displayMode=' + [string]$response.observed)
         }
     } catch {
         $ok = $false
@@ -522,6 +528,7 @@ try {
         batteryCharge = [string]$perfBefore.batteryCharge
         keyWinLock = Normalize-Bool $perfBefore.keyWinLock
         keyFnLock = Normalize-Bool $perfBefore.keyFnLock
+        displayMode = [string]$perfBefore.displayMode
         profiles = $profileOriginals
     }
 
@@ -537,7 +544,9 @@ try {
         -not $perfBefore.benchmarkModeKnown -or
         -not $perfBefore.passiveCoolingKnown -or
         -not $perfBefore.keyWinLockKnown -or
-        -not $perfBefore.keyFnLockKnown) {
+        -not $perfBefore.keyFnLockKnown -or
+        -not $perfBefore.displayModeKnown -or
+        [string]::IsNullOrEmpty([string]$perfBefore.displayMode)) {
         $script:perfOriginals = $null
         throw 'performance originals are unknown; refusing to write'
     }
@@ -546,7 +555,8 @@ try {
         ' passive=' + $script:perfOriginals.passiveCooling +
         ' whisper=' + $script:perfOriginals.whisperMode + '/' + $script:perfOriginals.whisperFps +
         ' battery=' + $script:perfOriginals.batteryMode + '/' + $script:perfOriginals.batteryCharge +
-        ' keys=' + $script:perfOriginals.keyWinLock + '/' + $script:perfOriginals.keyFnLock)
+        ' keys=' + $script:perfOriginals.keyWinLock + '/' + $script:perfOriginals.keyFnLock +
+        ' display=' + $script:perfOriginals.displayMode)
 
     $profileIndex = [Array]::IndexOf($profileTargets, $script:perfOriginals.profile)
     $nextProfile = $profileTargets[($profileIndex + 1) % $profileTargets.Count]
@@ -668,6 +678,45 @@ try {
         }
         Pass ('keyWinLock writeback completed ' + $keyWinIntervalMs + ' ms after the first write (write call ' + $keyWinWriteBackMs + ' ms); keyFnLock restored')
 
+        # The vendor service persists the display mode; change it and restore it before the pid check.
+        # Keep this after the key lock writeback: the display write would otherwise eat the
+        # remaining margin of the 700 ms same-key gap assertion above.
+        $displayOriginal = [string]$script:perfOriginals.displayMode
+        $displayTarget = ''
+        foreach ($mode in @($perfBefore.displayModes)) {
+            if ($mode -eq $null) { continue }
+            $modeType = [string]$mode.type
+            if ([string]::IsNullOrEmpty($modeType) -or $modeType -eq $displayOriginal) { continue }
+            $displayTarget = $modeType
+            break
+        }
+        if ([string]::IsNullOrEmpty($displayTarget)) {
+            throw ('no alternate display mode is available; saved=' + ((@($perfBefore.displayModes) | ForEach-Object { [string]$_.type }) -join ','))
+        }
+
+        $response = Invoke-PerfSet displayMode $displayTarget
+        $displaySnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $displayTarget -or (Get-LiveValue $displaySnap 'displayMode') -ne $displayTarget) {
+            throw ('displayMode write did not reach ' + $displayTarget)
+        }
+
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if (-not $stateItems.ContainsKey('displayMode') -or $stateItems['displayMode'] -ne $displayTarget) {
+            throw ('desired state file is missing the confirmed display mode: ' + ($stateItems.Keys -join ','))
+        }
+
+        $response = Invoke-PerfSet displayMode $displayOriginal
+        $displaySnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $displayOriginal -or (Get-LiveValue $displaySnap 'displayMode') -ne $displayOriginal) {
+            throw ('displayMode writeback did not restore ' + $displayOriginal)
+        }
+        Pass ('display mode confirmed and restored: ' + $displayTarget + ' -> ' + $displayOriginal)
+
         $svcNow = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
         if ($svcNow.Count -ne 1 -or $svcNow[0].Id -ne $servicePid) {
             throw 'UniwillService pid changed during writes'
@@ -694,8 +743,9 @@ try {
         batteryChargeLimit = '90'
         keyWinLock = $keyWinTarget
         keyFnLock = $keyFnTarget
+        displayMode = $displayTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock')
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'displayMode')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -755,11 +805,12 @@ try {
     if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyWinLock') -ne [string]$uiTargets.keyWinLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyFnLock') -ne [string]$uiTargets.keyFnLock) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'displayMode') -ne [string]$uiTargets.displayMode) { $liveOk = $false }
     if ($desiredOk -and $liveOk) {
-        Pass 'ui writes updated desired state, profiles, custom battery limit and key locks'
+        Pass 'ui writes updated desired state, profiles, custom battery limit, key locks and display mode'
     }
     else {
-        Fail ('ui write state: desiredOk=' + [string]$desiredOk + ' liveOk=' + [string]$liveOk + ' profile=' + [string]$uiSnap.profile + ' whisper=' + [string]$uiSnap.whisperMode + '/' + [string]$uiSnap.whisperFps + ' battery=' + [string]$uiSnap.batteryMode + '/' + [string]$uiSnap.batteryCharge + ' balanced=' + (Get-ProfileValue $uiSnap 'Balanced') + ' keys=' + (Get-LiveValue $uiSnap 'keyWinLock') + '/' + (Get-LiveValue $uiSnap 'keyFnLock'))
+        Fail ('ui write state: desiredOk=' + [string]$desiredOk + ' liveOk=' + [string]$liveOk + ' profile=' + [string]$uiSnap.profile + ' whisper=' + [string]$uiSnap.whisperMode + '/' + [string]$uiSnap.whisperFps + ' battery=' + [string]$uiSnap.batteryMode + '/' + [string]$uiSnap.batteryCharge + ' balanced=' + (Get-ProfileValue $uiSnap 'Balanced') + ' keys=' + (Get-LiveValue $uiSnap 'keyWinLock') + '/' + (Get-LiveValue $uiSnap 'keyFnLock') + ' display=' + (Get-LiveValue $uiSnap 'displayMode') + ' displayExpected=' + [string]$uiTargets.displayMode)
     }
 
     if (-not (Restore-Perf)) { throw 'performance restore after ui writes failed' }
@@ -782,19 +833,21 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 3 -and [int]$d1.tileReady -eq 3 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 22 -and [int]$d1.catalogTakenOver -eq 10 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and $d1.profileConfigLocked -eq $false) {
-            Pass 'ui control page shows three pending and three ready groups'
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 2 -and [int]$d1.tileReady -eq 4 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 11 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and $d1.profileConfigLocked -eq $false) {
+            Pass 'ui control page shows two pending and four ready groups'
         }
         else {
             Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver)
         }
         if ((Normalize-Bool $d1.keyWinLockKnown) -eq 'true' -and (Normalize-Bool $d1.keyFnLockKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
-            (Normalize-Bool $d1.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock) {
-            Pass ('ui reports shortcut keys known and restored: keyWinLock=' + (Normalize-Bool $d1.keyWinLock) + ' keyFnLock=' + (Normalize-Bool $d1.keyFnLock))
+            (Normalize-Bool $d1.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock -and
+            (Normalize-Bool $d1.displayModeKnown) -eq 'true' -and
+            [string]$d1.displayMode -eq [string]$script:perfOriginals.displayMode) {
+            Pass ('ui reports shortcut keys and display mode known and restored: keyWinLock=' + (Normalize-Bool $d1.keyWinLock) + ' keyFnLock=' + (Normalize-Bool $d1.keyFnLock) + ' display=' + [string]$d1.displayMode)
         }
         else {
-            Fail ('ui shortcut key state: keyWinLock=' + [string]$d1.keyWinLock + '/' + [string]$d1.keyWinLockKnown + ' keyFnLock=' + [string]$d1.keyFnLock + '/' + [string]$d1.keyFnLockKnown + ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' + [string]$script:perfOriginals.keyFnLock)
+            Fail ('ui shortcut key and display state: keyWinLock=' + [string]$d1.keyWinLock + '/' + [string]$d1.keyWinLockKnown + ' keyFnLock=' + [string]$d1.keyFnLock + '/' + [string]$d1.keyFnLockKnown + ' display=' + [string]$d1.displayMode + '/' + [string]$d1.displayModeKnown + ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' + [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.displayMode)
         }
         if ([int]$d1.messageCount -ge 1 -and -not [string]::IsNullOrEmpty([string]$d1.lastMessage) -and (@('Ok', 'Wait', 'Error') -contains [string]$d1.lastMessageLevel)) {
             Pass 'ui message bar carries a live backend message'
@@ -1076,6 +1129,7 @@ try {
             @{ key = 'whisperFps'; value = '45' }
             @{ key = 'keyWinLock'; value = $keyWinTarget }
             @{ key = 'keyFnLock'; value = $keyFnTarget }
+            @{ key = 'displayMode'; value = $displayTarget }
         )
         $replay3 = Start-ReplayCore $pipe3 $state3 (Join-Path $staging 'p3-replay3.log')
 
