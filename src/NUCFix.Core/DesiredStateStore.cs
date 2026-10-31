@@ -124,9 +124,16 @@ namespace NUCFix.Core
 
             try
             {
-                if (!File.Exists(_path)) return state;
+                // A failed replace can leave the previous file deleted with only the temp
+                // written; reading it back is the difference between a stale value and none.
+                string source = _path;
+                if (!File.Exists(source))
+                {
+                    source = _path + ".tmp";
+                    if (!File.Exists(source)) return state;
+                }
 
-                string text = File.ReadAllText(_path, Encoding.UTF8);
+                string text = File.ReadAllText(source, Encoding.UTF8);
                 Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(text)
                     as Dictionary<string, object>;
                 if (root == null) throw new InvalidDataException("root is not an object");
@@ -236,7 +243,7 @@ namespace NUCFix.Core
             catch (Exception ex)
             {
                 error = ex.GetType().Name;
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                // The temp file stays: it may be the only copy left when the move failed.
                 if (_log != null) _log.Write("desired state save failed: " + error);
                 return false;
             }

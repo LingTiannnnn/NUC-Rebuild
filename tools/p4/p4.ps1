@@ -28,6 +28,10 @@ $nssTaskBase = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows
 
 Start-Transcript -Path $log -Force | Out-Null
 
+# A previous round's gate baseline must not steer this round's recovery or clean check;
+# the gate snapshot is captured again after recovery.
+if (Test-Path $gateBaseline) { Remove-Item -Path $gateBaseline -Recurse -Force }
+
 function Step([string]$message) { Write-Host ("`n== " + $message) }
 function Pass([string]$message) { Write-Host ("PASS: " + $message) }
 function Fail([string]$message) { $script:failures += $message; Write-Host ("FAIL: " + $message) }
@@ -328,14 +332,21 @@ function Recover-Baseline {
     if ((Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue) -eq $null) {
         $needsRestore = $true
     }
+    $restoreFailed = $false
     if ($needsRestore) {
+        $restoreCode = 1
         try {
             & $patcher restore --manifest $manifest --stop-service --start-service | ForEach-Object { Write-Host $_ }
+            $restoreCode = $LASTEXITCODE
         } catch {
             Write-Host ('recover: patcher restore: ' + $_.Exception.Message)
         }
+        if ($restoreCode -ne 0) {
+            $restoreFailed = $true
+            Fail ('recover: restore failed (exit ' + [string]$restoreCode + '); the managed .bak is kept for the next attempt')
+        }
     }
-    Remove-ManagedBak
+    if (-not $restoreFailed) { Remove-ManagedBak }
     Set-Nss $manifest
     if ($script:nssTaskStateAtStart -ne $null) {
         try { Set-NssTaskState $script:nssTaskStateAtStart } catch { Write-Host ('recover: nss task: ' + $_.Exception.Message) }

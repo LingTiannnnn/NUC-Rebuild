@@ -9,6 +9,7 @@ namespace NUCFix.Installer
     {
         public int Schema { get; set; }
         public string Stage { get; set; }
+        public string MaxStage { get; set; }
         public string InstallDir { get; set; }
         public string BackupDir { get; set; }
         public string ManifestPath { get; set; }
@@ -40,6 +41,7 @@ namespace NUCFix.Installer
         {
             Schema = 1;
             Stage = "";
+            MaxStage = "";
             InstallDir = "";
             BackupDir = "";
             ManifestPath = "";
@@ -64,11 +66,18 @@ namespace NUCFix.Installer
         public static InstallerState Load(string path, out string error)
         {
             error = "";
-            if (!File.Exists(path)) return null;
+            // A failed replace can leave the previous file deleted with only the temp
+            // written; reading it back is the difference between a retryable state and none.
+            string source = path;
+            if (!File.Exists(source))
+            {
+                source = path + ".tmp";
+                if (!File.Exists(source)) return null;
+            }
 
             try
             {
-                string text = File.ReadAllText(path, Encoding.UTF8);
+                string text = File.ReadAllText(source, Encoding.UTF8);
                 InstallerState state = new JavaScriptSerializer().Deserialize<InstallerState>(text);
                 if (state == null) throw new InvalidDataException("root is null");
                 if (state.Schema != 1)
@@ -123,7 +132,7 @@ namespace NUCFix.Installer
             catch (Exception ex)
             {
                 error = ex.GetType().Name;
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                // The temp file stays: it may be the only copy left when the move failed.
                 return false;
             }
         }
@@ -131,6 +140,7 @@ namespace NUCFix.Installer
         public static void Delete(string path)
         {
             try { if (File.Exists(path)) File.Delete(path); } catch { }
+            try { if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp"); } catch { }
         }
     }
 }

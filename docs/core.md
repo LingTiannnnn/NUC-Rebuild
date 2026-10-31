@@ -39,6 +39,7 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 - 端点只接受回环主机（`ws`/`http` + `Uri.IsLoopback`），其它地址直接拒绝启动：绑定是 `Security=None`，写命令接入后不能把控制流量放出本机。
 - 连接成功后立即 `SysMonitorSubscribe` 全部 11 种 `SysMonType`，再读取一次特性、性能状态、电池、Whisper、Aurora 建立缓存。
 - 通道 faulted 或关闭后，旧客户端整体丢弃，按 1s → 2s → 4s → 8s → 10s 退避重连。
+- 通道接收超时 8 秒（真机整轮刷新实测 305 ms，单次调用远低于此），厂商服务进程活着但内部卡死时，调用在秒级失败并走既有 fault/重连路径，不再占住唯一 worker。
 - 连续失败 ≥2 次时尝试 `ServiceController.Start()`；启动后轮询 Running（500 ms 间隔，最多 15 秒），成功即重置退避。健康连接会把启动节流清零，下一次中断可立即拉起服务。
 - 重连成功后重新订阅；缓存保留旧值并带 `updatedUtc`/`ageMs`，`reconnectCount` 递增，`lastError` 记录异常类型名。
 - 读取分项进行：任一项失败仍视为可用连接，但 `lastError` 保留 `refresh partial: ...`；全部读取项失败或通道失效才算连接失败并重连。

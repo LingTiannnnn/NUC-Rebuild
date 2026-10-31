@@ -217,7 +217,7 @@ internal static class Program
         Console.WriteLine("NUCFix.Patcher " + ToolVersion);
         Console.WriteLine();
         Console.WriteLine("usage:");
-        Console.WriteLine("  NUCFix.Patcher snapshot [--out <dir>]      capture baseline (default: baseline)");
+        Console.WriteLine("  NUCFix.Patcher snapshot [--out <dir>]      capture baseline (default: baseline; refuses an existing manifest)");
         Console.WriteLine("  NUCFix.Patcher verify   [--manifest <path>] compare current state with baseline");
         Console.WriteLine("  NUCFix.Patcher patch    --in <asm> [--to <out>] [--spec <json>] [--no-backup]");
         Console.WriteLine("  NUCFix.Patcher rewrite  --in <asm> --to <asm> [--original-sha256 <hex>]");
@@ -229,7 +229,7 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("snapshot writes: manifest.json, files/, registry/, drivers/");
         Console.WriteLine("patch/place create <target>.bak when the target is the original file");
-        Console.WriteLine("exit: 0 ok, 1 drift/nothing patched/mismatch, 2 usage/error, 3 incomplete snapshot,");
-        Console.WriteLine("      4 degraded restore succeeded (binaries only)");
+        Console.WriteLine("exit: 0 ok, 1 drift/nothing patched/mismatch/registry failure, 2 usage/error,");
+        Console.WriteLine("      3 incomplete snapshot, 4 degraded restore succeeded (binaries only)");
     }
 }

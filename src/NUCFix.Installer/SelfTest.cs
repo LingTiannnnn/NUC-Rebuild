@@ -15,6 +15,7 @@ namespace NUCFix.Installer
             OptionsDefaults();
             StateRoundtrip();
             StateRejectsBadFiles();
+            StateSurvivesWriteFailure();
             StartupHexRoundtrip();
             NssTaskDetectionLogic();
             RollbackStageOrder();
@@ -57,6 +58,7 @@ namespace NUCFix.Installer
             {
                 InstallerState state = new InstallerState();
                 state.Stage = "patched";
+                state.MaxStage = "patched";
                 state.InstallDir = @"C:\Program Files\NUCFix";
                 state.BackupDir = @"C:\ProgramData\NUCFix\backups\install-test";
                 state.ManifestPath = Path.Combine(state.BackupDir, "manifest.json");
@@ -89,6 +91,7 @@ namespace NUCFix.Installer
                 Check(error.Length == 0 && loaded != null,
                     "state: load succeeds");
                 Check(loaded != null && loaded.Stage == "patched" && loaded.VendorPid == "1234"
+                    && loaded.MaxStage == "patched"
                     && loaded.VendorWasRunning && loaded.NssRunPresent
                     && loaded.NssApprovedHex == "020000000000000000000000"
                     && loaded.NssTaskPackageInstalled && loaded.NssTaskFound
@@ -102,6 +105,48 @@ namespace NUCFix.Installer
                 Check(InstallStateStore.Load(Path.Combine(directory, "missing.json"), out error) == null
                     && error.Length == 0,
                     "state: a missing file is empty");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void StateSurvivesWriteFailure()
+        {
+            string directory = NewTempDirectory("state-share");
+            string path = Path.Combine(directory, "installer-state.json");
+            try
+            {
+                string error;
+                InstallerState first = new InstallerState();
+                first.Stage = "installed";
+                Check(InstallStateStore.Save(path, first, out error), "state: the initial save succeeds");
+
+                bool saved;
+                using (FileStream hold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    InstallerState second = new InstallerState();
+                    second.Stage = "uninstalling";
+                    saved = InstallStateStore.Save(path, second, out error);
+                }
+                Check(!saved, "state: a save fails while the target is held for read");
+                Check(File.Exists(path) && File.Exists(path + ".tmp"),
+                    "state: a failed save keeps the target and its temp");
+
+                InstallerState loaded = InstallStateStore.Load(path, out error);
+                Check(loaded != null && loaded.Stage == "installed",
+                    "state: a failed save leaves the previous state readable");
+
+                File.Delete(path);
+                loaded = InstallStateStore.Load(path, out error);
+                Check(loaded != null && loaded.Stage == "uninstalling",
+                    "state: a missing target falls back to the temp file");
+
+                InstallStateStore.Delete(path);
+                Check(!File.Exists(path) && !File.Exists(path + ".tmp")
+                    && InstallStateStore.Load(path, out error) == null,
+                    "state: delete removes the temp fallback too");
             }
             finally
             {
@@ -165,6 +210,32 @@ namespace NUCFix.Installer
             Check(Installer.Reached("installed", "startup"), "rollback: installed includes startup");
             Check(!Installer.Reached("vendor-stopped", "files"), "rollback: stopped service is before files");
             Check(!Installer.Reached("rollback-failed", "patched"), "rollback: unknown stage is not reached");
+
+            InstallerState interrupted = new InstallerState();
+            Installer.NoteStage(interrupted, "snapshot");
+            Installer.NoteStage(interrupted, "patched");
+            Installer.NoteStage(interrupted, "uninstalling");
+            interrupted.Stage = "uninstall-failed";
+            Check(interrupted.MaxStage == "patched" && Installer.RollbackStage(interrupted) == "patched",
+                "rollback: an interrupted uninstall keeps the furthest install stage");
+
+            InstallerState legacy = new InstallerState();
+            legacy.Stage = "installed";
+            Check(Installer.RollbackStage(legacy) == "installed",
+                "rollback: a version 1 state falls back to its stage");
+
+            InstallerState failed = new InstallerState();
+            Installer.NoteStage(failed, "startup");
+            failed.Stage = "rollback-failed";
+            Check(Installer.RollbackStage(failed) == "startup"
+                && Installer.Reached(Installer.RollbackStage(failed), "files"),
+                "rollback: a failed rollback does not hide the install progress");
+
+            InstallerState backwards = new InstallerState();
+            Installer.NoteStage(backwards, "verified");
+            Installer.NoteStage(backwards, "preflight");
+            Check(backwards.MaxStage == "verified" && backwards.Stage == "preflight",
+                "rollback: a later stage never moves backwards");
         }
 
         private static void PlacementLogic()

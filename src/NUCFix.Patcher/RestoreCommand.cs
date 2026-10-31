@@ -53,7 +53,7 @@ internal static class RestoreCommand
             return 2;
         }
 
-        int invalid = ValidateBackups(m, baseDir);
+        int invalid = ValidateBackups(m, baseDir, dryRun);
         if (invalid > 0)
         {
             Console.WriteLine("refused      : baseline is incomplete or corrupt (" + invalid + " problem(s))");
@@ -81,12 +81,14 @@ internal static class RestoreCommand
         }
 
         int restored = RestoreFiles(m, baseDir, dryRun);
-        int registryChanged = RestoreRegistry(m, baseDir, dryRun);
+        int registryImported;
+        int registryFailed = RestoreRegistry(m, baseDir, dryRun, out registryImported);
         int pruned = prune ? PruneExtras(m, dryRun) : 0;
 
         Console.WriteLine();
         Console.WriteLine("files        : " + restored + " restored");
-        Console.WriteLine("registry     : " + registryChanged + " imported");
+        Console.WriteLine("registry     : " + registryImported + " imported"
+            + (registryFailed > 0 ? ", " + registryFailed + " failed" : ""));
         if (prune)
         {
             Console.WriteLine("pruned       : " + pruned);
@@ -112,7 +114,8 @@ internal static class RestoreCommand
 
         if (mismatches > 0)
         {
-            Console.WriteLine("result       : restored with " + mismatches + " mismatch(es)");
+            Console.WriteLine("result       : restored with " + mismatches + " mismatch(es)"
+                + (registryFailed > 0 ? ", " + registryFailed + " registry failure(s)" : ""));
             return 1;
         }
 
@@ -120,9 +123,16 @@ internal static class RestoreCommand
         {
             if (!StartService())
             {
-                Console.WriteLine("result       : restored, but service did not start");
+                Console.WriteLine("result       : restored, but service did not start"
+                    + (registryFailed > 0 ? ", " + registryFailed + " registry failure(s)" : ""));
                 return 1;
             }
+        }
+
+        if (registryFailed > 0)
+        {
+            Console.WriteLine("result       : files restored, " + registryFailed + " registry failure(s)");
+            return 1;
         }
 
         Console.WriteLine("result       : restored and verified");
@@ -412,7 +422,7 @@ internal static class RestoreCommand
         return repaired;
     }
 
-    private static int ValidateBackups(Manifest m, string baseDir)
+    private static int ValidateBackups(Manifest m, string baseDir, bool dryRun)
     {
         int problems = 0;
         foreach (FileEntry entry in m.Files)
@@ -429,6 +439,23 @@ internal static class RestoreCommand
             {
                 Console.WriteLine("backup ~  : corrupt " + entry.Backup);
                 problems++;
+            }
+        }
+
+        // A dry run reports a missing export from RestoreRegistry instead of refusing, so the
+        // diagnostic path stays usable; an apply refuses before touching the service.
+        if (!dryRun && m.Registry != null)
+        {
+            foreach (RegistryExport entry in m.Registry)
+            {
+                if (!IsRestorableKey(entry.Key)) continue;
+                string export = string.IsNullOrEmpty(entry.File) ? null : Path.Combine(baseDir, entry.File);
+                if (export == null || !File.Exists(export))
+                {
+                    Console.WriteLine("backup -- : missing registry export "
+                        + (string.IsNullOrEmpty(entry.File) ? "(none recorded)" : entry.File));
+                    problems++;
+                }
             }
         }
         return problems;
@@ -605,9 +632,10 @@ internal static class RestoreCommand
         }
     }
 
-    private static int RestoreRegistry(Manifest m, string baseDir, bool dryRun)
+    private static int RestoreRegistry(Manifest m, string baseDir, bool dryRun, out int imported)
     {
-        int imported = 0;
+        imported = 0;
+        int failed = 0;
         if (m.Registry == null)
         {
             return 0;
@@ -621,10 +649,12 @@ internal static class RestoreCommand
                 continue;
             }
 
-            string file = Path.Combine(baseDir, entry.File);
-            if (!File.Exists(file))
+            string file = string.IsNullOrEmpty(entry.File) ? null : Path.Combine(baseDir, entry.File);
+            if (file == null || !File.Exists(file))
             {
-                Console.WriteLine("registry - : missing " + entry.File);
+                Console.WriteLine("registry - : missing "
+                    + (string.IsNullOrEmpty(entry.File) ? "(none recorded)" : entry.File));
+                failed++;
                 continue;
             }
 
@@ -643,9 +673,10 @@ internal static class RestoreCommand
             else
             {
                 Console.WriteLine("registry ! : " + entry.Key + " " + r.Combined);
+                failed++;
             }
         }
-        return imported;
+        return failed;
     }
 
     private static int PruneExtras(Manifest m, bool dryRun)

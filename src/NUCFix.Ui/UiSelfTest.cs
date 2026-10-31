@@ -261,6 +261,7 @@ namespace NUCFix.Ui
             DisplayPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
             SetOnceTest(report, ref failures);
+            UnsentWriteTest(report, ref failures);
             NavigationTest(report, ref failures);
             DefaultsFileTest(report, ref failures);
             DefaultsTest(report, ref failures);
@@ -1355,6 +1356,87 @@ namespace NUCFix.Ui
             }
         }
 
+        private static void UnsentWriteTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                List<KeyValuePair<string, string>> setOnce = new List<KeyValuePair<string, string>>();
+                setOnce.Add(new KeyValuePair<string, string>("profile", "Performance"));
+                setOnce.Add(new KeyValuePair<string, string>("whisperMode", "Quieter"));
+
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false,
+                    "control", null, setOnce);
+                UnsentWriteClient client = new UnsentWriteClient();
+                window.SetWriteClientForTest(client);
+                window.SetProfileSettleMsForTest(0);
+                CallWindow(window, "OnSnapshot", DefaultsSnapshot(), false, false);
+
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 1 &&
+                    !UiState.GetBool(dump, "writeActive") &&
+                    UiState.GetBool(dump, "setOnceDone") &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("写入未发出", StringComparison.Ordinal) >= 0,
+                    "write: a rejected send closes the sequence instead of hanging");
+
+                // A stuck _writeActive would reject this start with "已有写入正在进行".
+                MethodInfo start = typeof(MainWindow).GetMethod("StartWriteSequence",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object[] args =
+                {
+                    new List<KeyValuePair<string, string>>
+                    {
+                        new KeyValuePair<string, string>("profile", "Balanced")
+                    },
+                    "settings", null, null
+                };
+                bool started = (bool)start.Invoke(window, args);
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, started && client.Requests.Count == 2 &&
+                    !UiState.GetBool(dump, "writeActive") &&
+                    UiState.GetString(dump, "writeState") == "done",
+                    "write: a fresh sequence runs after a rejected send");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private sealed class UnsentWriteClient : IWriteClient
+        {
+            public readonly List<KeyValuePair<string, string>> Requests =
+                new List<KeyValuePair<string, string>>();
+            private bool _rejectNext = true;
+
+            public bool Refresh()
+            {
+                return true;
+            }
+
+            public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+            {
+                Requests.Add(new KeyValuePair<string, string>(item, value));
+                if (_rejectNext)
+                {
+                    // The single-slot path of the real client: no callback will ever arrive.
+                    _rejectNext = false;
+                    return false;
+                }
+
+                WriteReply reply = new WriteReply();
+                reply.Id = Requests.Count;
+                reply.Item = item;
+                reply.Requested = value;
+                reply.Observed = value;
+                reply.Confirmed = true;
+                if (onReply != null) onReply(reply);
+                return true;
+            }
+        }
+
         private static void NavigationTest(StringBuilder report, ref int failures)
         {
             string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
@@ -1500,6 +1582,7 @@ namespace NUCFix.Ui
             string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
             string cancelPath = dumpPath + ".cancel";
             string failPath = dumpPath + ".fail";
+            string lockPath = dumpPath + ".locked";
             try
             {
                 MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
@@ -1517,15 +1600,15 @@ namespace NUCFix.Ui
 
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, client.Requests.Count == 8 &&
-                    client.Requests[0].Key == "profileConfig" && client.Requests[0].Value == "Performance|1|1|1|1" &&
-                    client.Requests[1].Key == "profileConfig" && client.Requests[1].Value == "Balanced|2|2|2|2" &&
-                    client.Requests[2].Key == "profileConfig" && client.Requests[2].Value == "BatterySaver|3|3|3|3" &&
-                    client.Requests[3].Key == "profile" && client.Requests[3].Value == "Balanced" &&
-                    client.Requests[4].Key == "benchmarkMode" && client.Requests[4].Value == "false" &&
+                    client.Requests[0].Key == "benchmarkMode" && client.Requests[0].Value == "false" &&
+                    client.Requests[1].Key == "profileConfig" && client.Requests[1].Value == "Performance|1|1|1|1" &&
+                    client.Requests[2].Key == "profileConfig" && client.Requests[2].Value == "Balanced|2|2|2|2" &&
+                    client.Requests[3].Key == "profileConfig" && client.Requests[3].Value == "BatterySaver|3|3|3|3" &&
+                    client.Requests[4].Key == "profile" && client.Requests[4].Value == "Balanced" &&
                     client.Requests[5].Key == "passiveCooling" && client.Requests[5].Value == "false" &&
                     client.Requests[6].Key == "whisperMode" && client.Requests[6].Value == "Off" &&
                     client.Requests[7].Key == "batteryMode" && client.Requests[7].Value == "AcMode",
-                    "defaults: the file order and values go through the write client");
+                    "defaults: benchmark mode leads, then the remaining applicable items in file order");
                 Check(report, ref failures, UiState.GetInt(dump, "defaultsConfirmations") == 1 &&
                     UiState.GetString(dump, "lastDefaultsUtc").Length > 0 &&
                     UiState.GetString(dump, "defaultsState") == "done" &&
@@ -1574,12 +1657,36 @@ namespace NUCFix.Ui
                     UiState.GetInt(failDump, "defaultsFailed") == 8 &&
                     UiState.GetString(failDump, "lastMessage").IndexOf("8 失败", StringComparison.Ordinal) >= 0,
                     "defaults: a failing item does not stop the remaining writes");
+
+                MainWindow locked = new MainWindow("NUCFix.UiSelftest.Unused", 1000, lockPath, false);
+                GuardedWriteClient guardClient = new GuardedWriteClient();
+                guardClient.BenchmarkOn = true;
+                locked.SetWriteClientForTest(guardClient);
+                locked.SetProfileSettleMsForTest(0);
+                locked.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    return true;
+                });
+                Dictionary<string, object> lockedSnapshot = DefaultsSnapshot();
+                lockedSnapshot["benchmarkMode"] = true;
+                lockedSnapshot["benchmarkModeKnown"] = true;
+                CallWindow(locked, "OnSnapshot", lockedSnapshot, false, false);
+                CallWindow(locked, "OnRestoreDefaults");
+                Dictionary<string, object> lockDump = ReadDump(lockPath);
+                Check(report, ref failures, guardClient.Requests.Count == 8 &&
+                    guardClient.Requests[0].Key == "benchmarkMode" &&
+                    guardClient.GuardedFailures == 0 &&
+                    UiState.GetString(lockDump, "defaultsState") == "done" &&
+                    UiState.GetInt(lockDump, "defaultsApplied") == 8 &&
+                    UiState.GetInt(lockDump, "defaultsFailed") == 0,
+                    "defaults: a benchmark-on machine clears the gate before the guarded items");
             }
             finally
             {
                 try { File.Delete(dumpPath); } catch { }
                 try { File.Delete(cancelPath); } catch { }
                 try { File.Delete(failPath); } catch { }
+                try { File.Delete(lockPath); } catch { }
             }
         }
 
@@ -1662,6 +1769,44 @@ namespace NUCFix.Ui
             finally
             {
                 try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private sealed class GuardedWriteClient : IWriteClient
+        {
+            public bool BenchmarkOn;
+            public int GuardedFailures;
+            public readonly List<KeyValuePair<string, string>> Requests =
+                new List<KeyValuePair<string, string>>();
+
+            public bool Refresh()
+            {
+                return true;
+            }
+
+            public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+            {
+                Requests.Add(new KeyValuePair<string, string>(item, value));
+                WriteReply reply = new WriteReply();
+                reply.Id = Requests.Count;
+                reply.Item = item;
+                reply.Requested = value;
+
+                // Mirrors PerformanceControls.Validate: these items require benchmark mode off.
+                string error = "";
+                if (BenchmarkOn && (item == "profile" || item == "passiveCooling"
+                    || item == "whisperMode" || item == "whisperFps" || item == "profileConfig"))
+                {
+                    error = "benchmark mode is on";
+                    GuardedFailures++;
+                }
+
+                reply.Error = error;
+                reply.Confirmed = error.Length == 0;
+                reply.Observed = reply.Confirmed ? value : "Performance";
+                if (item == "benchmarkMode") BenchmarkOn = value == "true";
+                if (onReply != null) onReply(reply);
+                return true;
             }
         }
 

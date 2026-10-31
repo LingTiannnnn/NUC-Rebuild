@@ -30,6 +30,7 @@ namespace NUCFix.Core
             DesiredStateLifecycle();
             DesiredStateStoreRoundtrip();
             DesiredStateStoreRejectsBadFiles();
+            DesiredStateStoreSurvivesWriteFailure();
             ReplayItemMapping();
             ReplayOrderAndStableWindow();
             ReplayRetriesAreBounded();
@@ -454,6 +455,47 @@ namespace NUCFix.Core
                 state = store.Load(out error);
                 Check(state.Items.Count == 0 && error.Length != 0,
                     "state: a configuration keyed by another profile invalidates the file");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void DesiredStateStoreSurvivesWriteFailure()
+        {
+            string directory = NewTempDirectory("state-share");
+            string path = Path.Combine(directory, "desired.json");
+            DesiredStateStore store = new DesiredStateStore(path, new Logger(false));
+
+            try
+            {
+                string error;
+                Check(store.Save(ReplayState("profile", "Balanced"), out error),
+                    "state: the initial save succeeds");
+
+                bool saved;
+                using (FileStream hold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    saved = store.Save(ReplayState("profile", "BatterySaver"), out error);
+                }
+                Check(!saved, "state: a save fails while the target is held for read");
+                Check(File.Exists(path) && File.Exists(path + ".tmp"),
+                    "state: a failed save keeps the target and its temp");
+
+                DesiredState loaded = store.Load(out error);
+                Check(error.Length == 0 && loaded.Items.Count == 1 && loaded.Items["profile"] == "Balanced",
+                    "state: a failed save leaves the previous state readable");
+
+                // The window the replace fallback opens: the target is gone, the temp is written.
+                File.Delete(path);
+                loaded = store.Load(out error);
+                Check(error.Length == 0 && loaded.Items.Count == 1 && loaded.Items["profile"] == "BatterySaver",
+                    "state: a missing target falls back to the temp file");
+
+                Check(store.Save(ReplayState("profile", "Performance"), out error)
+                    && File.Exists(path) && !File.Exists(path + ".tmp"),
+                    "state: the next save consumes the temp and restores the target");
             }
             finally
             {

@@ -7,7 +7,7 @@ P4 安装器是独立 C# 控制台，负责把当前控制台从仓库构建产�
 | 位置 | 内容 |
 |---|---|
 | `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
-| `%ProgramData%\NUCFix\installer-state.json` | 版本 1 安装状态：阶段、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
+| `%ProgramData%\NUCFix\installer-state.json` | 版本 1 安装状态：当前阶段与已达的最远安装阶段（`Stage`/`MaxStage`）、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
 | `%ProgramData%\NUCFix\backups\install-<UTC>` | 安装时生成的 T0 快照（`manifest.json`、files、registry、drivers） |
 | `%ProgramData%\NUCFix\logs` | Core 与 installer 日志；卸载保留 |
 | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
@@ -31,7 +31,7 @@ NSS 有两条自启链，安装器同时检测：
 安装：
 
 1. 预检：提权、x64、Windows 构建号、`ACPI\INOU0000\0` 状态、`UniwillService` 路径与原始 SHA-256、扩展驱动 INF 版本 1.0.3.11、待重启、旧控制台、已有安装、Secure Boot 状态。旧控制台运行时拒绝安装。
-2. T0 快照：`NUCFix.Patcher snapshot` 写入独立备份目录，清单必须完整。
+2. T0 快照：`NUCFix.Patcher snapshot` 写入独立备份目录，清单必须完整；目标目录已有 `manifest.json` 时拒绝（退出 2）并提示 `--out`，不会覆盖既有基线。
 3. 停旧 UI/新 UI/Core，停 `UniwillService`，轮询 PID 消失并复查设备。
 4. Patcher 从原文件生成暂存补丁，校验后把原厂字节复制为 `UniwillService.exe.bak`（暂存名 + 原子改名），再以 `File.Replace` 落位；驱动存储副本保持原厂字节。已存在的受管 `.bak` 原样复用，哈希不符则拒绝覆盖。
 5. 复制载荷、建开始菜单快捷方式、注册 `NUCFixCore`。
@@ -47,9 +47,11 @@ NSS 有两条自启链，安装器同时检测：
 
 ## 状态与回滚
 
-状态文件原子替换，阶段顺序为 `preflight`、`snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`、`installed`。每个动作前先写阶段标记，动作后写回字段；进程在任意阶段中断后执行 `rollback` 会按标记停服务/进程、删服务与安装目录、恢复 NSS、按 T0 还原并启动服务，最后用 Patcher verify 与启动项比对复核。成功回滚删除状态与备份；失败保留两者并报告。
+状态文件原子替换，阶段顺序为 `preflight`、`snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`、`installed`。每个动作前先写阶段标记，动作后写回字段。`Stage` 只记当前步骤，`MaxStage` 记已达的最远安装阶段，因此卸载中断（`uninstalling`/`uninstall-failed`）或回滚失败（`rollback-failed`）后重试时，`rollback` 仍按最远安装阶段还原：停服务/进程、删服务与安装目录、恢复 NSS、按 T0 还原并启动服务，最后用 Patcher verify 与启动项比对复核。缺失 `MaxStage` 的旧状态回落到 `Stage`。成功回滚删除状态与备份；失败保留两者并报告。
 
 T0 缺失或校验失败时，回滚与卸载改走 `restore --degraded`：只消费受管 `.bak` 还原厂商二进制，状态记 `Degraded=true`、`DegradedReason` 与阶段 `uninstalled-degraded`/`rollback-degraded`，保留状态与备份目录供检查；只有降级也失败才维持原异常语义。
+
+`NUCFix.Patcher restore` 只整键导入服务键与 `HKLM\SOFTWARE\Uniwill`；Run/StartupApproved 四份导出始终 deferred，由安装器按状态记录逐值恢复，避免把已关闭的启动项重新打开。可整键导入的 `.reg` 缺失（apply 前置校验）或 `reg import` 非 0 都使 restore 以非 0 退出，安装器据此不删除受管 `.bak`；`--dry-run` 只报告缺失项并保持退出 0。
 
 卸载按同一套还原逻辑执行，完整卸载完成后删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，保留日志；降级卸载保留状态与备份。
 
@@ -73,7 +75,7 @@ NUCFix.Installer.exe selftest
 
 ## 验收
 
-- `NUCFix.Installer.exe selftest`：32 项，覆盖选项默认值、状态文件往返/损坏/版本（含 `.bak` 路径与降级标记）、启动项字节格式、NSS 任务状态判定、回滚阶段顺序、落位规则（创建/复用/拒绝外来 `.bak`/降级消费）、NSS 边界文案与载荷完整性。
+- `NUCFix.Installer.exe selftest`：42 项，覆盖选项默认值、状态文件往返/损坏/版本（含 `Stage`/`MaxStage`、`.bak` 路径与降级标记）、保存失败时保留主文件与 temp 并可从 temp 回落、启动项字节格式、NSS 任务状态判定、回滚按最远安装阶段取源且旧状态回落 `Stage`、落位规则（创建/复用/拒绝外来 `.bak`/降级消费）、NSS 边界文案与载荷完整性。
 - `tools/p4/p4.ps1`（提权，73 项）：先恢复残留安装并生成独立门禁 T0；对 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified` 九个阶段逐一注入失败，断言回滚后 Patcher verify 回到门禁 T0、无 `NUCFixCore`/安装目录/状态/快捷方式、NSS Run/Approved 不变、`UniwillService` 运行且二进制为原厂哈希、无受管 `.bak` 残留；落位夹具验证 `.bak` 创建、重复落位不覆盖、拒绝覆盖外来备份；完整安装并检查服务自动启动、ImagePath 引号、管道连接与 vendor PID、文件/快捷方式/状态、UI 控制页、Core 服务重启后重连、`.bak` 与原厂哈希、状态中的备份记录、安装 T0 不含受管 `.bak`、驱动存储未变、`restore --prune --dry-run` 保留受管 `.bak` 与 `1UniwillConsole.bak`；常规卸载后复核门禁 T0、原厂哈希、`.bak` 清理、无服务/文件/进程/启动项残留；再模拟 T0 损坏：完整 restore 仍退出 2，卸载降级还原二进制、输出 DEGRADED、状态记 `Degraded`/`uninstalled-degraded`、`.bak` 被消费；事件日志无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。门禁另模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备：安装把任务写为 1，卸载恢复到 2，守卫值保持不存在；随后恢复本机的守卫链与 `State=1`。
 - 默认安装路径（不带 `--no-start-ui`）另行验证通过 shell 拉起 `NUCFix.Ui`；门禁使用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
 

@@ -9,3 +9,7 @@
 | P5.2 | p3 | f60c199 | RESULT: PASS | 78 | 0 | - | tools/gate/launch.ps1 -Phase P5.2 -Gate p3 |
 | P4 | p4 | 05f7c6e | RESULT: FAIL (3) | 21 | 3 | native startup install returned 1; full install failed: exit 1; exception: full install failed | tools/gate/launch.ps1 -Phase P4 -Gate p4 |
 | P4 | p4 | 26a61e1 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P4 -Gate p4 |
+| P5.2-fix | p4 | 05d3002 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate p4 |
+| P5.2-fix | e2e | 05d3002 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate e2e |
+| P5.2-fix | p3 | 05d3002 | RESULT: PASS | 78 | 0 | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate p3 |
+| P5.2-fix | p4 | 05d3002 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.2-fix -Gate p4 |

@@ -617,7 +617,7 @@ namespace NUCFix.Installer
 
         private static bool Rollback(InstallerOptions options, InstallerState state, string reason)
         {
-            string failedStage = state.Stage ?? "";
+            string failedStage = RollbackStage(state);
             InstallerLog.Write("rollback: stage=" + failedStage + " reason=" + reason);
             InstallerLog.Write(NssPackage.BoundaryLine(NssPackage.Detect()));
             state.LastError = reason;
@@ -769,9 +769,27 @@ namespace NUCFix.Installer
 
         private static void SaveStage(InstallerState state, InstallerOptions options, string stage)
         {
-            state.Stage = stage;
+            NoteStage(state, stage);
             SaveState(state, options);
             InstallerLog.Write("stage=" + stage);
+        }
+
+        // Stage only ever holds the current step, which during an interrupted uninstall or a
+        // failed rollback is no longer an install step. Rollback needs the furthest install
+        // stage that was actually reached, so it is tracked separately here.
+        internal static void NoteStage(InstallerState state, string stage)
+        {
+            state.Stage = stage;
+            int index = Array.IndexOf(StageOrder, stage);
+            if (index < 0) return;
+            int highest = Array.IndexOf(StageOrder, state.MaxStage ?? "");
+            if (index > highest) state.MaxStage = stage;
+        }
+
+        internal static string RollbackStage(InstallerState state)
+        {
+            if (!string.IsNullOrEmpty(state.MaxStage)) return state.MaxStage;
+            return state.Stage ?? "";
         }
 
         private static string UtcNow()

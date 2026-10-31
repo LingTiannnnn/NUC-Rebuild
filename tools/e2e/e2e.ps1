@@ -13,6 +13,7 @@ $log      = Join-Path $root 'staging\e2e.log'
 Start-Transcript -Path $log -Force | Out-Null
 
 $patched  = $false
+$restoreOk = $false
 $gateExit = 0
 
 function Section([string]$text) {
@@ -109,7 +110,24 @@ try {
 
     Section '7 subscribe stress'
     for ($i = 1; $i -le 8; $i++) {
-        & $client kill 'ws://localhost:58594/UniwillService' 1200 | Out-Null
+        $out = @(& $client kill 'ws://localhost:58594/UniwillService' 1200 2>&1)
+        $code = $LASTEXITCODE
+        $text = ($out -join "`n")
+        foreach ($line in $out) { Write-Host ('  ' + [string]$line) }
+
+        # kill mode terminates itself, so its exit code is not a success signal; the
+        # evidence is the subscription and notification lines this round printed.
+        if ($code -eq 2) { throw ("cycle " + $i + ": client could not subscribe: " + $text) }
+        if ($text -notmatch 'sysmon subscribe\s*:\s*True') {
+            throw ("cycle " + $i + ": subscription was not accepted: " + $text)
+        }
+        if ($text -notmatch 'notifications held\s*:\s*\d+') {
+            throw ("cycle " + $i + ": no notification count was reported: " + $text)
+        }
+        if ($text -notmatch 'self kill at') {
+            throw ("cycle " + $i + ": the client never reached its self kill: " + $text)
+        }
+
         Start-Sleep -Milliseconds 700
         $state = (Get-Service -Name 'UniwillService').Status
         Write-Host ("cycle " + $i + "  : service=" + $state)
@@ -137,6 +155,7 @@ try {
     Section '10 restore'
     & $patcher restore --manifest $manifest --stop-service --start-service
     if ($LASTEXITCODE -ne 0) { throw ("restore failed: " + $LASTEXITCODE) }
+    $restoreOk = $true
     $patched = $false
     if (-not (Test-Path $bak)) { throw 'restore removed the managed .bak without --prune' }
 
@@ -160,6 +179,7 @@ catch {
         try {
             & $patcher restore --manifest $manifest --stop-service --start-service
             Write-Host ("rollback  : exit " + $LASTEXITCODE)
+            if ($LASTEXITCODE -eq 0) { $restoreOk = $true }
         }
         catch {
             Write-Host ("rollback  : failed " + $_.Exception.Message)
@@ -174,15 +194,19 @@ finally {
 
     $bak = $live + '.bak'
     if (Test-Path $bak) {
-        try {
-            $expected = ([string](Get-Content $spec -Raw | ConvertFrom-Json).OriginalSha256).ToLower()
-            if ((Get-FileHash -Path $bak -Algorithm SHA256).Hash.ToLower() -eq $expected) {
-                Remove-Item $bak -Force
-            } else {
-                Write-Host ('final     : kept foreign .bak ' + $bak)
+        if (-not $restoreOk) {
+            Write-Host ('final     : kept .bak; no successful restore backed it up ' + $bak)
+        } else {
+            try {
+                $expected = ([string](Get-Content $spec -Raw | ConvertFrom-Json).OriginalSha256).ToLower()
+                if ((Get-FileHash -Path $bak -Algorithm SHA256).Hash.ToLower() -eq $expected) {
+                    Remove-Item $bak -Force
+                } else {
+                    Write-Host ('final     : kept foreign .bak ' + $bak)
+                }
+            } catch {
+                Write-Host ('final     : .bak cleanup failed ' + $_.Exception.Message)
             }
-        } catch {
-            Write-Host ('final     : .bak cleanup failed ' + $_.Exception.Message)
         }
     }
 

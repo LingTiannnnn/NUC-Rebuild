@@ -616,9 +616,20 @@ namespace NUCFix.Ui
             _lastDefaultsUtc = DateTime.UtcNow;
             List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
             _defaultsSkipped = 0;
+            // Benchmark mode gates every other performance write, so it goes first even
+            // though the defaults file stays in its readable order.
+            List<DefaultsEntry> ordered = new List<DefaultsEntry>();
             for (int i = 0; i < _defaults.Items.Count; i++)
             {
-                DefaultsEntry entry = _defaults.Items[i];
+                if (_defaults.Items[i].Item == "benchmarkMode") ordered.Add(_defaults.Items[i]);
+            }
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                if (_defaults.Items[i].Item != "benchmarkMode") ordered.Add(_defaults.Items[i]);
+            }
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                DefaultsEntry entry = ordered[i];
                 if (DefaultsSkipReason(entry).Length > 0)
                 {
                     _defaultsSkipped++;
@@ -761,11 +772,18 @@ namespace NUCFix.Ui
                 _writePage.SetApplyingProgress(index, _writeTotal, UiState.ItemText(write.Key));
             }
 
-            _writeClient.SendSet(write.Key, write.Value, 10000, delegate(WriteReply reply)
+            bool replyDelivered = false;
+            bool sent = _writeClient.SendSet(write.Key, write.Value, 10000, delegate(WriteReply reply)
             {
+                replyDelivered = true;
                 if (Dispatcher.CheckAccess()) HandleWriteReply(reply);
                 else Dispatcher.BeginInvoke(new Action(delegate { HandleWriteReply(reply); }));
             });
+
+            // SendSet can reject a write without ever calling back (its single-slot path).
+            // Only a bare false needs the sequence closed here; a synchronous callback has
+            // already advanced or finished it.
+            if (!sent && !replyDelivered) FinishWriteSequence(true, "写入未发出");
         }
 
         private void HandleWriteReply(WriteReply reply)

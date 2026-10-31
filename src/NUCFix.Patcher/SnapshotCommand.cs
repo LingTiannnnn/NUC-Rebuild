@@ -23,6 +23,14 @@ internal static class SnapshotCommand
 
     public static int Run(string outDir, string toolVersion)
     {
+        string manifestPath = Path.Combine(outDir, "manifest.json");
+        if (File.Exists(manifestPath))
+        {
+            Console.WriteLine("refused   : baseline already exists at " + Path.GetFullPath(manifestPath)
+                + "; use --out <new dir>");
+            return 2;
+        }
+
         Directory.CreateDirectory(outDir);
 
         Manifest m = new Manifest();
@@ -40,7 +48,6 @@ internal static class SnapshotCommand
         CollectStartup(m);
         CollectNss(m);
 
-        string manifestPath = Path.Combine(outDir, "manifest.json");
         WriteJson(manifestPath, m);
 
         Console.WriteLine();
