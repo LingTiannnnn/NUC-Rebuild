@@ -30,7 +30,7 @@ namespace NUCFix.Ui
         {
             new ControlGroup("performance", "性能", "基准模式、性能配置、被动散热与 NVIDIA Whisper Mode"),
             new ControlGroup("fan", "风扇", "风扇模式与转速曲线"),
-            new ControlGroup("lighting", "灯效", "键盘灯开关、单区颜色与亮度；灯条与机箱灯尚未接管"),
+            new ControlGroup("lighting", "灯效", "键盘灯开关、单区颜色、亮度与空闲熄灭；灯条与机箱灯尚未接管"),
             new ControlGroup("shortcuts", "快捷开关", "Windows 键与 Fn 锁定；数字键盘与 OSD 尚未接管"),
             new ControlGroup("display", "显示设置", "五个已保存显示模式；亮度、对比度与自定义颜色尚未接入"),
             new ControlGroup("battery", "电池", "充电上限与自定义上限；充电速率尚未接入")

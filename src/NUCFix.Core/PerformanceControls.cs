@@ -39,7 +39,8 @@ namespace NUCFix.Core
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
             "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit",
-            "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc"
+            "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
+            "keyboardIdleTimerAc", "keyboardIdleTimerDc"
         };
 
         // Display mode types are matched by enum name in both directions so the pipe payload
@@ -114,7 +115,7 @@ namespace NUCFix.Core
                     error = "invalid value: " + ShortValue(raw);
                     return false;
                 }
-                canonical = KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(color));
+                canonical = KeyboardLighting.FormatColor(color);
                 return true;
             }
 
@@ -127,6 +128,18 @@ namespace NUCFix.Core
                     return false;
                 }
                 canonical = level.ToString(CultureInfo.InvariantCulture);
+                return true;
+            }
+
+            if (item == "keyboardIdleTimerAc" || item == "keyboardIdleTimerDc")
+            {
+                int seconds;
+                if (!TryInt(raw, out seconds) || seconds < 0 || seconds > 86400)
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = seconds.ToString(CultureInfo.InvariantCulture);
                 return true;
             }
 
@@ -199,6 +212,30 @@ namespace NUCFix.Core
         public static int ApplyGapMs(string item)
         {
             return IsKeyLockItem(item) ? 1000 : 0;
+        }
+
+        // The vendor scales warm keyboard colors while applying a profile. A readback is
+        // confirmed when it is either the exact request (already satisfied/no-op) or the
+        // vendor's one-shot projection of it; every other item stays strictly equal.
+        public static bool MatchesReadback(string item, string requested, string observed)
+        {
+            if (requested == null || observed == null) return false;
+            if (item == "keyboardColor")
+            {
+                if (observed == requested) return true;
+                RGB color;
+                return KeyboardLighting.TryParseColor(requested, out color)
+                    && observed == KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(color));
+            }
+            return observed == requested;
+        }
+
+        // Re-sending a color that the profile already holds (either the request itself or the
+        // vendor projection) would scale warm colors again and darken them.
+        public static bool ShouldSkipApply(string item, string requested, string live)
+        {
+            return item == "keyboardColor" && !string.IsNullOrEmpty(live)
+                && MatchesReadback(item, requested, live);
         }
 
         // Disabled is the inverse of passiveCooling; keep the single inversion here.
@@ -348,6 +385,18 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "keyboardIdleTimerAc")
+            {
+                client.SetKeyboardIdleTimer(int.Parse(canonical, CultureInfo.InvariantCulture), true);
+                return;
+            }
+
+            if (item == "keyboardIdleTimerDc")
+            {
+                client.SetKeyboardIdleTimer(int.Parse(canonical, CultureInfo.InvariantCulture), false);
+                return;
+            }
+
             if (item == "batteryMode")
             {
                 client.SetBatteryMode(ParseBattery(canonical));
@@ -401,6 +450,13 @@ namespace NUCFix.Core
             {
                 Tuple<int, int> brightness = client.ReadKeyboardBrightness();
                 return (item == "keyboardBrightnessAc" ? brightness.Item1 : brightness.Item2)
+                    .ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (item == "keyboardIdleTimerAc" || item == "keyboardIdleTimerDc")
+            {
+                Tuple<int, int> timers = client.ReadKeyboardIdleTimers();
+                return (item == "keyboardIdleTimerAc" ? timers.Item1 : timers.Item2)
                     .ToString(CultureInfo.InvariantCulture);
             }
 
@@ -617,7 +673,8 @@ namespace NUCFix.Core
     internal static class WriteRunner
     {
         public static WriteResult Run(string item, string requested, Action apply, Func<string> read,
-            int pollMs, int windowMs, DateTime bodyDeadlineUtc, int applyGapMs = 0, string gapKey = null)
+            int pollMs, int windowMs, DateTime bodyDeadlineUtc, int applyGapMs = 0, string gapKey = null,
+            Func<string, string, bool> matches = null)
         {
             WriteResult result = new WriteResult();
             result.Item = item;
@@ -678,7 +735,8 @@ namespace NUCFix.Core
                 {
                     readAny = true;
                     result.Observed = observed;
-                    if (observed == requested)
+                    bool matched = matches == null ? observed == requested : matches(requested, observed);
+                    if (matched)
                     {
                         result.Confirmed = true;
                         result.ElapsedMs = timer.ElapsedMilliseconds;

@@ -42,37 +42,22 @@ namespace NUCFix.Core
                 + color.B.ToString("X2", CultureInfo.InvariantCulture);
         }
 
+        public static bool IsWarmColor(RGB color)
+        {
+            return color.R > 230 && color.B < 20;
+        }
+
         // The vendor service scales the green component of warm colors (R>230, B<20) by
-        // 0.7 while applying a profile. Its profile then contains the scaled color, so a
-        // second apply would dim it again. The canonical color keeps already-reachable
-        // warm colors and projects only out-of-gamut ones into the 0..178 range.
+        // 0.7 while applying a profile. This is its normal calibration; the write path sends
+        // the user's color unchanged and this helper only predicts the profile readback.
         public static RGB ProjectColor(RGB color)
         {
-            if (color.R > 230 && color.B < 20)
+            if (IsWarmColor(color))
             {
                 int scaled = (int)Math.Floor(color.G * 0.7);
                 color.G = (byte)(scaled < 0 ? 0 : scaled > 255 ? 255 : scaled);
             }
             return color;
-        }
-
-        public static RGB CanonicalColor(RGB color)
-        {
-            if (color.R > 230 && color.B < 20 && color.G > 178)
-                return ProjectColor(color);
-            return color;
-        }
-
-        // Inverse of the vendor's scale for one warm-color application: sending this value
-        // makes the vendor store the canonical color instead of dimming it again.
-        public static RGB PrepareColor(RGB canonical)
-        {
-            if (canonical.R > 230 && canonical.B < 20 && canonical.G > 0)
-            {
-                int pre = (int)Math.Ceiling(canonical.G / 0.7);
-                canonical.G = (byte)(pre > 255 ? 255 : pre);
-            }
-            return canonical;
         }
 
         // Canonical form is six upper-case hex digits without a leading '#'; both forms are

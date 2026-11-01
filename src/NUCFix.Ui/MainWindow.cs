@@ -479,10 +479,7 @@ namespace NUCFix.Ui
             {
                 _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
             }
-            if (_page == "lighting")
-            {
-                _lightingPage.Update(snapshot, connected, LightingSupported());
-            }
+            _lightingPage.Update(snapshot, connected, LightingSupported());
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
 
             _monitorPage.SetSnapshot(snapshot);
@@ -595,7 +592,7 @@ namespace NUCFix.Ui
 
             if (UiState.GetBool(lastWrite, "confirmed"))
             {
-                string valueText = UiState.ItemValueText(item, string.IsNullOrEmpty(observed) ? requested : observed);
+                string valueText = UiState.WriteValueText(item, requested, observed);
                 AppendMessage(StatusLevel.Ok, "写入" + itemText + " 已确认（" + valueText + "）");
             }
             else
@@ -863,9 +860,8 @@ namespace NUCFix.Ui
             if (reply.Confirmed)
             {
                 _writeConfirmed++;
-                string observed = string.IsNullOrEmpty(reply.Observed) ? reply.Requested : reply.Observed;
                 AppendMessage(StatusLevel.Ok, "写入" + itemLabel + " 已确认（" +
-                    UiState.ItemValueText(item, observed) + "）");
+                    UiState.WriteValueText(item, reply.Requested, reply.Observed) + "）");
                 RecordSetOnceResult(item, reply);
                 if (item == "profile" && _writeQueue != null && _writeQueue.Count > 0)
                 {
@@ -983,6 +979,9 @@ namespace NUCFix.Ui
         private void UpdateAfterWrite(Dictionary<string, object> snapshot)
         {
             if (snapshot == null) return;
+            // The reply snapshot already carries the confirmed desired state; use it for the
+            // page and dump instead of waiting for the next watch frame.
+            _snapshot = snapshot;
             if (_settingsPage.CurrentGroup.Length > 0)
             {
                 List<CatalogItem> items = _catalog != null
@@ -990,10 +989,7 @@ namespace NUCFix.Ui
                     : new List<CatalogItem>();
                 _settingsPage.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
             }
-            if (_page == "lighting")
-            {
-                _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported());
-            }
+            _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported());
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
@@ -1169,9 +1165,14 @@ namespace NUCFix.Ui
                 state["keyboardLedsEnabledKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardLedsEnabledKnown");
                 state["keyboardColor"] = _snapshot != null ? UiState.GetString(_snapshot, "keyboardColor") : "";
                 state["keyboardColorKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardColorKnown");
+                state["keyboardColorRequested"] = UiState.KeyboardColorRequested(_snapshot);
+                state["lightingSelectedColor"] = _lightingPage.SelectedColor;
                 state["keyboardBrightnessAc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardBrightnessAc") : -1;
                 state["keyboardBrightnessDc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardBrightnessDc") : -1;
                 state["keyboardBrightnessKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardBrightnessKnown");
+                state["keyboardIdleTimerAc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardIdleTimerAc") : -1;
+                state["keyboardIdleTimerDc"] = _snapshot != null ? UiState.GetInt(_snapshot, "keyboardIdleTimerDc") : -1;
+                state["keyboardIdleTimerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardIdleTimerKnown");
                 state["keyboardEffect"] = _snapshot != null ? UiState.GetString(_snapshot, "keyboardEffect") : "";
                 state["keyboardEffectKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardEffectKnown");
                 state["powerPluggedIn"] = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
@@ -1182,6 +1183,8 @@ namespace NUCFix.Ui
                 state["lightingStagedColor"] = _lightingPage.StagedColor;
                 state["lightingStagedBrightnessAc"] = _lightingPage.StagedBrightnessAc;
                 state["lightingStagedBrightnessDc"] = _lightingPage.StagedBrightnessDc;
+                state["lightingStagedIdleTimerAc"] = _lightingPage.StagedIdleTimerAc;
+                state["lightingStagedIdleTimerDc"] = _lightingPage.StagedIdleTimerDc;
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;

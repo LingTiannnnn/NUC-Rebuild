@@ -1299,57 +1299,94 @@ namespace NUCFix.Ui
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
             page.Show(snapshot, true, true);
 
-            Check(report, ref failures, page.RowCount == 4 &&
+            Check(report, ref failures, page.RowCount == 6 &&
                 page.RowLabel(0) == "键盘灯" && page.RowLabel(1) == "单区颜色" &&
                 page.RowLabel(2) == "外接电源亮度" && page.RowLabel(3) == "电池亮度" &&
+                page.RowLabel(4) == "外接电源空闲熄灭" && page.RowLabel(5) == "电池空闲熄灭" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
-                page.RowState(2) == "ready" && page.RowState(3) == "ready",
-                "lighting: four rows render with live state");
+                page.RowState(2) == "ready" && page.RowState(3) == "ready" &&
+                page.RowState(4) == "ready" && page.RowState(5) == "ready",
+                "lighting: six rows render with live state");
             Check(report, ref failures, page.RowCurrent(0) == "当前：开" &&
                 page.RowCurrent(1) == "当前：#FF0000" &&
                 page.RowCurrent(2).IndexOf("40%", StringComparison.Ordinal) >= 0 &&
                 page.RowCurrent(2).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
                 page.RowCurrent(3).IndexOf("60%", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(4) == "当前：不超时 · 生效中" &&
+                page.RowCurrent(5) == "当前：30 秒" &&
                 page.PowerText.IndexOf("外接电源", StringComparison.Ordinal) >= 0,
                 "lighting: current values mark the active power side");
+
+            Dictionary<string, object> warm = LedSnapshot(true, "FF7300", 40, 60, true);
+            warm["desired"] = new Dictionary<string, string> { { "keyboardColor", "FFA500" } };
+            LightingPage warmPage = new LightingPage();
+            warmPage.Show(warm, true, true);
+            Check(report, ref failures, warmPage.SelectedColor == "FFA500" &&
+                warmPage.RowCurrent(1) == "当前：#FFA500" &&
+                warmPage.RowCurrent(1).IndexOf("FF7300", StringComparison.Ordinal) < 0,
+                "lighting: the page shows the color request and hides the vendor profile color");
+
+            Dictionary<string, object> restored = LedSnapshot(true, "FF7300", 40, 60, true);
+            restored.Remove("desired");
+            List<object> restoreItems = new List<object>();
+            Dictionary<string, object> restoreColor = new Dictionary<string, object>();
+            restoreColor["key"] = "keyboardColor";
+            restoreColor["value"] = "FFA500";
+            restoreColor["state"] = "done";
+            restoreColor["attempts"] = 1;
+            restoreItems.Add(restoreColor);
+            restored["restore"] = new Dictionary<string, object> { { "items", restoreItems } };
+            LightingPage restoredPage = new LightingPage();
+            restoredPage.Show(restored, true, true);
+            Check(report, ref failures, restoredPage.SelectedColor == "FFA500" &&
+                restoredPage.RowCurrent(1) == "当前：#FFA500",
+                "lighting: after a Core restart the saved replay request is shown");
 
             Check(report, ref failures, page.SelectColor("#00ff00") &&
                 page.StagedColor == "00FF00" && page.RowState(1) == "staged" &&
                 page.SetBrightness(true, 35) && page.StagedBrightnessAc == 35 &&
                 page.SetBrightness(false, 55) && page.StagedBrightnessDc == 55 &&
+                page.SelectIdleTimer(true, "300") && page.StagedIdleTimerAc == "300" &&
+                page.SelectIdleTimer(false, "60") && page.StagedIdleTimerDc == "60" &&
                 page.SelectEnabled("false") && page.StagedEnabled == "false",
-                "lighting: switch, color and both brightness sides stage");
+                "lighting: switch, color, brightness and idle timers stage");
             List<KeyValuePair<string, string>> changes = page.PendingChanges();
-            Check(report, ref failures, changes.Count == 4 &&
+            Check(report, ref failures, changes.Count == 6 &&
                 changes[0].Key == "keyboardColor" && changes[0].Value == "00FF00" &&
                 changes[1].Key == "keyboardBrightnessAc" && changes[1].Value == "35" &&
                 changes[2].Key == "keyboardBrightnessDc" && changes[2].Value == "55" &&
-                changes[3].Key == "keyboardLedsEnabled" && changes[3].Value == "false" &&
+                changes[3].Key == "keyboardIdleTimerAc" && changes[3].Value == "300" &&
+                changes[4].Key == "keyboardIdleTimerDc" && changes[4].Value == "60" &&
+                changes[5].Key == "keyboardLedsEnabled" && changes[5].Value == "false" &&
                 page.ApplyButton.IsEnabled,
                 "lighting: applying off goes last so it wins over lighting changes");
 
             page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(report, ref failures, applied.Count == 4 &&
-                applied[0].Key == "keyboardColor" && applied[3].Key == "keyboardLedsEnabled",
+            Check(report, ref failures, applied.Count == 6 &&
+                applied[0].Key == "keyboardColor" && applied[5].Key == "keyboardLedsEnabled",
                 "lighting: apply sends the pending changes");
-            page.ApplyCompleted(4, 0, false, "");
+            page.ApplyCompleted(6, 0, false, "");
 
             Dictionary<string, object> off = LedSnapshot(false, "FF0000", 40, 60, true);
             LightingPage offPage = new LightingPage();
             offPage.Show(off, true, true);
             Check(report, ref failures, offPage.RowState(1) == "ready" &&
-                offPage.RowState(2) == "ready" && offPage.RowState(3) == "ready",
-                "lighting: color and brightness stay editable while the keyboard is off");
+                offPage.RowState(2) == "ready" && offPage.RowState(3) == "ready" &&
+                offPage.RowState(4) == "ready" && offPage.RowState(5) == "ready",
+                "lighting: lighting values and idle timers stay editable while off");
             Check(report, ref failures, offPage.RowCurrent(0) == "当前：关" &&
                 offPage.SelectEnabled("true") && offPage.SelectColor("00FF00") &&
-                offPage.SetBrightness(true, 30) && offPage.SetBrightness(false, 50),
+                offPage.SetBrightness(true, 30) && offPage.SetBrightness(false, 50) &&
+                offPage.SelectIdleTimer(true, "300") && offPage.SelectIdleTimer(false, "60"),
                 "lighting: an off keyboard can be switched on with lighting values");
             changes = offPage.PendingChanges();
-            Check(report, ref failures, changes.Count == 4 &&
+            Check(report, ref failures, changes.Count == 6 &&
                 changes[0].Key == "keyboardLedsEnabled" && changes[0].Value == "true" &&
                 changes[1].Key == "keyboardColor" &&
                 changes[2].Key == "keyboardBrightnessAc" &&
-                changes[3].Key == "keyboardBrightnessDc",
+                changes[3].Key == "keyboardBrightnessDc" &&
+                changes[4].Key == "keyboardIdleTimerAc" &&
+                changes[5].Key == "keyboardIdleTimerDc",
                 "lighting: switching on goes first so the service reapplies the profile");
 
             Dictionary<string, object> battery = LedSnapshot(true, "FF0000", 40, 60, false);
@@ -1357,30 +1394,36 @@ namespace NUCFix.Ui
             batteryPage.Show(battery, true, true);
             Check(report, ref failures, batteryPage.PowerText.IndexOf("电池", StringComparison.Ordinal) >= 0 &&
                 batteryPage.RowCurrent(3).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
-                batteryPage.RowCurrent(2).IndexOf("生效中", StringComparison.Ordinal) < 0,
+                batteryPage.RowCurrent(2).IndexOf("生效中", StringComparison.Ordinal) < 0 &&
+                batteryPage.RowCurrent(5).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
+                batteryPage.RowCurrent(4).IndexOf("生效中", StringComparison.Ordinal) < 0,
                 "lighting: the battery side is marked when unplugged");
 
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
             unreadPage.Show(unread, true, true);
-            Check(report, ref failures, unreadPage.RowCount == 4 &&
+            Check(report, ref failures, unreadPage.RowCount == 6 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "unknown" &&
+                unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "unknown" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.SelectEnabled("true") &&
-                !unreadPage.SelectColor("00FF00") && !unreadPage.SetBrightness(true, 30),
+                !unreadPage.SelectColor("00FF00") && !unreadPage.SetBrightness(true, 30) &&
+                !unreadPage.SelectIdleTimer(true, "300"),
                 "lighting: an unread state stays unknown and read-only");
 
             LightingPage unsupported = new LightingPage();
             unsupported.Show(snapshot, true, false);
             Check(report, ref failures, unsupported.RowState(0) == "unsupported" &&
-                unsupported.RowState(1) == "unsupported" && !unsupported.RowEnabled(1) &&
-                !unsupported.SelectColor("00FF00"),
+                unsupported.RowState(1) == "unsupported" && unsupported.RowState(4) == "unsupported" &&
+                unsupported.RowState(5) == "unsupported" && !unsupported.RowEnabled(1) &&
+                !unsupported.SelectColor("00FF00") && !unsupported.SelectIdleTimer(true, "300"),
                 "lighting: a missing keyboard feature is unsupported and read-only");
 
             LightingPage disconnected = new LightingPage();
             disconnected.Show(snapshot, false, true);
             Check(report, ref failures, disconnected.RowState(0) == "locked" &&
-                disconnected.RowState(1) == "locked" && !disconnected.RowEnabled(0) &&
+                disconnected.RowState(1) == "locked" && disconnected.RowState(4) == "locked" &&
+                !disconnected.RowEnabled(0) &&
                 disconnected.RowNote(1).IndexOf("未连接", StringComparison.Ordinal) >= 0,
                 "lighting: a disconnected control service locks every row");
 
@@ -1391,8 +1434,22 @@ namespace NUCFix.Ui
                 ControlSpec.CanonicalColor("#GG0000") == null &&
                 ControlSpec.CanonicalValue("keyboardBrightnessAc", "100") == "100" &&
                 ControlSpec.CanonicalValue("keyboardBrightnessDc", "101") == null &&
-                ControlSpec.CanonicalValue("keyboardBrightnessAc", "-1") == null,
-                "lighting: color and brightness values canonicalize");
+                ControlSpec.CanonicalValue("keyboardBrightnessAc", "-1") == null &&
+                ControlSpec.CanonicalValue("keyboardIdleTimerAc", "300") == "300" &&
+                ControlSpec.CanonicalValue("keyboardIdleTimerDc", "86400") == "86400" &&
+                ControlSpec.CanonicalValue("keyboardIdleTimerAc", "86401") == null &&
+                ControlSpec.CanonicalValue("keyboardIdleTimerDc", "abc") == null,
+                "lighting: color, brightness and idle timer values canonicalize");
+            Check(report, ref failures,
+                UiState.IdleTimerText("0") == "不超时" &&
+                UiState.IdleTimerText("5") == "5 秒" &&
+                UiState.IdleTimerText("60") == "1 分钟" &&
+                UiState.IdleTimerText("300") == "5 分钟" &&
+                UiState.IdleTimerText("10") == "10 秒（非预设）" &&
+                UiState.WriteValueText("keyboardColor", "FFA500", "FF7300") == "#FFA500" &&
+                UiState.WriteValueText("keyboardBrightnessAc", "40", "41") == "41%" &&
+                UiState.KeyboardColorRequested(warm) == "FFA500",
+                "lighting: idle text, color messages and saved request are localized");
         }
 
         private static Dictionary<string, object> LedSnapshot(bool enabled, string color,
@@ -1406,10 +1463,14 @@ namespace NUCFix.Ui
             snapshot["keyboardBrightnessAc"] = ac;
             snapshot["keyboardBrightnessDc"] = dc;
             snapshot["keyboardBrightnessKnown"] = true;
+            snapshot["keyboardIdleTimerAc"] = 0;
+            snapshot["keyboardIdleTimerDc"] = 30;
+            snapshot["keyboardIdleTimerKnown"] = true;
             snapshot["keyboardEffect"] = "Monocolor";
             snapshot["keyboardEffectKnown"] = true;
             snapshot["powerPluggedIn"] = plugged;
             snapshot["powerKnown"] = true;
+            snapshot["desired"] = new Dictionary<string, string> { { "keyboardColor", color } };
             return snapshot;
         }
 
@@ -1686,12 +1747,17 @@ namespace NUCFix.Ui
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "lighting" &&
                     UiState.GetString(dump, "group") == "lighting" &&
-                    UiState.GetInt(dump, "lightingRowCount") == 4 &&
+                    UiState.GetInt(dump, "lightingRowCount") == 6 &&
                     UiState.GetBool(dump, "keyboardLedsEnabled") &&
                     UiState.GetBool(dump, "keyboardLedsEnabledKnown") &&
                     UiState.GetString(dump, "keyboardColor") == "00FF00" &&
+                    UiState.GetString(dump, "keyboardColorRequested") == "00FF00" &&
+                    UiState.GetString(dump, "lightingSelectedColor") == "00FF00" &&
                     UiState.GetInt(dump, "keyboardBrightnessAc") == 35 &&
                     UiState.GetInt(dump, "keyboardBrightnessDc") == 55 &&
+                    UiState.GetInt(dump, "keyboardIdleTimerAc") == 0 &&
+                    UiState.GetInt(dump, "keyboardIdleTimerDc") == 30 &&
+                    UiState.GetBool(dump, "keyboardIdleTimerKnown") &&
                     UiState.GetBool(dump, "powerPluggedIn"),
                     "navigation: the lighting tile opens the lighting page and dumps its fields");
                 CallWindow(window, "BackToControl");

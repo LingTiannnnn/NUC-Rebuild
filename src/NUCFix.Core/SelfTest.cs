@@ -30,6 +30,7 @@ namespace NUCFix.Core
             DesiredStateLifecycle();
             DesiredStateStoreRoundtrip();
             DesiredStateStoreRejectsBadFiles();
+            DesiredStateStoreMigratesV1();
             DesiredStateStoreSurvivesWriteFailure();
             ReplayItemMapping();
             ReplayOrderAndStableWindow();
@@ -138,7 +139,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 15, "catalog: fifteen control items");
+            Check(PerformanceControls.KnownItems.Length == 17, "catalog: seventeen control items");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -225,27 +226,48 @@ namespace NUCFix.Core
                 && error == "invalid value: 101", "catalog: keyboard brightness rejects above 100");
             Check(!PerformanceControls.TryCanonicalize("keyboardBrightnessDc", "-1", out canonical, out error)
                 && error == "invalid value: -1", "catalog: keyboard brightness rejects negatives");
-            Check(PerformanceControls.TryCanonicalize("keyboardColor", "FF7300", out canonical, out error)
-                && canonical == "FF7300", "catalog: an in-gamut warm color keeps its value");
+            Check(PerformanceControls.TryCanonicalize("keyboardColor", "FFA500", out canonical, out error)
+                && canonical == "FFA500", "catalog: a warm color keeps the user request");
             Check(PerformanceControls.TryCanonicalize("keyboardColor", "FFFF00", out canonical, out error)
-                && canonical == "FFB200", "catalog: an out-of-gamut warm color is projected");
-            RGB warm = new RGB { R = 0xFF, G = 0x73, B = 0x00 };
-            Check(KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(warm)) == "FFA500"
-                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(
-                    KeyboardLighting.PrepareColor(warm))) == "FF7300",
-                "catalog: warm color preparation round-trips through the vendor scale");
+                && canonical == "FFFF00", "catalog: an out-of-gamut warm color is not projected");
+            RGB red = new RGB { R = 0xFF, G = 0x00, B = 0x00 };
+            RGB limit = new RGB { R = 0xFF, G = 178, B = 0x00 };
+            RGB over = new RGB { R = 0xFF, G = 179, B = 0x00 };
             RGB yellow = new RGB { R = 0xFF, G = 0xFF, B = 0x00 };
-            Check(KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(yellow)) == "FFB200"
-                && KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(
-                    KeyboardLighting.CanonicalColor(yellow))) == "FFFF00"
-                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(
-                    KeyboardLighting.PrepareColor(KeyboardLighting.CanonicalColor(yellow)))) == "FFB200",
-                "catalog: the warm gamut limit round-trips");
             RGB green = new RGB { R = 0x00, G = 0xFF, B = 0x00 };
-            Check(KeyboardLighting.FormatColor(KeyboardLighting.PrepareColor(green)) == "00FF00"
-                && KeyboardLighting.FormatColor(KeyboardLighting.CanonicalColor(green)) == "00FF00"
+            Check(KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(red)) == "FF0000"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(limit)) == "FF7C00"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(over)) == "FF7D00"
+                && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(yellow)) == "FFB200"
                 && KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(green)) == "00FF00",
-                "catalog: cool colors are not scaled");
+                "catalog: warm projection uses the vendor scale at its boundaries");
+            Check(KeyboardLighting.IsWarmColor(new RGB { R = 230, G = 100, B = 19 }) == false
+                && KeyboardLighting.IsWarmColor(new RGB { R = 231, G = 100, B = 19 }) == true
+                && KeyboardLighting.IsWarmColor(new RGB { R = 231, G = 100, B = 20 }) == false,
+                "catalog: warm color condition is R>230 and B<20");
+            Check(PerformanceControls.MatchesReadback("keyboardColor", "FFA500", "FF7300")
+                && PerformanceControls.MatchesReadback("keyboardColor", "FFA500", "FFA500")
+                && !PerformanceControls.MatchesReadback("keyboardColor", "FFA500", "FF5000")
+                && PerformanceControls.MatchesReadback("profile", "Balanced", "Balanced")
+                && !PerformanceControls.MatchesReadback("profile", "Balanced", "Performance"),
+                "catalog: readback matching accepts the vendor projection");
+            Check(PerformanceControls.ShouldSkipApply("keyboardColor", "FFA500", "FF7300")
+                && PerformanceControls.ShouldSkipApply("keyboardColor", "FFA500", "FFA500")
+                && !PerformanceControls.ShouldSkipApply("keyboardColor", "FFA500", "FF0000")
+                && !PerformanceControls.ShouldSkipApply("profile", "Balanced", "Balanced"),
+                "catalog: only an already-satisfied color write is skipped");
+            Check(PerformanceControls.TryCanonicalize("keyboardIdleTimerAc", 300, out canonical, out error)
+                && canonical == "300", "catalog: keyboard AC idle timer canonical");
+            Check(PerformanceControls.TryCanonicalize("keyboardIdleTimerDc", "0", out canonical, out error)
+                && canonical == "0", "catalog: keyboard DC idle timer accepts off");
+            Check(PerformanceControls.TryCanonicalize("keyboardIdleTimerAc", "86400", out canonical, out error)
+                && canonical == "86400", "catalog: keyboard idle timer accepts one day");
+            Check(!PerformanceControls.TryCanonicalize("keyboardIdleTimerAc", "86401", out canonical, out error)
+                && error == "invalid value: 86401", "catalog: keyboard idle timer rejects above one day");
+            Check(!PerformanceControls.TryCanonicalize("keyboardIdleTimerDc", "-1", out canonical, out error)
+                && error == "invalid value: -1", "catalog: keyboard idle timer rejects negatives");
+            Check(!PerformanceControls.TryCanonicalize("keyboardIdleTimerDc", "abc", out canonical, out error)
+                && error == "invalid value: abc", "catalog: keyboard idle timer rejects text");
 
             Check(!PerformanceControls.TryCanonicalize("profile", "performance", out canonical, out error)
                 && error == "invalid value: performance", "catalog: enum case is exact");
@@ -363,6 +385,19 @@ namespace NUCFix.Core
                 DateTime.UtcNow.AddSeconds(-1));
             Check(!abandonApplied && abandoned.Error == "write abandoned",
                 "confirm: expired deadline abandons before hardware");
+
+            Func<string, string, bool> colorMatch = delegate(string requested, string observed)
+            {
+                return PerformanceControls.MatchesReadback("keyboardColor", requested, observed);
+            };
+            WriteResult projected = WriteRunner.Run("keyboardColor", "FFA500", NoOp,
+                Reads("FF7300"), 1, 100, deadline, 0, null, colorMatch);
+            Check(projected.Confirmed && projected.Observed == "FF7300",
+                "confirm: a warm color confirms against the vendor projection");
+            WriteResult colorMismatch = WriteRunner.Run("keyboardColor", "FFA500", NoOp,
+                Reads("FF5000"), 1, 100, deadline, 0, null, colorMatch);
+            Check(!colorMismatch.Confirmed && colorMismatch.Error == "readback mismatch",
+                "confirm: a wrong warm color is still a mismatch");
         }
 
         private static void DesiredStateLifecycle()
@@ -419,6 +454,20 @@ namespace NUCFix.Core
             after = cache.Build();
             desired = after["desired"] as Dictionary<string, string>;
             Check(desired["profile"] == "Balanced", "desired: snapshot exposes a copy");
+
+            StateCache colorCache = new StateCache();
+            WriteResult color = new WriteResult();
+            color.Item = "keyboardColor";
+            color.Requested = "FFA500";
+            color.Observed = "FF7300";
+            color.Confirmed = true;
+            Engine.ApplyWriteOutcome(colorCache, color);
+            Dictionary<string, object> colorSnap = colorCache.Build();
+            Dictionary<string, string> colorDesired = colorSnap["desired"] as Dictionary<string, string>;
+            Dictionary<string, object> colorLast = colorSnap["lastWrite"] as Dictionary<string, object>;
+            Check(colorDesired != null && colorDesired["keyboardColor"] == "FFA500"
+                && colorLast != null && (string)colorLast["observed"] == "FF7300",
+                "desired: a warm color keeps the request while lastWrite keeps the vendor value");
         }
 
         private static void DesiredStateStoreRoundtrip()
@@ -445,13 +494,15 @@ namespace NUCFix.Core
                     "keyboardLedsEnabled", "false",
                     "keyboardColor", "00FF00",
                     "keyboardBrightnessAc", "40",
-                    "keyboardBrightnessDc", "60");
+                    "keyboardBrightnessDc", "60",
+                    "keyboardIdleTimerAc", "300",
+                    "keyboardIdleTimerDc", "60");
                 saved.Items["fanTable"] = "x";
                 Check(store.Save(saved, out error), "state: save succeeds");
                 Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
 
                 DesiredState loaded = store.Load(out error);
-                Check(error.Length == 0 && loaded.Items.Count == 11
+                Check(error.Length == 0 && loaded.Items.Count == 13
                     && loaded.Items["profile"] == "Balanced"
                     && loaded.Items["profileConfig.Balanced"] == "Balanced|2|1|2|1"
                     && loaded.Items["whisperFps"] == "45"
@@ -461,6 +512,8 @@ namespace NUCFix.Core
                     && loaded.Items["keyboardColor"] == "00FF00"
                     && loaded.Items["keyboardBrightnessAc"] == "40"
                     && loaded.Items["keyboardBrightnessDc"] == "60"
+                    && loaded.Items["keyboardIdleTimerAc"] == "300"
+                    && loaded.Items["keyboardIdleTimerDc"] == "60"
                     && !loaded.Items.ContainsKey("fanTable"),
                     "state: roundtrip keeps only replayable items");
 
@@ -491,7 +544,7 @@ namespace NUCFix.Core
                 Check(state.Items.Count == 0 && error.Length != 0,
                     "state: corrupt json becomes an empty state");
 
-                File.WriteAllText(path, "{\"version\":2,\"items\":[]}");
+                File.WriteAllText(path, "{\"version\":3,\"items\":[]}");
                 state = store.Load(out error);
                 Check(state.Items.Count == 0 && error.IndexOf("version", StringComparison.Ordinal) >= 0,
                     "state: an unknown version becomes an empty state");
@@ -507,6 +560,43 @@ namespace NUCFix.Core
                 state = store.Load(out error);
                 Check(state.Items.Count == 0 && error.Length != 0,
                     "state: a configuration keyed by another profile invalidates the file");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void DesiredStateStoreMigratesV1()
+        {
+            string directory = NewTempDirectory("state-v1");
+            string path = Path.Combine(directory, "desired.json");
+            DesiredStateStore store = new DesiredStateStore(path, new Logger(false));
+
+            try
+            {
+                string error;
+                File.WriteAllText(path,
+                    "{\"version\":1,\"items\":[{\"key\":\"profile\",\"value\":\"Balanced\"},"
+                    + "{\"key\":\"keyboardColor\",\"value\":\"FFA500\"},"
+                    + "{\"key\":\"keyboardIdleTimerAc\",\"value\":\"300\"}]}");
+                DesiredState migrated = store.Load(out error);
+                Check(error.Length == 0 && migrated.Items.Count == 2
+                    && migrated.Items["profile"] == "Balanced"
+                    && migrated.Items["keyboardIdleTimerAc"] == "300"
+                    && !migrated.Items.ContainsKey("keyboardColor"),
+                    "state: v1 drops a warm keyboard color and keeps other items");
+
+                File.WriteAllText(path,
+                    "{\"version\":1,\"items\":[{\"key\":\"profile\",\"value\":\"Balanced\"},"
+                    + "{\"key\":\"keyboardColor\",\"value\":\"00FF00\"}]}");
+                DesiredState cool = store.Load(out error);
+                Check(error.Length == 0 && cool.Items.Count == 2
+                    && cool.Items["keyboardColor"] == "00FF00",
+                    "state: v1 keeps a cool keyboard color");
+
+                Check(store.Save(cool, out error) && File.ReadAllText(path).IndexOf("\"version\":2", StringComparison.Ordinal) >= 0,
+                    "state: a migrated state saves as version 2");
             }
             finally
             {
@@ -583,17 +673,22 @@ namespace NUCFix.Core
             Check(ReplayItems.TryKeyFor("keyboardLedsEnabled", "true", out key) && key == "keyboardLedsEnabled"
                 && ReplayItems.TryKeyFor("keyboardColor", "00FF00", out key) && key == "keyboardColor"
                 && ReplayItems.TryKeyFor("keyboardBrightnessAc", "40", out key) && key == "keyboardBrightnessAc"
-                && ReplayItems.TryKeyFor("keyboardBrightnessDc", "60", out key) && key == "keyboardBrightnessDc",
-                "replay: keyboard lighting maps to its own keys");
+                && ReplayItems.TryKeyFor("keyboardBrightnessDc", "60", out key) && key == "keyboardBrightnessDc"
+                && ReplayItems.TryKeyFor("keyboardIdleTimerAc", "300", out key) && key == "keyboardIdleTimerAc"
+                && ReplayItems.TryKeyFor("keyboardIdleTimerDc", "0", out key) && key == "keyboardIdleTimerDc",
+                "replay: keyboard lighting and idle timers map to their own keys");
             Check(ReplayItems.IsReplayableValue("keyboardLedsEnabled", "false")
                 && ReplayItems.IsReplayableValue("keyboardColor", "00FF00")
                 && ReplayItems.IsReplayableValue("keyboardBrightnessAc", "40")
                 && ReplayItems.IsReplayableValue("keyboardBrightnessDc", "60")
+                && ReplayItems.IsReplayableValue("keyboardIdleTimerAc", "300")
+                && ReplayItems.IsReplayableValue("keyboardIdleTimerDc", "0")
                 && !ReplayItems.IsReplayableValue("keyboardLedsEnabled", "maybe")
                 && !ReplayItems.IsReplayableValue("keyboardColor", "00ff00")
-                && !ReplayItems.IsReplayableValue("keyboardBrightnessAc", "101"),
-                "replay: keyboard lighting values must be canonical");
-            Check(ReplayItems.Order.Length == 14, "replay: the fixed order holds fourteen items");
+                && !ReplayItems.IsReplayableValue("keyboardBrightnessAc", "101")
+                && !ReplayItems.IsReplayableValue("keyboardIdleTimerAc", "86401"),
+                "replay: keyboard lighting and idle timer values must be canonical");
+            Check(ReplayItems.Order.Length == 16, "replay: the fixed order holds sixteen items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -629,11 +724,13 @@ namespace NUCFix.Core
                 "keyboardLedsEnabled", "true",
                 "keyboardColor", "00FF00",
                 "keyboardBrightnessAc", "40",
-                "keyboardBrightnessDc", "60");
+                "keyboardBrightnessDc", "60",
+                "keyboardIdleTimerAc", "300",
+                "keyboardIdleTimerDc", "60");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 14,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 16,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -653,16 +750,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 14
+                && Convert.ToInt32(status["done"]) == 16
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 14
+                && Convert.ToInt32(status["attempts"]) == 16
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 14,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 16,
                 "replay: a process runs one round");
         }
 
@@ -795,22 +892,32 @@ namespace NUCFix.Core
                 "keyboardLedsEnabled", "false",
                 "keyboardColor", "00FF00",
                 "keyboardBrightnessAc", "40",
-                "keyboardBrightnessDc", "60"),
+                "keyboardBrightnessDc", "60",
+                "keyboardIdleTimerAc", "300",
+                "keyboardIdleTimerDc", "60"),
                 "", delegate { return now; }, null);
 
             Dictionary<string, object> status = off.Status();
-            Check(Convert.ToInt32(status["total"]) == 4 && Convert.ToInt32(status["done"]) == 3
-                && Convert.ToInt32(status["pending"]) == 1,
-                "replay: an off switch skips color and both brightness items");
+            Check(Convert.ToInt32(status["total"]) == 6 && Convert.ToInt32(status["done"]) == 3
+                && Convert.ToInt32(status["pending"]) == 3,
+                "replay: an off switch skips color and brightness but keeps idle timers");
 
             ReplayItem switchItem = off.Tick(now, true, true, false);
             Check(switchItem != null && switchItem.Key == "keyboardLedsEnabled",
-                "replay: the off switch is the only lighting item that runs");
+                "replay: the off switch runs before the idle timers");
             off.Complete(switchItem, true, "");
+            ReplayItem idleAc = off.Tick(now, true, true, false);
+            Check(idleAc != null && idleAc.Key == "keyboardIdleTimerAc",
+                "replay: an off switch does not gate the AC idle timer");
+            off.Complete(idleAc, true, "");
+            ReplayItem idleDc = off.Tick(now, true, true, false);
+            Check(idleDc != null && idleDc.Key == "keyboardIdleTimerDc",
+                "replay: an off switch does not gate the DC idle timer");
+            off.Complete(idleDc, true, "");
             status = off.Status();
-            Check((string)status["state"] == "complete" && Convert.ToInt32(status["done"]) == 4
-                && Convert.ToInt32(status["attempts"]) == 1,
-                "replay: an off switch completes without touching lighting values");
+            Check((string)status["state"] == "complete" && Convert.ToInt32(status["done"]) == 6
+                && Convert.ToInt32(status["attempts"]) == 3,
+                "replay: an off switch completes while idle timers still replay");
 
             ReplayController missing = new ReplayController(ReplayState(
                 "keyboardColor", "00FF00",
@@ -924,6 +1031,7 @@ namespace NUCFix.Core
                 && (string)cache.Build()["keyboardColor"] == ""
                 && !(bool)cache.Build()["keyboardColorKnown"]
                 && !(bool)cache.Build()["keyboardBrightnessKnown"]
+                && !(bool)cache.Build()["keyboardIdleTimerKnown"]
                 && !(bool)cache.Build()["keyboardEffectKnown"],
                 "snapshot: keyboard lighting starts unknown");
             Check(cache.Build().ContainsKey("powerPluggedIn") && cache.Build().ContainsKey("powerKnown"),
@@ -1112,7 +1220,7 @@ namespace NUCFix.Core
             Dictionary<string, object> snap = cache.Build();
             Check(!(bool)snap["keyboardLedsEnabled"] && !(bool)snap["keyboardLedsEnabledKnown"]
                 && !(bool)snap["keyboardColorKnown"] && !(bool)snap["keyboardBrightnessKnown"]
-                && !(bool)snap["keyboardEffectKnown"],
+                && !(bool)snap["keyboardIdleTimerKnown"] && !(bool)snap["keyboardEffectKnown"],
                 "snapshot: keyboard lighting starts off and unknown");
 
             KeyboardLedProfile profile = new KeyboardLedProfile();
@@ -1136,6 +1244,12 @@ namespace NUCFix.Core
             Check((int)snap["keyboardBrightnessAc"] == 10 && (int)snap["keyboardBrightnessDc"] == 20,
                 "snapshot: a brightness readback replaces both sides");
 
+            cache.SetKeyboardIdleTimers(300, 60);
+            snap = cache.Build();
+            Check((int)snap["keyboardIdleTimerAc"] == 300 && (int)snap["keyboardIdleTimerDc"] == 60
+                && (bool)snap["keyboardIdleTimerKnown"],
+                "snapshot: an idle timer readback replaces both sides");
+
             cache.SetKeyboardLedsEnabled(false);
             snap = cache.Build();
             Check(!(bool)snap["keyboardLedsEnabled"] && (bool)snap["keyboardLedsEnabledKnown"],
@@ -1155,7 +1269,7 @@ namespace NUCFix.Core
             cache.SetConnected(false, 0);
             snap = cache.Build();
             Check((bool)snap["keyboardLedsEnabledKnown"] && !(bool)snap["keyboardLedsEnabled"]
-                && (bool)snap["keyboardBrightnessKnown"],
+                && (bool)snap["keyboardBrightnessKnown"] && (bool)snap["keyboardIdleTimerKnown"],
                 "snapshot: disconnect preserves keyboard lighting known flags");
         }
 

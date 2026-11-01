@@ -18,3 +18,7 @@
 | P5.3 | p4 | 20a67c3 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p4 |
 | P5.3 | p3 | 20a67c3 | RESULT: PASS | 88 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p3 |
 | P5.3 | p4 | 20a67c3 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.3 -Gate p4 |
+| P5.4 | p3 | 3ef21c5 | RESULT: FAIL (1) | 89 | 1 | ui lighting page: requested=FF0000 selected=00FF00 expected=00FF00 rows=6 | tools/gate/launch.ps1 -Phase P5.4 -Gate p3 |
+| P5.4 | p3 | 3ef21c5 | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p3 |
+| P5.4 | p3 | 3ef21c5 | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p3 |
+| P5.4 | p4 | 3ef21c5 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p4 |

@@ -61,7 +61,11 @@ namespace NUCFix.Ui
             new ControlSpec("keyboardBrightnessAc", "lighting", "外接电源亮度",
                 new string[0], PercentLabel),
             new ControlSpec("keyboardBrightnessDc", "lighting", "电池亮度",
-                new string[0], PercentLabel)
+                new string[0], PercentLabel),
+            new ControlSpec("keyboardIdleTimerAc", "lighting", "外接电源空闲熄灭",
+                new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
+            new ControlSpec("keyboardIdleTimerDc", "lighting", "电池空闲熄灭",
+                new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText)
         };
 
         public static ControlSpec Find(string item)
@@ -109,6 +113,13 @@ namespace NUCFix.Ui
                 int level;
                 if (!int.TryParse(value, out level) || level < 0 || level > 100) return null;
                 return level.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            if (item == "keyboardIdleTimerAc" || item == "keyboardIdleTimerDc")
+            {
+                int seconds;
+                if (!int.TryParse(value, out seconds) || seconds < 0 || seconds > 86400) return null;
+                return seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
 
             for (int i = 0; i < spec.Values.Length; i++)

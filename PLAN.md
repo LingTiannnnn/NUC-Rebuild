@@ -89,6 +89,7 @@ build.cmd               csc 构建入口
 | P5.1 快捷开关 | 接管 Windows 键与 Fn 锁定，建立 P5 的取证与回放模板 | 两项白名单写命令、键状态缓存、1 秒同键间隔、期望状态文件与回放、快捷开关设置页 | 两项经真机写入/回读/还原；同键快速回写被间隔保护；状态文件与启动回放可见；p3 77 项全 PASS |
 | P5.2 显示模式 | 接管已保存显示模式的选择，建立回调式回读模板 | `displayMode` 白名单写命令、5 个保存模式、回调回读、期望状态与回放、显示页 | 模式写入/回调回读/还原一致；状态文件与回放可见；一级页 4 ready/2 pending、目录 23/11；p3 78 项全 PASS |
 | P5.3 键盘灯光 | 接管整灯开关、单区单色与两侧亮度，建立注册表回读与关闭态回放门 | 四项白名单写命令、AC/DC 亮度、暖色归一、关闭态回放跳过、灯效页 | 开关/颜色/亮度写入回读一致；关闭状态下写灯效不改 `Power`；关闭态回放不点亮；一级页 5 ready/1 pending、目录 24/12；p3 88 项、p4 73 项全 PASS |
+| P5.4 暖色与空闲熄灭 | 尊重厂商暖色缩放，补键盘空闲熄灭两套档位 | 颜色请求/实际分离、重复写入跳过、状态文件 v2 迁移；AC/DC 空闲定时器六档、快照/回放/灯效页两行 | 暖色请求与 profile 实际分离且不重复变暗；空闲 AC/DC 分侧回读；关闭态回放只跳过颜色/亮度；p3 90 项、p4 73 项全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -535,6 +536,25 @@ P5 的第三个切片接管键盘灯的整灯开关、单区单色与亮度。�
 - 启动回放：预置 `keyboardLedsEnabled=false` 与不同颜色/亮度，稳定窗口后只应用开关，颜色与亮度为 `skipped` 且厂商注册表 `Power=0`；预置 `keyboardLedsEnabled=true` 时四项按顺序回放。
 - 结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.4 暖色校准与键盘空闲熄灭
+
+P5.3 的暖色写入会用 `ceil(G/0.7)` 逆缩放，使厂商校准后的实际色等于用户输入。本阶段改为尊重厂商缩放：用户请求色原样交给厂商，profile/live 保留厂商实际值；UI 只显示用户请求色，不显示实际色。同时补键盘空闲熄灭控制，按 AC/DC 分开、六档（不超时、5 秒、30 秒、1 分钟、5 分钟、30 分钟）。
+
+- **暖色语义。** `keyboardColor` 的规范值仍是用户请求色（大写六位，可带 `#`）；厂商按 `R>230 && B<20` 把绿色乘 0.7 写到 profile。`desired`/状态文件保存请求色，`lastWrite.observed` 与快照 `keyboardColor` 保留实际色。回读接受 `observed == requested` 或 `observed == Project(requested)`；live 已满足时不再调用 setter，避免重复缩放变暗。UI 从 `desired` 或 `restore.items` 显示请求色，绝不回退 live；消息也只显示请求色。
+- **状态迁移。** 状态文件版本升到 2。加载 v1 时保留其它项与冷色；暖色请求因 P5.3 的预补偿语义已等于旧 live，直接重放会再暗 30%，所以丢弃该项（硬件保留当前颜色，UI 显示 `—` 直到用户重新选择）。未知版本仍拒绝整份文件。
+- **空闲定时器。** 白名单增加 `keyboardIdleTimerAc`/`keyboardIdleTimerDc`（0–86400 秒；UI 六档）。Core 读 `GetIdleTimerValue()`、回调 `IdleTimerNotification`、写 `SetIdleTimerValue(value, ac)` 并按侧回读；快照增加两值与 `keyboardIdleTimerKnown`。confirmed 值进入 `desired` 与状态文件；回放顺序在两侧亮度之后，**不受 `keyboardLedsEnabled` 门控**（不会点亮键盘）。UI 灯效页增加两行六档按钮，非预设 live 显示“N 秒（非预设）”。
+- **门禁。** p3 在关闭态写颜色/亮度/空闲并断言 `Power` 仍为 0；开启后断言 profile/亮度/空闲存活；写 `FFA500` 断言 live/observed 为 `FF7300`、desired 仍为 `FFA500`，重复写不再变暗；恢复原始 live 用门禁专用 pre-image。UI set-once 写 16 项并断言灯效页显示请求色与 6 行。启动回放 `state3` 16 项；关闭态回放只应用开关与空闲、颜色/亮度 skipped。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（247 项）；UI `--selftest` 全绿（209 项）；`Inspector.exe refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`；p3 全 PASS（90 项）；p4 全 PASS（73 项）：
+
+- 暖色写入 `FFA500` 后 profile/live 为 `FF7300`、`desired` 仍为 `FFA500`，重复写入不再变暗；UI 只显示 `#FFA500`。
+- 空闲 AC/DC 分侧写入（如 300/60）回读一致，状态文件与注册表 `Timer_AC/Timer_DC` 一致；关闭开关后写空闲项仍不改 `Power`。
+- 关闭态回放只应用开关与空闲项，颜色/亮度 `skipped`；`state3` 的 16 项回放正常。
+- UI 灯效页 6 行、颜色显示请求色、一级页仍 5 ready/1 pending、目录 24/12。
+- 结束恢复灯光、空闲与开关原值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -694,3 +714,6 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P5.3 完成：白名单新增 `keyboardLedsEnabled`、`keyboardColor`、`keyboardBrightnessAc`、`keyboardBrightnessDc`；开关回读厂商注册表 `Power`，颜色按当前 profile 归一到 `Monocolor`/单色并保留两侧亮度，亮度按 AC/DC 侧写入并回读。厂商服务对暖色（`R>230`、`B<20`）把绿色乘 0.7 并写回 profile，Core 对可到达暖色归一、对超范围颜色投影并在发送前逆缩放，使回读一致且重复写入幂等。快照增加键盘灯开关/颜色/两侧亮度/效果与 `powerPluggedIn`/`powerKnown`（`GetSystemPowerStatus`）；confirmed 四项进入 `desired` 与状态文件，回放顺序在 `displayMode` 之后追加。存档开关不是 `true` 时颜色/亮度三项在回放中标为 `skipped`，不回放灯效——直接避免原版 NSS 的重启回开。UI 灯效页提供开关、7 色 + `#RRGGBB` 输入与预览、外接/电池两侧亮度滑块，关闭状态下仍可保存颜色/亮度并提示开启后生效；目录新增 `keyboardLed`，24 项/12 项已接管，一级页 5 ready/1 pending；默认值文件仍为 10 项。Core 自检 229、UI 自检 206、p3 88 全 PASS。
 - P5.3 验收通过（`tools/p3/p3.ps1`，提权，88 项全 PASS）：Core 连接后四项灯效 known；关闭后应答 confirmed、注册表 `Power=0`；关闭状态下写颜色与两侧亮度后 `Power` 仍为 0；开启后颜色/亮度存活；状态文件记录四项；UI `--set-once` 写入 14 项并回读，一级页 5 ready/1 pending、目录 24/12；启动回放 `state3` 追加四项并以 14/14 完成；另预置关闭开关与不同颜色/亮度，回放只应用开关、其余 `skipped` 且 `Power=0`；结束恢复开关/颜色/亮度、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件；另以真实 UI 从一级格进入灯效页并截图确认开关、颜色、两侧亮度与当前电源。
 - P5.3 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数对齐 24/12，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.4 完成：暖色写入不再逆缩放；`desired`/状态文件保存用户请求色，`lastWrite.observed` 与快照保留厂商实际色，回读同时接受请求值与 `Project(requested)`，live 已满足时跳过 setter；UI 只从 `desired`/`restore.items` 显示请求色，消息也不显示实际色。状态文件升级为版本 2，加载 v1 时丢弃暖色颜色并保留冷色和其它项。白名单增加 `keyboardIdleTimerAc`/`keyboardIdleTimerDc`（0–86400 秒，UI 六档：不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟），快照/回调/刷新/状态文件/回放同步，回放不受键盘开关门控。灯效页从 4 行变 6 行；目录与一级页计数保持 24/12、5 ready/1 pending。Core 自检 247、UI 自检 209、p3 90 全 PASS。
+- P5.4 验收通过（`tools/p3/p3.ps1`，提权，90 项全 PASS）：关闭态写颜色/亮度/空闲后 `Power=0`；开启后 profile/亮度/空闲存活；`FFA500` 写入 live=`FF7300`、desired=`FFA500`，重复写不再变暗；空闲 AC/DC 与注册表 `Timer_AC/Timer_DC` 一致；UI set-once 16 项、灯效页 6 行且显示请求色；`state3` 16 项回放、关闭态回放只应用开关与空闲；结束时恢复原值、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.4 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数保持 24/12，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。

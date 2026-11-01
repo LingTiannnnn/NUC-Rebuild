@@ -136,6 +136,9 @@ function Get-LiveValue($snapshot, [string]$item) {
     }
     if ($item -eq 'batteryChargeLimit') { return [string]$snapshot.batteryCharge }
     if ($item -eq 'whisperFps') { return [string]$snapshot.whisperFps }
+    if ($item -eq 'keyboardIdleTimerAc' -or $item -eq 'keyboardIdleTimerDc') {
+        return [string]$snapshot.$item
+    }
     return [string]$snapshot.$item
 }
 
@@ -149,6 +152,45 @@ function Get-VendorPower {
     } catch {
         return $null
     }
+}
+
+function Get-VendorTimer([string]$name) {
+    try {
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64).OpenSubKey('SOFTWARE\Uniwill\RGBKeyboard', $false)
+        if ($key -eq $null) { return $null }
+        return $key.GetValue($name)
+    } catch {
+        return $null
+    }
+}
+
+function Get-WarmProjection([string]$color) {
+    if ($color -notmatch '^[0-9A-Fa-f]{6}$') { return $null }
+    $r = [Convert]::ToInt32($color.Substring(0, 2), 16)
+    $g = [Convert]::ToInt32($color.Substring(2, 2), 16)
+    $b = [Convert]::ToInt32($color.Substring(4, 2), 16)
+    if ($r -gt 230 -and $b -lt 20) {
+        $g = [int][Math]::Floor($g * 0.7)
+    }
+    return ('{0:X2}{1:X2}{2:X2}' -f $r, $g, $b)
+}
+
+function Get-WarmPreimage([string]$color) {
+    if ($color -notmatch '^[0-9A-Fa-f]{6}$') { return $null }
+    $r = [Convert]::ToInt32($color.Substring(0, 2), 16)
+    $g = [Convert]::ToInt32($color.Substring(2, 2), 16)
+    $b = [Convert]::ToInt32($color.Substring(4, 2), 16)
+    if ($r -gt 230 -and $b -lt 20) {
+        if ($g -gt 178) { return $null }
+        if ($g -gt 0) {
+            $pre = [int][Math]::Ceiling($g / 0.7)
+            if ($pre -gt 255) { return $null }
+            $g = $pre
+        }
+    }
+    return ('{0:X2}{1:X2}{2:X2}' -f $r, $g, $b)
 }
 
 function Get-ProfileValue($snapshot, [string]$index) {
@@ -205,7 +247,7 @@ function Write-ReplayState([string]$path, [hashtable[]]$items) {
         $entries += [ordered]@{ key = [string]$item.key; value = [string]$item.value }
     }
     $payload = [ordered]@{
-        version = 1
+        version = 2
         savedUtc = [DateTime]::UtcNow.ToString('o')
         items = $entries
     }
@@ -269,7 +311,8 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
     if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps' -or
         $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'displayMode' -or
         $key -eq 'keyboardLedsEnabled' -or $key -eq 'keyboardColor' -or
-        $key -eq 'keyboardBrightnessAc' -or $key -eq 'keyboardBrightnessDc') {
+        $key -eq 'keyboardBrightnessAc' -or $key -eq 'keyboardBrightnessDc' -or
+        $key -eq 'keyboardIdleTimerAc' -or $key -eq 'keyboardIdleTimerDc') {
         return ((Get-LiveValue $snapshot $key) -eq $value)
     }
     if ($key.StartsWith('profileConfig.')) {
@@ -283,7 +326,7 @@ function Test-PerfRestored($snapshot) {
     $mismatch = @()
     foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode',
         'keyWinLock', 'keyFnLock', 'displayMode', 'keyboardLedsEnabled', 'keyboardColor',
-        'keyboardBrightnessAc', 'keyboardBrightnessDc')) {
+        'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc')) {
         $expected = [string]$script:perfOriginals[$item]
         $live = Get-LiveValue $snapshot $item
         if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
@@ -383,10 +426,12 @@ function Restore-Perf([string]$pipe = '') {
 
         $lightNow = (Get-Snap $pipe).snapshot
         $targetColor = [string]$script:perfOriginals.keyboardColor
+        $targetColorInput = [string]$script:perfOriginals.keyboardColorInput
+        if ([string]::IsNullOrEmpty($targetColorInput)) { $targetColorInput = $targetColor }
         if (-not [string]::IsNullOrEmpty($targetColor) -and
             (Get-LiveValue $lightNow 'keyboardColor') -ne $targetColor) {
-            $response = Invoke-PerfSet keyboardColor $targetColor $pipe
-            Write-Host ('restored keyboardColor=' + [string]$response.observed)
+            $response = Invoke-PerfSet keyboardColor $targetColorInput $pipe
+            Write-Host ('restored keyboardColor=' + [string]$response.observed + ' input=' + $targetColorInput)
         }
         $targetAc = [string]$script:perfOriginals.keyboardBrightnessAc
         if (-not [string]::IsNullOrEmpty($targetAc) -and
@@ -399,6 +444,18 @@ function Restore-Perf([string]$pipe = '') {
             (Get-LiveValue $lightNow 'keyboardBrightnessDc') -ne $targetDc) {
             $response = Invoke-PerfSet keyboardBrightnessDc $targetDc $pipe
             Write-Host ('restored keyboardBrightnessDc=' + [string]$response.observed)
+        }
+        $targetIdleAc = [string]$script:perfOriginals.keyboardIdleTimerAc
+        if (-not [string]::IsNullOrEmpty($targetIdleAc) -and
+            (Get-LiveValue $lightNow 'keyboardIdleTimerAc') -ne $targetIdleAc) {
+            $response = Invoke-PerfSet keyboardIdleTimerAc $targetIdleAc $pipe
+            Write-Host ('restored keyboardIdleTimerAc=' + [string]$response.observed)
+        }
+        $targetIdleDc = [string]$script:perfOriginals.keyboardIdleTimerDc
+        if (-not [string]::IsNullOrEmpty($targetIdleDc) -and
+            (Get-LiveValue $lightNow 'keyboardIdleTimerDc') -ne $targetIdleDc) {
+            $response = Invoke-PerfSet keyboardIdleTimerDc $targetIdleDc $pipe
+            Write-Host ('restored keyboardIdleTimerDc=' + [string]$response.observed)
         }
         $targetLightEnabled = [string]$script:perfOriginals.keyboardLedsEnabled
         if (-not [string]::IsNullOrEmpty($targetLightEnabled) -and
@@ -609,8 +666,11 @@ try {
         displayMode = [string]$perfBefore.displayMode
         keyboardLedsEnabled = Normalize-Bool $perfBefore.keyboardLedsEnabled
         keyboardColor = [string]$perfBefore.keyboardColor
+        keyboardColorInput = Get-WarmPreimage ([string]$perfBefore.keyboardColor)
         keyboardBrightnessAc = [string]$perfBefore.keyboardBrightnessAc
         keyboardBrightnessDc = [string]$perfBefore.keyboardBrightnessDc
+        keyboardIdleTimerAc = [string]$perfBefore.keyboardIdleTimerAc
+        keyboardIdleTimerDc = [string]$perfBefore.keyboardIdleTimerDc
         profiles = $profileOriginals
     }
 
@@ -632,11 +692,17 @@ try {
         -not $perfBefore.keyboardLedsEnabledKnown -or
         -not $perfBefore.keyboardColorKnown -or
         -not $perfBefore.keyboardBrightnessKnown -or
+        -not $perfBefore.keyboardIdleTimerKnown -or
         ([string]$perfBefore.keyboardColor) -notmatch '^[0-9A-Fa-f]{6}$' -or
+        [string]::IsNullOrEmpty([string]$script:perfOriginals.keyboardColorInput) -or
         [int]$perfBefore.keyboardBrightnessAc -lt 0 -or [int]$perfBefore.keyboardBrightnessAc -gt 100 -or
-        [int]$perfBefore.keyboardBrightnessDc -lt 0 -or [int]$perfBefore.keyboardBrightnessDc -gt 100) {
+        [int]$perfBefore.keyboardBrightnessDc -lt 0 -or [int]$perfBefore.keyboardBrightnessDc -gt 100 -or
+        [int]$perfBefore.keyboardIdleTimerAc -lt 0 -or [int]$perfBefore.keyboardIdleTimerAc -gt 86400 -or
+        [int]$perfBefore.keyboardIdleTimerDc -lt 0 -or [int]$perfBefore.keyboardIdleTimerDc -gt 86400) {
+        $colorInputCheck = [string]$script:perfOriginals.keyboardColorInput
         $script:perfOriginals = $null
-        throw 'performance originals are unknown; refusing to write'
+        throw ('performance originals are unknown or the warm color has no preimage: color=' +
+            [string]$perfBefore.keyboardColor + ' input=' + $colorInputCheck)
     }
     Pass ('performance originals: profile=' + $script:perfOriginals.profile +
         ' benchmark=' + $script:perfOriginals.benchmarkMode +
@@ -646,7 +712,9 @@ try {
         ' keys=' + $script:perfOriginals.keyWinLock + '/' + $script:perfOriginals.keyFnLock +
         ' display=' + $script:perfOriginals.displayMode +
         ' lighting=' + $script:perfOriginals.keyboardLedsEnabled + '/' + $script:perfOriginals.keyboardColor +
-        '/' + $script:perfOriginals.keyboardBrightnessAc + '/' + $script:perfOriginals.keyboardBrightnessDc)
+        '/' + $script:perfOriginals.keyboardBrightnessAc + '/' + $script:perfOriginals.keyboardBrightnessDc +
+        ' idle=' + $script:perfOriginals.keyboardIdleTimerAc + '/' + $script:perfOriginals.keyboardIdleTimerDc +
+        ' colorInput=' + $script:perfOriginals.keyboardColorInput)
 
     $profileIndex = [Array]::IndexOf($profileTargets, $script:perfOriginals.profile)
     $nextProfile = $profileTargets[($profileIndex + 1) % $profileTargets.Count]
@@ -668,6 +736,14 @@ try {
     if ([int]$script:perfOriginals.keyboardBrightnessAc -eq 41) { $lightAcTarget = 35 }
     $lightDcTarget = 61
     if ([int]$script:perfOriginals.keyboardBrightnessDc -eq 61) { $lightDcTarget = 55 }
+    $idleAcTarget = 300
+    if ([int]$script:perfOriginals.keyboardIdleTimerAc -eq 300) { $idleAcTarget = 1800 }
+    $idleDcTarget = 60
+    if ([int]$script:perfOriginals.keyboardIdleTimerDc -eq 60) { $idleDcTarget = 30 }
+    $warmColorTarget = 'FFA500'
+    if ([string]$script:perfOriginals.keyboardColor -eq 'FFA500') { $warmColorTarget = 'FFA600' }
+    $warmColorExpected = Get-WarmProjection $warmColorTarget
+    if ($warmColorExpected -eq $null) { throw 'warm color projection helper failed' }
 
     try {
         Step 'core writes new items and enforces benchmark exclusion'
@@ -819,8 +895,11 @@ try {
         # keyboard is off must not change the vendor's Power switch (the original NSS reset).
         $lightEnabledOriginal = [string]$script:perfOriginals.keyboardLedsEnabled
         $lightColorOriginal = [string]$script:perfOriginals.keyboardColor
+        $lightColorInputOriginal = [string]$script:perfOriginals.keyboardColorInput
         $lightAcOriginal = [string]$script:perfOriginals.keyboardBrightnessAc
         $lightDcOriginal = [string]$script:perfOriginals.keyboardBrightnessDc
+        $idleAcOriginal = [string]$script:perfOriginals.keyboardIdleTimerAc
+        $idleDcOriginal = [string]$script:perfOriginals.keyboardIdleTimerDc
 
         $response = Invoke-PerfSet keyboardLedsEnabled 'false'
         $lightSnap = (Get-Snap).snapshot
@@ -848,18 +927,32 @@ try {
         if ([string]$response.observed -ne [string]$lightDcTarget) {
             throw ('keyboard DC brightness did not reach ' + [string]$lightDcTarget)
         }
+        $response = Invoke-PerfSet keyboardIdleTimerAc ([string]$idleAcTarget)
+        if ([string]$response.observed -ne [string]$idleAcTarget) {
+            throw ('keyboard AC idle timer did not reach ' + [string]$idleAcTarget)
+        }
+        $response = Invoke-PerfSet keyboardIdleTimerDc ([string]$idleDcTarget)
+        if ([string]$response.observed -ne [string]$idleDcTarget) {
+            throw ('keyboard DC idle timer did not reach ' + [string]$idleDcTarget)
+        }
 
         $lightSnap = (Get-Snap).snapshot
         $lightPower = Get-VendorPower
         if ((Get-LiveValue $lightSnap 'keyboardColor') -ne $lightColorTarget -or
             (Get-LiveValue $lightSnap 'keyboardBrightnessAc') -ne [string]$lightAcTarget -or
-            (Get-LiveValue $lightSnap 'keyboardBrightnessDc') -ne [string]$lightDcTarget) {
-            throw 'keyboard color/brightness live values are wrong while off'
+            (Get-LiveValue $lightSnap 'keyboardBrightnessDc') -ne [string]$lightDcTarget -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerAc') -ne [string]$idleAcTarget -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerDc') -ne [string]$idleDcTarget) {
+            throw 'keyboard color/brightness/idle live values are wrong while off'
+        }
+        if ([int](Get-VendorTimer 'Timer_AC') -ne [int]$idleAcTarget -or
+            [int](Get-VendorTimer 'Timer_DC') -ne [int]$idleDcTarget) {
+            throw ('idle timer registry mismatch: ' + [string](Get-VendorTimer 'Timer_AC') + '/' + [string](Get-VendorTimer 'Timer_DC'))
         }
         if ($lightPower -eq $null -or [int]$lightPower -ne 0) {
-            throw ('writing keyboard color/brightness while off changed vendor Power to ' + [string]$lightPower)
+            throw ('writing keyboard color/brightness/idle while off changed vendor Power to ' + [string]$lightPower)
         }
-        Pass 'color and both brightness sides apply while off without changing Power'
+        Pass 'color, both brightness sides and idle timers apply while off without changing Power'
 
         $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
         $stateFile = $stateText | ConvertFrom-Json
@@ -870,10 +963,12 @@ try {
         if (-not $stateItems.ContainsKey('keyboardLedsEnabled') -or $stateItems['keyboardLedsEnabled'] -ne 'false' -or
             -not $stateItems.ContainsKey('keyboardColor') -or $stateItems['keyboardColor'] -ne $lightColorTarget -or
             -not $stateItems.ContainsKey('keyboardBrightnessAc') -or $stateItems['keyboardBrightnessAc'] -ne [string]$lightAcTarget -or
-            -not $stateItems.ContainsKey('keyboardBrightnessDc') -or $stateItems['keyboardBrightnessDc'] -ne [string]$lightDcTarget) {
+            -not $stateItems.ContainsKey('keyboardBrightnessDc') -or $stateItems['keyboardBrightnessDc'] -ne [string]$lightDcTarget -or
+            -not $stateItems.ContainsKey('keyboardIdleTimerAc') -or $stateItems['keyboardIdleTimerAc'] -ne [string]$idleAcTarget -or
+            -not $stateItems.ContainsKey('keyboardIdleTimerDc') -or $stateItems['keyboardIdleTimerDc'] -ne [string]$idleDcTarget) {
             throw ('desired state file is missing confirmed lighting values: ' + ($stateItems.Keys -join ','))
         }
-        Pass 'confirmed lighting values are persisted in the desired state file'
+        Pass 'confirmed lighting and idle values are persisted in the desired state file'
 
         $response = Invoke-PerfSet keyboardLedsEnabled 'true'
         $lightSnap = (Get-Snap).snapshot
@@ -885,14 +980,39 @@ try {
         }
         if ((Get-LiveValue $lightSnap 'keyboardColor') -ne $lightColorTarget -or
             (Get-LiveValue $lightSnap 'keyboardBrightnessAc') -ne [string]$lightAcTarget -or
-            (Get-LiveValue $lightSnap 'keyboardBrightnessDc') -ne [string]$lightDcTarget) {
-            throw 'keyboard profile did not survive the switch-on cycle'
+            (Get-LiveValue $lightSnap 'keyboardBrightnessDc') -ne [string]$lightDcTarget -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerAc') -ne [string]$idleAcTarget -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerDc') -ne [string]$idleDcTarget) {
+            throw 'keyboard profile or idle timer did not survive the switch-on cycle'
         }
-        Pass 'keyboard switch on confirmed; color and both brightness sides survive'
+        Pass 'keyboard switch on confirmed; lighting and idle timers survive'
 
-        $null = Invoke-PerfSet keyboardColor $lightColorOriginal
+        # Respect the vendor's warm-color scaling: the request remains FFA500 even though
+        # the profile stores FF7300, and sending it again must not dim it further.
+        $null = Invoke-PerfSet keyboardColor $warmColorTarget
+        $lightSnap = (Get-Snap).snapshot
+        if ([string]$lightSnap.keyboardColor -ne $warmColorExpected -or
+            [string]$lightSnap.desired.keyboardColor -ne $warmColorTarget -or
+            [string]$lightSnap.lastWrite.observed -ne $warmColorExpected -or
+            [string]$lightSnap.lastWrite.requested -ne $warmColorTarget) {
+            throw ('warm color request=' + [string]$lightSnap.lastWrite.requested +
+                ' requestedState=' + [string]$lightSnap.desired.keyboardColor +
+                ' observed=' + [string]$lightSnap.lastWrite.observed +
+                ' live=' + [string]$lightSnap.keyboardColor +
+                ' expected=' + $warmColorTarget + '->' + $warmColorExpected)
+        }
+        $null = Invoke-PerfSet keyboardColor $warmColorTarget
+        $lightSnap = (Get-Snap).snapshot
+        if ([string]$lightSnap.keyboardColor -ne $warmColorExpected) {
+            throw ('repeated warm color dimmed to ' + [string]$lightSnap.keyboardColor)
+        }
+        Pass ('warm color respected the vendor scale: ' + $warmColorTarget + ' -> ' + $warmColorExpected)
+
+        $null = Invoke-PerfSet keyboardColor $lightColorInputOriginal
         $null = Invoke-PerfSet keyboardBrightnessAc $lightAcOriginal
         $null = Invoke-PerfSet keyboardBrightnessDc $lightDcOriginal
+        $null = Invoke-PerfSet keyboardIdleTimerAc $idleAcOriginal
+        $null = Invoke-PerfSet keyboardIdleTimerDc $idleDcOriginal
         $response = Invoke-PerfSet keyboardLedsEnabled $lightEnabledOriginal
         $lightSnap = (Get-Snap).snapshot
         $lightPower = Get-VendorPower
@@ -902,11 +1022,13 @@ try {
             (Get-LiveValue $lightSnap 'keyboardColor') -ne $lightColorOriginal -or
             (Get-LiveValue $lightSnap 'keyboardBrightnessAc') -ne $lightAcOriginal -or
             (Get-LiveValue $lightSnap 'keyboardBrightnessDc') -ne $lightDcOriginal -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerAc') -ne $idleAcOriginal -or
+            (Get-LiveValue $lightSnap 'keyboardIdleTimerDc') -ne $idleDcOriginal -or
             $lightPower -eq $null -or [int]$lightPower -ne $lightPowerExpected) {
-            throw 'keyboard lighting did not restore its original state'
+            throw 'keyboard lighting or idle timers did not restore their original state'
         }
         Pass ('keyboard lighting restored: ' + $lightEnabledOriginal + '/' + $lightColorOriginal +
-            '/' + $lightAcOriginal + '/' + $lightDcOriginal)
+            '/' + $lightAcOriginal + '/' + $lightDcOriginal + ' idle=' + $idleAcOriginal + '/' + $idleDcOriginal)
 
         $svcNow = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
         if ($svcNow.Count -ne 1 -or $svcNow[0].Id -ne $servicePid) {
@@ -939,8 +1061,10 @@ try {
         keyboardColor = $lightColorTarget
         keyboardBrightnessAc = [string]$lightAcTarget
         keyboardBrightnessDc = [string]$lightDcTarget
+        keyboardIdleTimerAc = [string]$idleAcTarget
+        keyboardIdleTimerDc = [string]$idleDcTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'displayMode', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc')
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'displayMode', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -968,6 +1092,16 @@ try {
             }
             else {
                 Fail ('ui set-once results: total=' + [string]$dw.setOnceTotal + ' confirmed=' + [string]$dw.setOnceConfirmed + ' failed=' + [string]$dw.setOnceFailed + ' writeState=' + [string]$dw.writeState + ' message=' + [string]$dw.lastMessage)
+            }
+            if ([string]$dw.keyboardColorRequested -eq [string]$uiTargets.keyboardColor -and
+                [string]$dw.lightingSelectedColor -eq [string]$uiTargets.keyboardColor -and
+                [int]$dw.lightingRowCount -eq 6) {
+                Pass 'ui shows the requested color and six lighting rows'
+            }
+            else {
+                Fail ('ui lighting page: requested=' + [string]$dw.keyboardColorRequested +
+                    ' selected=' + [string]$dw.lightingSelectedColor + ' expected=' + [string]$uiTargets.keyboardColor +
+                    ' rows=' + [string]$dw.lightingRowCount)
             }
         }
     }
@@ -1005,6 +1139,8 @@ try {
     if ((Get-LiveValue $uiSnap 'keyboardColor') -ne [string]$uiTargets.keyboardColor) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardBrightnessAc') -ne [string]$uiTargets.keyboardBrightnessAc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardBrightnessDc') -ne [string]$uiTargets.keyboardBrightnessDc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'keyboardIdleTimerAc') -ne [string]$uiTargets.keyboardIdleTimerAc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'keyboardIdleTimerDc') -ne [string]$uiTargets.keyboardIdleTimerDc) { $liveOk = $false }
     $uiPower = Get-VendorPower
     if ($uiPower -eq $null -or [int]$uiPower -ne 1) { $liveOk = $false }
     if ($desiredOk -and $liveOk) {
@@ -1034,7 +1170,7 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 1 -and [int]$d1.tileReady -eq 5 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 12 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 4 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 1 -and [int]$d1.tileReady -eq 5 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 12 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 6 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows one pending and five ready groups'
         }
         else {
@@ -1053,26 +1189,36 @@ try {
         if ((Normalize-Bool $d1.keyboardLedsEnabledKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyboardColorKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyboardBrightnessKnown) -eq 'true' -and
+            (Normalize-Bool $d1.keyboardIdleTimerKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyboardLedsEnabled) -eq [string]$script:perfOriginals.keyboardLedsEnabled -and
             [string]$d1.keyboardColor -eq [string]$script:perfOriginals.keyboardColor -and
+            [string]$d1.keyboardColorRequested -eq [string]$script:perfOriginals.keyboardColorInput -and
+            [string]$d1.lightingSelectedColor -eq [string]$script:perfOriginals.keyboardColorInput -and
             [string]$d1.keyboardBrightnessAc -eq [string]$script:perfOriginals.keyboardBrightnessAc -and
             [string]$d1.keyboardBrightnessDc -eq [string]$script:perfOriginals.keyboardBrightnessDc -and
+            [string]$d1.keyboardIdleTimerAc -eq [string]$script:perfOriginals.keyboardIdleTimerAc -and
+            [string]$d1.keyboardIdleTimerDc -eq [string]$script:perfOriginals.keyboardIdleTimerDc -and
             (Normalize-Bool $d1.keyboardEffectKnown) -eq 'true' -and
             (Normalize-Bool $d1.powerKnown) -eq 'true') {
-            Pass ('ui reports keyboard lighting known and restored: ' +
+            Pass ('ui reports keyboard lighting/idle known and restored: ' +
                 (Normalize-Bool $d1.keyboardLedsEnabled) + '/' + [string]$d1.keyboardColor +
                 '/' + [string]$d1.keyboardBrightnessAc + '/' + [string]$d1.keyboardBrightnessDc +
+                '/idle=' + [string]$d1.keyboardIdleTimerAc + '/' + [string]$d1.keyboardIdleTimerDc +
+                '/input=' + [string]$d1.keyboardColorRequested +
                 ' plugged=' + (Normalize-Bool $d1.powerPluggedIn))
         }
         else {
             Fail ('ui keyboard lighting state: enabled=' + [string]$d1.keyboardLedsEnabled + '/' + [string]$d1.keyboardLedsEnabledKnown +
                 ' color=' + [string]$d1.keyboardColor + '/' + [string]$d1.keyboardColorKnown +
+                ' input=' + [string]$d1.keyboardColorRequested + '/' + [string]$d1.lightingSelectedColor +
                 ' brightness=' + [string]$d1.keyboardBrightnessAc + '/' + [string]$d1.keyboardBrightnessDc + '/' + [string]$d1.keyboardBrightnessKnown +
+                ' idle=' + [string]$d1.keyboardIdleTimerAc + '/' + [string]$d1.keyboardIdleTimerDc + '/' + [string]$d1.keyboardIdleTimerKnown +
                 ' effect=' + [string]$d1.keyboardEffect + '/' + [string]$d1.keyboardEffectKnown +
                 ' plugged=' + [string]$d1.powerPluggedIn + '/' + [string]$d1.powerKnown +
                 ' expected=' + [string]$script:perfOriginals.keyboardLedsEnabled + '/' +
-                [string]$script:perfOriginals.keyboardColor + '/' +
-                [string]$script:perfOriginals.keyboardBrightnessAc + '/' + [string]$script:perfOriginals.keyboardBrightnessDc)
+                [string]$script:perfOriginals.keyboardColor + '/' + [string]$script:perfOriginals.keyboardColorInput +
+                '/' + [string]$script:perfOriginals.keyboardBrightnessAc + '/' + [string]$script:perfOriginals.keyboardBrightnessDc +
+                '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc)
         }
         if ([int]$d1.messageCount -ge 1 -and -not [string]::IsNullOrEmpty([string]$d1.lastMessage) -and (@('Ok', 'Wait', 'Error') -contains [string]$d1.lastMessageLevel)) {
             Pass 'ui message bar carries a live backend message'
@@ -1104,7 +1250,7 @@ try {
             Fail 'could not invoke the lighting tile'
         }
         else {
-            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 4 } 10
+            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 6 } 10
             if ($dl -eq $null) {
                 $dlLast = Read-Dump $dump1
                 Fail ('lighting page did not open: page=' + [string]$dlLast.page + ' group=' + [string]$dlLast.group + ' rows=' + [string]$dlLast.lightingRowCount)
@@ -1113,20 +1259,30 @@ try {
                 if ((Normalize-Bool $dl.keyboardLedsEnabledKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardColorKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardBrightnessKnown) -eq 'true' -and
+                    (Normalize-Bool $dl.keyboardIdleTimerKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardLedsEnabled) -eq [string]$script:perfOriginals.keyboardLedsEnabled -and
                     [string]$dl.keyboardColor -eq [string]$script:perfOriginals.keyboardColor -and
+                    [string]$dl.keyboardColorRequested -eq [string]$script:perfOriginals.keyboardColorInput -and
+                    [string]$dl.lightingSelectedColor -eq [string]$script:perfOriginals.keyboardColorInput -and
                     [string]$dl.keyboardBrightnessAc -eq [string]$script:perfOriginals.keyboardBrightnessAc -and
-                    [string]$dl.keyboardBrightnessDc -eq [string]$script:perfOriginals.keyboardBrightnessDc) {
-                    Pass ('lighting page shows the restored state: ' +
+                    [string]$dl.keyboardBrightnessDc -eq [string]$script:perfOriginals.keyboardBrightnessDc -and
+                    [string]$dl.keyboardIdleTimerAc -eq [string]$script:perfOriginals.keyboardIdleTimerAc -and
+                    [string]$dl.keyboardIdleTimerDc -eq [string]$script:perfOriginals.keyboardIdleTimerDc) {
+                    Pass ('lighting page shows the restored state and saved color request: ' +
                         (Normalize-Bool $dl.keyboardLedsEnabled) + '/' + [string]$dl.keyboardColor +
-                        '/' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc)
+                        '/' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc +
+                        '/idle=' + [string]$dl.keyboardIdleTimerAc + '/' + [string]$dl.keyboardIdleTimerDc +
+                        '/input=' + [string]$dl.keyboardColorRequested)
                 }
                 else {
                     Fail ('lighting page state: enabled=' + [string]$dl.keyboardLedsEnabled + '/' + [string]$dl.keyboardLedsEnabledKnown +
-                        ' color=' + [string]$dl.keyboardColor + ' brightness=' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc +
+                        ' color=' + [string]$dl.keyboardColor + ' input=' + [string]$dl.keyboardColorRequested + '/' + [string]$dl.lightingSelectedColor +
+                        ' brightness=' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc +
+                        ' idle=' + [string]$dl.keyboardIdleTimerAc + '/' + [string]$dl.keyboardIdleTimerDc +
                         ' expected=' + [string]$script:perfOriginals.keyboardLedsEnabled + '/' +
-                        [string]$script:perfOriginals.keyboardColor + '/' +
-                        [string]$script:perfOriginals.keyboardBrightnessAc + '/' + [string]$script:perfOriginals.keyboardBrightnessDc)
+                        [string]$script:perfOriginals.keyboardColor + '/' + [string]$script:perfOriginals.keyboardColorInput + '/' +
+                        [string]$script:perfOriginals.keyboardBrightnessAc + '/' + [string]$script:perfOriginals.keyboardBrightnessDc +
+                        '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc)
                 }
                 if (Capture-Ui $ui1.Id $shotLighting) { Pass ('screenshot saved (lighting page): ' + $shotLighting) } else { Fail 'lighting page screenshot failed' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
@@ -1399,6 +1555,8 @@ try {
             @{ key = 'keyboardColor'; value = $lightColorTarget }
             @{ key = 'keyboardBrightnessAc'; value = [string]$lightAcTarget }
             @{ key = 'keyboardBrightnessDc'; value = [string]$lightDcTarget }
+            @{ key = 'keyboardIdleTimerAc'; value = [string]$idleAcTarget }
+            @{ key = 'keyboardIdleTimerDc'; value = [string]$idleDcTarget }
         )
         $replay3 = Start-ReplayCore $pipe3 $state3 (Join-Path $staging 'p3-replay3.log')
 
@@ -1503,11 +1661,13 @@ try {
 
         # The on-state replay above exercised the lighting items; put the user's original
         # values back before the off-state gating test below.
-        $null = Invoke-PerfSet keyboardColor ([string]$script:perfOriginals.keyboardColor) $pipe3
+        $null = Invoke-PerfSet keyboardColor ([string]$script:perfOriginals.keyboardColorInput) $pipe3
         $null = Invoke-PerfSet keyboardBrightnessAc ([string]$script:perfOriginals.keyboardBrightnessAc) $pipe3
         $null = Invoke-PerfSet keyboardBrightnessDc ([string]$script:perfOriginals.keyboardBrightnessDc) $pipe3
+        $null = Invoke-PerfSet keyboardIdleTimerAc ([string]$script:perfOriginals.keyboardIdleTimerAc) $pipe3
+        $null = Invoke-PerfSet keyboardIdleTimerDc ([string]$script:perfOriginals.keyboardIdleTimerDc) $pipe3
         $null = Invoke-PerfSet keyboardLedsEnabled ([string]$script:perfOriginals.keyboardLedsEnabled) $pipe3
-        Pass 'keyboard lighting restored after the on-state replay'
+        Pass 'keyboard lighting and idle timers restored after the on-state replay'
 
         Step 'replay failures are bounded and reported as partial'
         $null = Invoke-PerfSet whisperMode Off $pipe3
@@ -1575,6 +1735,8 @@ try {
             @{ key = 'keyboardColor'; value = $lightColorTarget }
             @{ key = 'keyboardBrightnessAc'; value = [string]$lightAcTarget }
             @{ key = 'keyboardBrightnessDc'; value = [string]$lightDcTarget }
+            @{ key = 'keyboardIdleTimerAc'; value = [string]$idleAcTarget }
+            @{ key = 'keyboardIdleTimerDc'; value = [string]$idleDcTarget }
         )
         $replay5 = Start-ReplayCore $pipe5 $state5 (Join-Path $staging 'p3-replay5.log')
 
@@ -1587,32 +1749,46 @@ try {
             $colorItem = Get-ReplayItem $r5 'keyboardColor'
             $acItem = Get-ReplayItem $r5 'keyboardBrightnessAc'
             $dcItem = Get-ReplayItem $r5 'keyboardBrightnessDc'
+            $idleAcItem = Get-ReplayItem $r5 'keyboardIdleTimerAc'
+            $idleDcItem = Get-ReplayItem $r5 'keyboardIdleTimerDc'
             $skippedOk = $colorItem -ne $null -and [string]$colorItem.state -eq 'skipped' -and [int]$colorItem.attempts -eq 0 -and
                 $acItem -ne $null -and [string]$acItem.state -eq 'skipped' -and [int]$acItem.attempts -eq 0 -and
                 $dcItem -ne $null -and [string]$dcItem.state -eq 'skipped' -and [int]$dcItem.attempts -eq 0
             $enabledOk = $enabledItem -ne $null -and [string]$enabledItem.state -eq 'done' -and [int]$enabledItem.attempts -eq 1
+            $idleOk = $idleAcItem -ne $null -and [string]$idleAcItem.state -eq 'done' -and [int]$idleAcItem.attempts -eq 1 -and
+                $idleDcItem -ne $null -and [string]$idleDcItem.state -eq 'done' -and [int]$idleDcItem.attempts -eq 1
             $power = Get-VendorPower
-            if ([int]$r5.restore.total -eq 4 -and [int]$r5.restore.done -eq 4 -and [int]$r5.restore.failed -eq 0 -and
-                $enabledOk -and $skippedOk -and
+            if ([int]$r5.restore.total -eq 6 -and [int]$r5.restore.done -eq 6 -and [int]$r5.restore.failed -eq 0 -and
+                $enabledOk -and $skippedOk -and $idleOk -and
                 (Get-LiveValue $r5 'keyboardLedsEnabled') -eq 'false' -and
                 (Get-LiveValue $r5 'keyboardColor') -eq [string]$script:perfOriginals.keyboardColor -and
                 (Get-LiveValue $r5 'keyboardBrightnessAc') -eq [string]$script:perfOriginals.keyboardBrightnessAc -and
                 (Get-LiveValue $r5 'keyboardBrightnessDc') -eq [string]$script:perfOriginals.keyboardBrightnessDc -and
+                (Get-LiveValue $r5 'keyboardIdleTimerAc') -eq [string]$idleAcTarget -and
+                (Get-LiveValue $r5 'keyboardIdleTimerDc') -eq [string]$idleDcTarget -and
+                [int](Get-VendorTimer 'Timer_AC') -eq [int]$idleAcTarget -and
+                [int](Get-VendorTimer 'Timer_DC') -eq [int]$idleDcTarget -and
                 $power -ne $null -and [int]$power -eq 0) {
-                Pass 'an off switch replays alone; color and brightness stay skipped and Power stays 0'
+                Pass 'an off switch replays alone; color/brightness skip, idle timers apply and Power stays 0'
             }
             else {
                 Fail ('off-state lighting replay: total=' + [string]$r5.restore.total +
                     ' done=' + [string]$r5.restore.done + ' failed=' + [string]$r5.restore.failed +
                     ' enabled=' + $(if ($enabledItem -eq $null) { 'missing' } else { [string]$enabledItem.state + '/' + [string]$enabledItem.attempts }) +
                     ' color=' + $(if ($colorItem -eq $null) { 'missing' } else { [string]$colorItem.state + '/' + [string]$colorItem.attempts }) +
+                    ' idle=' + $(if ($idleAcItem -eq $null) { 'missing' } else { [string]$idleAcItem.state + '/' + [string]$idleAcItem.attempts }) +
+                    '/' + $(if ($idleDcItem -eq $null) { 'missing' } else { [string]$idleDcItem.state + '/' + [string]$idleDcItem.attempts }) +
                     ' Power=' + [string]$power +
                     ' live=' + (Get-LiveValue $r5 'keyboardLedsEnabled') + '/' +
                     (Get-LiveValue $r5 'keyboardColor') + '/' +
-                    (Get-LiveValue $r5 'keyboardBrightnessAc') + '/' + (Get-LiveValue $r5 'keyboardBrightnessDc'))
+                    (Get-LiveValue $r5 'keyboardBrightnessAc') + '/' + (Get-LiveValue $r5 'keyboardBrightnessDc') +
+                    '/idle=' + (Get-LiveValue $r5 'keyboardIdleTimerAc') + '/' + (Get-LiveValue $r5 'keyboardIdleTimerDc') +
+                    ' timer=' + [string](Get-VendorTimer 'Timer_AC') + '/' + [string](Get-VendorTimer 'Timer_DC'))
             }
         }
 
+        $null = Invoke-PerfSet keyboardIdleTimerAc ([string]$script:perfOriginals.keyboardIdleTimerAc) $pipe5
+        $null = Invoke-PerfSet keyboardIdleTimerDc ([string]$script:perfOriginals.keyboardIdleTimerDc) $pipe5
         $null = Invoke-PerfSet keyboardLedsEnabled ([string]$script:perfOriginals.keyboardLedsEnabled) $pipe5
     }
     finally {

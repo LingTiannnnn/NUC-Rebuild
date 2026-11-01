@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace NUCFix.Ui
 {
@@ -57,6 +58,7 @@ namespace NUCFix.Ui
         private TextBlock _summary;
         private TextBlock _powerText;
         private StackPanel _rowsPanel;
+        private ScrollViewer _scroll;
         private TextBlock _status;
         private Button _applyButton;
         private readonly List<RowView> _rows = new List<RowView>();
@@ -81,16 +83,24 @@ namespace NUCFix.Ui
         private bool _enabledKnown;
         private bool _colorKnown;
         private bool _brightnessKnown;
+        private bool _idleKnown;
         private bool _powerPluggedIn;
         private bool _powerKnown;
         private string _liveEnabled = "";
-        private string _liveColor = "";
+        private string _selectedColor = "";
         private int _liveAc = -1;
         private int _liveDc = -1;
+        private string _liveIdleAc = "";
+        private string _liveIdleDc = "";
         private string _stagedEnabled = "";
         private string _stagedColor = "";
         private int _stagedAc = -1;
         private int _stagedDc = -1;
+        private string _stagedIdleAc = "";
+        private string _stagedIdleDc = "";
+        private readonly Dictionary<string, Button> _idleAcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Button> _idleDcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private TextBlock _colorHint;
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
@@ -145,6 +155,9 @@ namespace NUCFix.Ui
         public string StagedColor { get { return _stagedColor; } }
         public int StagedBrightnessAc { get { return _stagedAc; } }
         public int StagedBrightnessDc { get { return _stagedDc; } }
+        public string SelectedColor { get { return _selectedColor; } }
+        public string StagedIdleTimerAc { get { return _stagedIdleAc; } }
+        public string StagedIdleTimerDc { get { return _stagedIdleDc; } }
         public string ColorInputText { get { return _colorInput.Text; } }
         public string ColorInputNote { get { return _colorInputNote.Text; } }
 
@@ -159,11 +172,18 @@ namespace NUCFix.Ui
             _stagedColor = "";
             _stagedAc = -1;
             _stagedDc = -1;
+            _stagedIdleAc = "";
+            _stagedIdleDc = "";
             _title.Text = "灯效";
-            _summary.Text = "键盘灯开关、单区颜色与亮度；灯条与机箱灯尚未接管。";
+            _summary.Text = "键盘灯开关、单区颜色、亮度与空闲熄灭；灯条与机箱灯尚未接管。";
             _colorInputNote.Text = "";
             Refresh();
             _status.Text = "选择后点击应用更改";
+            if (_scroll != null)
+            {
+                _scroll.Dispatcher.BeginInvoke(new Action(delegate { _scroll.ScrollToTop(); }),
+                    DispatcherPriority.Background);
+            }
         }
 
         public void Update(Dictionary<string, object> snapshot, bool connected, bool supported)
@@ -189,8 +209,21 @@ namespace NUCFix.Ui
             if (!CanEditColor()) return false;
             string canonical = ControlSpec.CanonicalColor(value);
             if (canonical == null) return false;
-            _stagedColor = canonical == _liveColor ? "" : canonical;
+            _stagedColor = canonical == _selectedColor ? "" : canonical;
             _colorInputNote.Text = "";
+            Refresh();
+            return true;
+        }
+
+        public bool SelectIdleTimer(bool ac, string value)
+        {
+            if (!CanEditIdle()) return false;
+            string item = ac ? "keyboardIdleTimerAc" : "keyboardIdleTimerDc";
+            string canonical = ControlSpec.CanonicalValue(item, value);
+            if (canonical == null) return false;
+            string live = ac ? _liveIdleAc : _liveIdleDc;
+            if (ac) _stagedIdleAc = canonical == live ? "" : canonical;
+            else _stagedIdleDc = canonical == live ? "" : canonical;
             Refresh();
             return true;
         }
@@ -223,6 +256,8 @@ namespace NUCFix.Ui
                 changes.Add(Change("keyboardBrightnessAc", _stagedAc.ToString(CultureInfo.InvariantCulture)));
             if (_stagedDc >= 0)
                 changes.Add(Change("keyboardBrightnessDc", _stagedDc.ToString(CultureInfo.InvariantCulture)));
+            if (_stagedIdleAc.Length > 0) changes.Add(Change("keyboardIdleTimerAc", _stagedIdleAc));
+            if (_stagedIdleDc.Length > 0) changes.Add(Change("keyboardIdleTimerDc", _stagedIdleDc));
             if (_stagedEnabled == "false") changes.Add(Change("keyboardLedsEnabled", "false"));
             return changes;
         }
@@ -243,6 +278,8 @@ namespace NUCFix.Ui
             _stagedColor = "";
             _stagedAc = -1;
             _stagedDc = -1;
+            _stagedIdleAc = "";
+            _stagedIdleDc = "";
             Refresh();
 
             string text = "已应用 " + confirmed.ToString(CultureInfo.InvariantCulture) + " 项";
@@ -306,7 +343,7 @@ namespace NUCFix.Ui
             _powerText = new TextBlock();
             _powerText.FontSize = 11;
             _powerText.Foreground = Theme.Muted;
-            _powerText.Margin = new Thickness(0, 0, 0, 8);
+            _powerText.Margin = new Thickness(0, 0, 0, 4);
             content.Children.Add(_powerText);
 
             _rowsPanel = new StackPanel();
@@ -318,6 +355,7 @@ namespace NUCFix.Ui
             scroll.Content = content;
             Grid.SetRow(scroll, 2);
             cardGrid.Children.Add(scroll);
+            _scroll = scroll;
 
             card.Child = cardGrid;
             Grid.SetRow(card, 0);
@@ -337,6 +375,8 @@ namespace NUCFix.Ui
             _rows.Add(BuildColorRow());
             _rows.Add(BuildBrightnessRow("keyboardBrightnessAc", "外接电源亮度", true));
             _rows.Add(BuildBrightnessRow("keyboardBrightnessDc", "电池亮度", false));
+            _rows.Add(BuildIdleTimerRow("keyboardIdleTimerAc", "外接电源空闲熄灭", true));
+            _rows.Add(BuildIdleTimerRow("keyboardIdleTimerDc", "电池空闲熄灭", false));
         }
 
         private RowView BuildEnabledRow()
@@ -382,7 +422,7 @@ namespace NUCFix.Ui
                 swatch.MinWidth = 40;
                 swatch.MinHeight = 32;
                 swatch.Padding = new Thickness(6);
-                swatch.Margin = new Thickness(0, 0, 8, 6);
+                swatch.Margin = new Thickness(0, 0, 8, 4);
                 swatch.ToolTip = color.Label + " #" + color.Hex;
                 AutomationProperties.SetAutomationId(swatch, "Setting.keyboardColor." + color.Hex);
                 _paletteButtons[color.Hex] = swatch;
@@ -423,6 +463,13 @@ namespace NUCFix.Ui
             hint.VerticalAlignment = VerticalAlignment.Center;
             inputRow.Children.Add(hint);
             options.Children.Add(inputRow);
+
+            _colorHint = new TextBlock();
+            _colorHint.Text = "厂商会校准暖色，这里显示你的选择";
+            _colorHint.FontSize = 10;
+            _colorHint.Foreground = Theme.Muted;
+            _colorHint.Margin = new Thickness(0, 2, 0, 0);
+            options.Children.Add(_colorHint);
 
             _colorInputNote = new TextBlock();
             _colorInputNote.FontSize = 10;
@@ -494,6 +541,35 @@ namespace NUCFix.Ui
             return row;
         }
 
+        private RowView BuildIdleTimerRow(string item, string label, bool ac)
+        {
+            RowView row = NewRow(item, label);
+            Grid rowGrid = NewRowGrid(row);
+
+            WrapPanel options = new WrapPanel();
+            options.VerticalAlignment = VerticalAlignment.Center;
+            string[] values = new string[] { "0", "5", "30", "60", "300", "1800" };
+            Dictionary<string, Button> buttons = ac ? _idleAcButtons : _idleDcButtons;
+            for (int i = 0; i < values.Length; i++)
+            {
+                string value = values[i];
+                Button option = Theme.OutlinedButton(UiState.IdleTimerText(value),
+                    delegate { SelectIdleTimer(ac, value); });
+                option.MinWidth = 86;
+                option.MinHeight = 32;
+                option.Padding = new Thickness(10, 5, 10, 5);
+                option.Margin = new Thickness(0, 0, 8, 4);
+                AutomationProperties.SetAutomationId(option, "Setting." + item + "." + value);
+                buttons[value] = option;
+                options.Children.Add(option);
+            }
+
+            Grid.SetColumn(options, 1);
+            rowGrid.Children.Add(options);
+            _rowsPanel.Children.Add(rowGrid);
+            return row;
+        }
+
         private RowView NewRow(string item, string label)
         {
             RowView row = new RowView();
@@ -505,7 +581,7 @@ namespace NUCFix.Ui
         private Grid NewRowGrid(RowView row)
         {
             Grid rowGrid = new Grid();
-            rowGrid.Margin = new Thickness(0, 0, 0, 14);
+            rowGrid.Margin = new Thickness(0, 0, 0, 8);
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -596,7 +672,7 @@ namespace NUCFix.Ui
             if (canonical == null)
             {
                 _colorInputNote.Text = "颜色格式无效，示例 #00FF00";
-                UpdateColorPreview(_stagedColor.Length > 0 ? _stagedColor : _liveColor);
+                UpdateColorPreview(_stagedColor.Length > 0 ? _stagedColor : _selectedColor);
                 return;
             }
 
@@ -606,7 +682,7 @@ namespace NUCFix.Ui
                 _colorInputNote.Text = "当前状态不可修改颜色";
                 return;
             }
-            _stagedColor = canonical == _liveColor ? "" : canonical;
+            _stagedColor = canonical == _selectedColor ? "" : canonical;
             UpdateColorPreview(canonical);
             Refresh();
         }
@@ -621,9 +697,11 @@ namespace NUCFix.Ui
         {
             ReadLive();
             if (_stagedEnabled.Length > 0 && _stagedEnabled == _liveEnabled) _stagedEnabled = "";
-            if (_stagedColor.Length > 0 && _stagedColor == _liveColor) _stagedColor = "";
+            if (_stagedColor.Length > 0 && _stagedColor == _selectedColor) _stagedColor = "";
             if (_stagedAc >= 0 && _stagedAc == _liveAc) _stagedAc = -1;
             if (_stagedDc >= 0 && _stagedDc == _liveDc) _stagedDc = -1;
+            if (_stagedIdleAc.Length > 0 && _stagedIdleAc == _liveIdleAc) _stagedIdleAc = "";
+            if (_stagedIdleDc.Length > 0 && _stagedIdleDc == _liveIdleDc) _stagedIdleDc = "";
 
             UpdatePowerText();
             UpdateRowStates();
@@ -641,13 +719,21 @@ namespace NUCFix.Ui
             string color = _snapshot == null ? "" : UiState.GetString(_snapshot, "keyboardColor");
             _colorKnown = _snapshot != null && UiState.GetBool(_snapshot, "keyboardColorKnown")
                 && ControlSpec.CanonicalColor(color) != null;
-            _liveColor = _colorKnown ? ControlSpec.CanonicalColor(color) : "";
+            _selectedColor = UiState.KeyboardColorRequested(_snapshot);
 
             _brightnessKnown = _snapshot != null && UiState.GetBool(_snapshot, "keyboardBrightnessKnown");
             _liveAc = _brightnessKnown ? UiState.GetInt(_snapshot, "keyboardBrightnessAc") : -1;
             _liveDc = _brightnessKnown ? UiState.GetInt(_snapshot, "keyboardBrightnessDc") : -1;
             if (_liveAc < 0 || _liveAc > 100) _liveAc = _brightnessKnown ? Clamp(_liveAc) : -1;
             if (_liveDc < 0 || _liveDc > 100) _liveDc = _brightnessKnown ? Clamp(_liveDc) : -1;
+
+            _idleKnown = _snapshot != null && UiState.GetBool(_snapshot, "keyboardIdleTimerKnown");
+            _liveIdleAc = _idleKnown
+                ? UiState.GetInt(_snapshot, "keyboardIdleTimerAc").ToString(CultureInfo.InvariantCulture)
+                : "";
+            _liveIdleDc = _idleKnown
+                ? UiState.GetInt(_snapshot, "keyboardIdleTimerDc").ToString(CultureInfo.InvariantCulture)
+                : "";
 
             _powerPluggedIn = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
             _powerKnown = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
@@ -679,7 +765,9 @@ namespace NUCFix.Ui
                 RowView row = _rows[i];
                 row.Supported = _supported;
                 row.Known = row.Item == "keyboardLedsEnabled" ? _enabledKnown
-                    : row.Item == "keyboardColor" ? _colorKnown : _brightnessKnown;
+                    : row.Item == "keyboardColor" ? _colorKnown
+                    : (row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc") ? _idleKnown
+                    : _brightnessKnown;
                 row.Enabled = row.Supported && row.Known && _connected && !_applying;
                 row.LockNote = "";
 
@@ -690,7 +778,8 @@ namespace NUCFix.Ui
                 }
                 else if (row.Item == "keyboardColor")
                 {
-                    row.Live = _liveColor;
+                    // Display the user's saved request, never the vendor-scaled live color.
+                    row.Live = _selectedColor;
                     row.Staged = _stagedColor;
                 }
                 else if (row.Item == "keyboardBrightnessAc")
@@ -698,23 +787,45 @@ namespace NUCFix.Ui
                     row.Live = _liveAc < 0 ? "" : _liveAc.ToString(CultureInfo.InvariantCulture);
                     row.Staged = _stagedAc < 0 ? "" : _stagedAc.ToString(CultureInfo.InvariantCulture);
                 }
-                else
+                else if (row.Item == "keyboardBrightnessDc")
                 {
                     row.Live = _liveDc < 0 ? "" : _liveDc.ToString(CultureInfo.InvariantCulture);
                     row.Staged = _stagedDc < 0 ? "" : _stagedDc.ToString(CultureInfo.InvariantCulture);
                 }
+                else if (row.Item == "keyboardIdleTimerAc")
+                {
+                    row.Live = _liveIdleAc;
+                    row.Staged = _stagedIdleAc;
+                }
+                else
+                {
+                    row.Live = _liveIdleDc;
+                    row.Staged = _stagedIdleDc;
+                }
 
                 if (row.Item == "keyboardLedsEnabled")
+                {
                     row.Current.Text = "当前：" + (row.Known ? (row.Live == "true" ? "开" : "关") : "—");
+                }
                 else if (row.Item == "keyboardColor")
-                    row.Current.Text = "当前：" + (row.Known ? "#" + row.Live : "—");
-                else
+                {
+                    row.Current.Text = "当前：" + (row.Live.Length > 0 ? "#" + row.Live : "—");
+                }
+                else if (row.Item == "keyboardBrightnessAc" || row.Item == "keyboardBrightnessDc")
                 {
                     bool active = row.Item == "keyboardBrightnessAc" ? _powerPluggedIn : !_powerPluggedIn;
                     row.Current.Text = "当前：" + (row.Known ? row.Live + "%" : "—")
                         + (_powerKnown && active ? " · 生效中" : "");
                 }
+                else
+                {
+                    bool active = row.Item == "keyboardIdleTimerAc" ? _powerPluggedIn : !_powerPluggedIn;
+                    row.Current.Text = "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—")
+                        + (_powerKnown && active ? " · 生效中" : "");
+                }
 
+                bool lightSetting = row.Item == "keyboardColor"
+                    || row.Item == "keyboardBrightnessAc" || row.Item == "keyboardBrightnessDc";
                 if (!_connected)
                 {
                     row.Note.Text = "控制服务未连接";
@@ -735,9 +846,18 @@ namespace NUCFix.Ui
                 {
                     row.Note.Text = "待应用：" + StagedLabel(row);
                 }
-                else if (row.Item != "keyboardLedsEnabled" && _enabledKnown && _liveEnabled == "false")
+                else if (row.Item == "keyboardColor" && row.Live.Length == 0)
+                {
+                    row.Note.Text = "未记录用户选择，可直接选择颜色";
+                }
+                else if (lightSetting && _enabledKnown && _liveEnabled == "false")
                 {
                     row.Note.Text = "键盘灯已关闭；这里保存后，开启时生效";
+                }
+                else if ((row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc")
+                    && row.Live.Length > 0 && !IsPresetIdleTimer(row.Live))
+                {
+                    row.Note.Text = "当前为非预设值，选择档位后应用";
                 }
                 else
                 {
@@ -750,7 +870,15 @@ namespace NUCFix.Ui
         {
             if (row.Item == "keyboardLedsEnabled") return row.Staged == "true" ? "开" : "关";
             if (row.Item == "keyboardColor") return "#" + row.Staged;
+            if (row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc")
+                return UiState.IdleTimerText(row.Staged);
             return row.Staged + "%";
+        }
+
+        private static bool IsPresetIdleTimer(string value)
+        {
+            return value == "0" || value == "5" || value == "30"
+                || value == "60" || value == "300" || value == "1800";
         }
 
         private void SyncControls()
@@ -760,7 +888,7 @@ namespace NUCFix.Ui
             _enabledButtons["true"].IsEnabled = CanEditEnabled();
             _enabledButtons["false"].IsEnabled = CanEditEnabled();
 
-            string selectedColor = _stagedColor.Length > 0 ? _stagedColor : _liveColor;
+            string selectedColor = _stagedColor.Length > 0 ? _stagedColor : _selectedColor;
             foreach (KeyValuePair<string, Button> pair in _paletteButtons)
             {
                 bool selected = pair.Key == selectedColor;
@@ -770,6 +898,8 @@ namespace NUCFix.Ui
             }
             UpdateColorPreview(selectedColor);
             SyncColorInput();
+            SyncIdleButtons(_idleAcButtons, _stagedIdleAc.Length > 0 ? _stagedIdleAc : _liveIdleAc);
+            SyncIdleButtons(_idleDcButtons, _stagedIdleDc.Length > 0 ? _stagedIdleDc : _liveIdleDc);
 
             _syncing = true;
             try
@@ -796,6 +926,18 @@ namespace NUCFix.Ui
             button.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
         }
 
+        private void SyncIdleButtons(Dictionary<string, Button> buttons, string selected)
+        {
+            foreach (KeyValuePair<string, Button> pair in buttons)
+            {
+                bool isSelected = pair.Key == selected;
+                pair.Value.Background = isSelected ? Theme.Ink : Theme.White;
+                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
+                pair.Value.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
+                pair.Value.IsEnabled = CanEditIdle();
+            }
+        }
+
         private void SyncColorInput()
         {
             SyncColorInput(false);
@@ -804,7 +946,7 @@ namespace NUCFix.Ui
         private void SyncColorInput(bool force)
         {
             if (!force && _colorInput.IsKeyboardFocusWithin) return;
-            string display = _stagedColor.Length > 0 ? _stagedColor : _liveColor;
+            string display = _stagedColor.Length > 0 ? _stagedColor : _selectedColor;
             _syncingColorInput = true;
             try
             {
@@ -839,6 +981,11 @@ namespace NUCFix.Ui
         private bool CanEditBrightness()
         {
             return _supported && _connected && _brightnessKnown && !_applying;
+        }
+
+        private bool CanEditIdle()
+        {
+            return _supported && _connected && _idleKnown && !_applying;
         }
 
         private void UpdateStatus()
@@ -876,6 +1023,8 @@ namespace NUCFix.Ui
             _stagedColor = "";
             _stagedAc = -1;
             _stagedDc = -1;
+            _stagedIdleAc = "";
+            _stagedIdleDc = "";
             Refresh();
             _applyButton.IsEnabled = false;
             _status.Text = _progressText;

@@ -212,6 +212,17 @@ namespace NUCFix.Core
 
             try
             {
+                Tuple<int, int> timers = _proxy.GetIdleTimerValue();
+                if (timers != null) _cache.SetKeyboardIdleTimers(timers.Item1, timers.Item2);
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "keyboard idle " + ex.GetType().Name;
+            }
+
+            try
+            {
                 _cache.SetAurora(_proxy.GetProjectAuroraState());
                 anySucceeded = true;
             }
@@ -402,9 +413,7 @@ namespace NUCFix.Core
             KeyboardLedProfile profile = new KeyboardLedProfile();
             profile.Effect = RGBKeyboardEffect.Monocolor;
             profile.ColorLength = 1;
-            // The vendor dims warm colors while applying; send the inverse so its stored
-            // profile (and the readback) is the canonical color the caller asked for.
-            profile.Color = new RGB[] { KeyboardLighting.PrepareColor(color) };
+            profile.Color = new RGB[] { color };
             profile.KeyColor = new RGB[0];
             profile.Speed = 0;
             profile.Brightness_AC = current.Brightness_AC;
@@ -437,6 +446,18 @@ namespace NUCFix.Core
             if (!KeyboardLighting.TryReadEnabled(out enabled)) return false;
             _cache.SetKeyboardLedsEnabled(enabled);
             return true;
+        }
+
+        public void SetKeyboardIdleTimer(int seconds, bool ac)
+        {
+            RequireProxy().SetIdleTimerValue(seconds, ac);
+        }
+
+        public Tuple<int, int> ReadKeyboardIdleTimers()
+        {
+            Tuple<int, int> timers = RequireProxy().GetIdleTimerValue();
+            if (timers != null) _cache.SetKeyboardIdleTimers(timers.Item1, timers.Item2);
+            return timers;
         }
 
         private IUniwillService RequireProxy()
@@ -525,7 +546,7 @@ namespace NUCFix.Core
 
         // ---- IUniwillServiceCallback: must never throw ----
 
-        public void IdleTimerNotification(int AcSeconds, int DcSeconds) { }
+        public void IdleTimerNotification(int AcSeconds, int DcSeconds) { Safe(delegate { _cache.SetKeyboardIdleTimers(AcSeconds, DcSeconds); }); }
         public void LightBarIdleTimerNotification(int AcSeconds, int DcSeconds) { }
         public void EnableKeyboardLedsNotification(bool Enable) { Safe(delegate { _cache.SetKeyboardLedsEnabled(Enable); }); }
         public void ProjectAuroraStateNotification(bool Enable) { Safe(delegate { _cache.SetAurora(Enable); }); }

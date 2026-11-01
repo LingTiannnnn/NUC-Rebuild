@@ -40,6 +40,9 @@ namespace NUCFix.Core
         private int _keyboardBrightnessAc = -1;
         private int _keyboardBrightnessDc = -1;
         private bool _keyboardBrightnessKnown;
+        private int _keyboardIdleTimerAc = -1;
+        private int _keyboardIdleTimerDc = -1;
+        private bool _keyboardIdleTimerKnown;
         private string _keyboardEffect = "Unknown";
         private bool _keyboardEffectKnown;
         private int _batteryCharge = -1;
@@ -403,6 +406,17 @@ namespace NUCFix.Core
             }
         }
 
+        public void SetKeyboardIdleTimers(int ac, int dc)
+        {
+            lock (_gate)
+            {
+                _keyboardIdleTimerAc = ac;
+                _keyboardIdleTimerDc = dc;
+                _keyboardIdleTimerKnown = true;
+                MarkRead();
+            }
+        }
+
         // Only a confirmed write becomes desired state; every terminal attempt is observable
         // through lastWrite, including mismatches and timeouts.
         public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
@@ -415,8 +429,10 @@ namespace NUCFix.Core
                 _lastWriteConfirmed = confirmed;
                 _lastWriteError = error ?? "";
                 _lastWriteUtc = DateTime.UtcNow;
+                // Desired is the confirmed request. It differs from the observed value only
+                // for keyboardColor, where the vendor may scale a warm color in its profile.
                 if (confirmed && !string.IsNullOrEmpty(item))
-                    _desired[item] = observed ?? "";
+                    _desired[item] = requested ?? "";
             }
         }
 
@@ -500,6 +516,9 @@ namespace NUCFix.Core
                 snap["keyboardBrightnessAc"] = _keyboardBrightnessAc;
                 snap["keyboardBrightnessDc"] = _keyboardBrightnessDc;
                 snap["keyboardBrightnessKnown"] = _keyboardBrightnessKnown;
+                snap["keyboardIdleTimerAc"] = _keyboardIdleTimerAc;
+                snap["keyboardIdleTimerDc"] = _keyboardIdleTimerDc;
+                snap["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
                 snap["keyboardEffect"] = _keyboardEffect;
                 snap["keyboardEffectKnown"] = _keyboardEffectKnown;
                 snap["powerPluggedIn"] = powerPluggedIn;

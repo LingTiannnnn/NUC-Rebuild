@@ -258,11 +258,43 @@ namespace NUCFix.Core
                         }
                         else
                         {
-                            write = WriteRunner.Run(item, canonical,
-                                delegate { PerformanceControls.Apply(bound, item, canonical); },
-                                delegate { return PerformanceControls.Read(bound, item, canonical); },
-                                ConfirmPollMs, ConfirmWindowMs, bodyDeadlineUtc,
-                                PerformanceControls.ApplyGapMs(item), item);
+                            write = null;
+                            if (item == "keyboardColor")
+                            {
+                                // A warm color already stored as the request or as the vendor's
+                                // projection must not be applied again: the vendor would scale
+                                // it a second time and darken the profile.
+                                try
+                                {
+                                    string live = PerformanceControls.Read(bound, item, canonical);
+                                    if (PerformanceControls.ShouldSkipApply(item, canonical, live))
+                                    {
+                                        write = new WriteResult();
+                                        write.Item = item;
+                                        write.Requested = canonical;
+                                        write.Observed = live;
+                                        write.Confirmed = true;
+                                    }
+                                }
+                                catch
+                                {
+                                    // Unknown live state falls through to the normal write,
+                                    // which reports the getter/setter outcome.
+                                }
+                            }
+
+                            if (write == null)
+                            {
+                                write = WriteRunner.Run(item, canonical,
+                                    delegate { PerformanceControls.Apply(bound, item, canonical); },
+                                    delegate { return PerformanceControls.Read(bound, item, canonical); },
+                                    ConfirmPollMs, ConfirmWindowMs, bodyDeadlineUtc,
+                                    PerformanceControls.ApplyGapMs(item), item,
+                                    delegate(string requestedValue, string observedValue)
+                                    {
+                                        return PerformanceControls.MatchesReadback(item, requestedValue, observedValue);
+                                    });
+                            }
                         }
                     }
                 }
@@ -397,7 +429,7 @@ namespace NUCFix.Core
             try
             {
                 string live = PerformanceControls.Read(client, baseItem, item.Value);
-                if (live == item.Value)
+                if (PerformanceControls.MatchesReadback(baseItem, item.Value, live))
                 {
                     replay.Complete(item, true, "");
                     FinishReplayItem();
@@ -417,7 +449,11 @@ namespace NUCFix.Core
                     delegate { PerformanceControls.Apply(client, baseItem, item.Value); },
                     delegate { return PerformanceControls.Read(client, baseItem, item.Value); },
                     ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs),
-                    PerformanceControls.ApplyGapMs(item.Key), item.Key);
+                    PerformanceControls.ApplyGapMs(item.Key), item.Key,
+                    delegate(string requestedValue, string observedValue)
+                    {
+                        return PerformanceControls.MatchesReadback(baseItem, requestedValue, observedValue);
+                    });
 
                 if (!write.Confirmed && !IsConnected())
                 {

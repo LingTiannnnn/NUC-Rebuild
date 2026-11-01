@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
+using IntelSDK;
 
 namespace NUCFix.Core
 {
@@ -28,7 +29,7 @@ namespace NUCFix.Core
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
             "displayMode", "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc",
-            "keyboardBrightnessDc"
+            "keyboardBrightnessDc", "keyboardIdleTimerAc", "keyboardIdleTimerDc"
         };
 
         public static string BaseItem(string key)
@@ -51,7 +52,8 @@ namespace NUCFix.Core
                 || key == "keyWinLock" || key == "keyFnLock"
                 || key == "displayMode" || key == "keyboardLedsEnabled"
                 || key == "keyboardColor" || key == "keyboardBrightnessAc"
-                || key == "keyboardBrightnessDc";
+                || key == "keyboardBrightnessDc" || key == "keyboardIdleTimerAc"
+                || key == "keyboardIdleTimerDc";
         }
 
         // Maps a confirmed console write to the key used by the persisted replay set.
@@ -78,7 +80,8 @@ namespace NUCFix.Core
                 || item == "keyWinLock" || item == "keyFnLock"
                 || item == "displayMode" || item == "keyboardLedsEnabled"
                 || item == "keyboardColor" || item == "keyboardBrightnessAc"
-                || item == "keyboardBrightnessDc")
+                || item == "keyboardBrightnessDc" || item == "keyboardIdleTimerAc"
+                || item == "keyboardIdleTimerDc")
             {
                 key = item;
                 return true;
@@ -107,7 +110,7 @@ namespace NUCFix.Core
 
     internal sealed class DesiredStateStore
     {
-        public const int Version = 1;
+        public const int Version = 2;
 
         private readonly string _path;
         private readonly Logger _log;
@@ -147,7 +150,7 @@ namespace NUCFix.Core
                 object versionValue;
                 if (!root.TryGetValue("version", out versionValue)) throw new InvalidDataException("version is missing");
                 int version = Convert.ToInt32(versionValue, CultureInfo.InvariantCulture);
-                if (version != Version)
+                if (version != Version && version != 1)
                 {
                     error = "unsupported state version: " + version.ToString(CultureInfo.InvariantCulture);
                     return state;
@@ -178,6 +181,23 @@ namespace NUCFix.Core
                         throw new InvalidDataException("item is not replayable: " + (key ?? "") + "=" + (value ?? ""));
 
                     state.Items[key] = value;
+                }
+
+                // Version 1 stored the P5.3 pre-compensated color, which equalled the live
+                // profile color. Under the new "respect vendor scaling" semantics replaying
+                // that value would dim a warm color again. Drop only warm legacy colors; the
+                // hardware keeps the current color and the console shows "—" until the user
+                // chooses again. Cool colors and every other item survive the migration.
+                if (version == 1)
+                {
+                    string legacyColor;
+                    RGB color;
+                    if (state.Items.TryGetValue("keyboardColor", out legacyColor)
+                        && KeyboardLighting.TryParseColor(legacyColor, out color)
+                        && KeyboardLighting.IsWarmColor(color))
+                    {
+                        state.Items.Remove("keyboardColor");
+                    }
                 }
 
                 return state;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -190,6 +191,22 @@ namespace NUCFix.Ui
             }
         }
 
+        public static string IdleTimerText(string value)
+        {
+            switch (value)
+            {
+                case "0": return "不超时";
+                case "5": return "5 秒";
+                case "30": return "30 秒";
+                case "60": return "1 分钟";
+                case "300": return "5 分钟";
+                case "1800": return "30 分钟";
+                default:
+                    if (string.IsNullOrEmpty(value)) return "—";
+                    return value + " 秒（非预设）";
+            }
+        }
+
         public static string RestoreText(Dictionary<string, object> snapshot)
         {
             Dictionary<string, object> restore = GetMap(snapshot, "restore");
@@ -300,6 +317,8 @@ namespace NUCFix.Ui
                 case "keyboardColor": return "单区颜色";
                 case "keyboardBrightnessAc": return "外接电源亮度";
                 case "keyboardBrightnessDc": return "电池亮度";
+                case "keyboardIdleTimerAc": return "外接电源空闲熄灭";
+                case "keyboardIdleTimerDc": return "电池空闲熄灭";
                 default: return item;
             }
         }
@@ -318,6 +337,8 @@ namespace NUCFix.Ui
                 case "keyboardColor": return "#" + value;
                 case "keyboardBrightnessAc":
                 case "keyboardBrightnessDc": return value + "%";
+                case "keyboardIdleTimerAc":
+                case "keyboardIdleTimerDc": return IdleTimerText(value);
                 case "benchmarkMode":
                 case "passiveCooling":
                 case "keyWinLock":
@@ -328,6 +349,14 @@ namespace NUCFix.Ui
                     return value;
                 default: return value;
             }
+        }
+
+        // The vendor may scale a keyboard color in its profile. Messages show the user's
+        // request for that item; every other item keeps the observed readback.
+        public static string WriteValueText(string item, string requested, string observed)
+        {
+            if (item == "keyboardColor") return ItemValueText(item, requested);
+            return ItemValueText(item, string.IsNullOrEmpty(observed) ? requested : observed);
         }
 
         public static string WriteErrorText(string error)
@@ -495,6 +524,66 @@ namespace NUCFix.Ui
             object value;
             if (values == null || !values.TryGetValue(key, out value)) return null;
             return value as Dictionary<string, object>;
+        }
+
+        // JSON snapshots use Dictionary<string,object> while the self-test builds
+        // Dictionary<string,string>; both must be readable without changing the Core shape.
+        public static Dictionary<string, string> GetStringMap(Dictionary<string, object> values, string key)
+        {
+            object value;
+            if (values == null || !values.TryGetValue(key, out value)) return null;
+            return ToStringMap(value);
+        }
+
+        private static Dictionary<string, string> ToStringMap(object value)
+        {
+            IDictionary dictionary = value as IDictionary;
+            if (dictionary == null) return null;
+            Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (DictionaryEntry entry in dictionary)
+            {
+                string name = Convert.ToString(entry.Key, CultureInfo.InvariantCulture);
+                if (name == null) continue;
+                result[name] = Convert.ToString(entry.Value, CultureInfo.InvariantCulture) ?? "";
+            }
+            return result;
+        }
+
+        // The console displays the user's confirmed color request, never the vendor-scaled
+        // profile value. Desired wins; after a Core restart the saved replay value is next.
+        public static string KeyboardColorRequested(Dictionary<string, object> snapshot)
+        {
+            Dictionary<string, string> desired = GetStringMap(snapshot, "desired");
+            string color;
+            if (desired != null && desired.TryGetValue("keyboardColor", out color))
+            {
+                string canonical = ControlSpec.CanonicalColor(color);
+                if (canonical != null) return canonical;
+            }
+
+            Dictionary<string, object> restore = GetMap(snapshot, "restore");
+            if (restore != null)
+            {
+                object itemsValue;
+                if (restore.TryGetValue("items", out itemsValue))
+                {
+                    IList items = itemsValue as IList;
+                    if (items != null)
+                    {
+                        foreach (object entry in items)
+                        {
+                            IDictionary item = entry as IDictionary;
+                            if (item == null) continue;
+                            string key = Convert.ToString(item["key"], CultureInfo.InvariantCulture);
+                            if (key != "keyboardColor") continue;
+                            string value = Convert.ToString(item["value"], CultureInfo.InvariantCulture);
+                            string canonical = ControlSpec.CanonicalColor(value);
+                            if (canonical != null) return canonical;
+                        }
+                    }
+                }
+            }
+            return "";
         }
     }
 }
