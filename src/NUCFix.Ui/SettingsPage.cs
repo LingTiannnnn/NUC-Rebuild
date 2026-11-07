@@ -631,7 +631,7 @@ namespace NUCFix.Ui
             for (int i = 0; i < _rows.Count; i++)
             {
                 RowView row = _rows[i];
-                row.Enabled = row.Supported && row.Known && !_applying;
+                row.Enabled = row.Supported && row.Known && _connected && !_applying;
                 row.LockNote = "";
 
                 if (row.Spec.Item == "benchmarkMode")
@@ -667,6 +667,11 @@ namespace NUCFix.Ui
                 else if (row.Spec.Item == "batteryChargeLimit" && !customBattery)
                 {
                     row.Enabled = false;
+                }
+                else if (row.Spec.Item == "displayMode" && AvailableDisplayModes().Length == 0)
+                {
+                    row.Enabled = false;
+                    row.LockNote = "本机未保存显示模式";
                 }
 
                 string currentPrefix = row.Spec.Item == "batteryChargeLimit" ? "存档：" : "当前：";
@@ -744,7 +749,7 @@ namespace NUCFix.Ui
             }
         }
 
-        // Saved modes are the source of the buttons; the full whitelist is only a fallback.
+        // The saved modes are the only source of the buttons: without them the row stays read-only.
         private string[] AvailableDisplayModes()
         {
             List<string> modes = new List<string>();
@@ -766,7 +771,7 @@ namespace NUCFix.Ui
                     }
                 }
             }
-            return modes.Count > 0 ? modes.ToArray() : ControlSpec.DisplayModeNames;
+            return modes.ToArray();
         }
 
         private void UpdateStatus()
@@ -779,7 +784,7 @@ namespace NUCFix.Ui
             }
 
             int pending = PendingChanges().Count;
-            _applyButton.IsEnabled = pending > 0;
+            _applyButton.IsEnabled = pending > 0 && _connected;
             if (pending > 0)
             {
                 _status.Text = "有 " + pending.ToString() + " 项未应用";
@@ -795,6 +800,8 @@ namespace NUCFix.Ui
         private void Apply()
         {
             if (_applying) return;
+            // A rejected send clears _staged below, so a disconnected apply would drop the batch.
+            if (!_connected) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
             if (changes.Count == 0) return;
 

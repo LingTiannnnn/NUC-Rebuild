@@ -75,7 +75,7 @@ NUCFix.Installer.exe selftest
 
 ## 验收
 
-- `NUCFix.Installer.exe selftest`：42 项，覆盖选项默认值、状态文件往返/损坏/版本（含 `Stage`/`MaxStage`、`.bak` 路径与降级标记）、保存失败时保留主文件与 temp 并可从 temp 回落、启动项字节格式、NSS 任务状态判定、回滚按最远安装阶段取源且旧状态回落 `Stage`、落位规则（创建/复用/拒绝外来 `.bak`/降级消费）、NSS 边界文案与载荷完整性。
+- `NUCFix.Installer.exe selftest`：44 项，覆盖选项默认值、状态文件往返/损坏/版本（含 `Stage`/`MaxStage`、`.bak` 路径与降级标记）、保存失败时保留主文件与 temp 并可从 temp 回落、启动项字节格式、NSS 任务状态判定、回滚按最远安装阶段取源、旧状态回落 `Stage`、`snapshot` 阶段不跑基线校验、落位规则（创建/复用/拒绝外来 `.bak`/降级消费）、NSS 边界文案与载荷完整性。
 - `tools/p4/p4.ps1`（提权，73 项）：先恢复残留安装并生成独立门禁 T0；对 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified` 九个阶段逐一注入失败，断言回滚后 Patcher verify 回到门禁 T0、无 `NUCFixCore`/安装目录/状态/快捷方式、NSS Run/Approved 不变、`UniwillService` 运行且二进制为原厂哈希、无受管 `.bak` 残留；落位夹具验证 `.bak` 创建、重复落位不覆盖、拒绝覆盖外来备份；完整安装并检查服务自动启动、ImagePath 引号、管道连接与 vendor PID、文件/快捷方式/状态、UI 控制页、Core 服务重启后重连、`.bak` 与原厂哈希、状态中的备份记录、安装 T0 不含受管 `.bak`、驱动存储未变、`restore --prune --dry-run` 保留受管 `.bak` 与 `1UniwillConsole.bak`；常规卸载后复核门禁 T0、原厂哈希、`.bak` 清理、无服务/文件/进程/启动项残留；再模拟 T0 损坏：完整 restore 仍退出 2，卸载降级还原二进制、输出 DEGRADED、状态记 `Degraded`/`uninstalled-degraded`、`.bak` 被消费；事件日志无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。门禁另模拟无 `NssStartupGuard`、原生任务 `State=2` 的设备：安装把任务写为 1，卸载恢复到 2，守卫值保持不存在；随后恢复本机的守卫链与 `State=1`。
 - 默认安装路径（不带 `--no-start-ui`）另行验证通过 shell 拉起 `NUCFix.Ui`；门禁使用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
 
@@ -88,4 +88,6 @@ NUCFix.Installer.exe selftest
 - NSS 主程序的二进制不在备份范围内：`AppUp.IntelNUCSoftwareStudio` 是 WindowsApps MSIX 包，包目录 ACL 受限，安装器不复制、不修改包内文件。「一键备份」的实义是驱动侧文件与服务注册表完整、NSS 身份与启动链可查；NSS 是否安装不影响驱动侧还原，没有 NSS 就是没有，不作异常上报，也不承诺恢复它。
 - 基线的启动项范围由 `Patcher` 的 `StartupScope.IsTrackedName` 单点决定：只跟踪值名命中 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启值；`SnapshotCommand` 写清单、`VerifyCommand` 比现状、`.reg` 导出过滤三处共用这一个判定。安装器若开始管理别的 Run 值名，必须在同一次改动里扩这个名单——否则快照、校验与还原会一致地看不见它，回滚也无从恢复该值。名单之外的第三方自启项既不进基线，也不会被 `restore` 写入或删除。
 - `patcher verify` 不比对 `registry/*.reg` 的内容，这些导出只服务于 `restore`；因此 `HKLM\SOFTWARE\Uniwill` 下随使用与调参变化的值（`Mode`、性能档 `CpuMode_AC`/`CpuMode_DC`、`WhisperMode`、`Custom_ChargeLimit` 等）会被冻进基线，并在每次 `restore` 时整体写回采集当时的值。
+- 补丁规格的 `CatchTypes` 必须与生成器支持的集合逐项同序相等（`WebSocketException`、`CommunicationException`、`TimeoutException`、`ObjectDisposedException`），否则 `patcher patch` 拒绝（退出 2），不产生输出文件；生成器不按规格改写 catch 集合。换厂商版本需要不同集合时，必须同时改生成器与规格。
+- 回滚只在已经动过厂商侧之后才比对基线：`snapshot` 及更早的阶段直接跳过 `patcher verify`。否则一个读不出的 T0 会让回滚必然失败，状态文件留存后预检永久拒绝安装。
 - UI 不设自启；Core 服务是开机后台入口。

@@ -124,8 +124,9 @@ namespace NUCFix.Core
             }
             if (_worker != null)
             {
-                // The worker polls the stop flag every 500 ms; 5 s covers a WCF call that was
-                // already in flight without approaching the SCM stop timeout.
+                // Join is a bound, not a drain: an in-flight call can outlast it (SendTimeout is
+                // 10 s). The worker is a background thread, so Stop proceeds anyway; _running is
+                // already false and Stopped() keeps a late Refresh from publishing a client.
                 _worker.Join(5000);
                 _worker = null;
             }
@@ -564,6 +565,8 @@ namespace NUCFix.Core
                 partial = "refresh partial: " + error;
                 _log.Write(partial);
             }
+
+            if (Stopped(client)) return;
 
             UniwillClient previous = _client;
             _client = client;

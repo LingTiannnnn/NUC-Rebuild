@@ -206,6 +206,11 @@ namespace NUCFix.Installer
         private static void RollbackStageOrder()
         {
             Check(!Installer.Reached("snapshot", "patched"), "rollback: snapshot is before patch");
+            Check(!Installer.Reached("snapshot", "vendor-stopped"),
+                "rollback: snapshot has not touched the vendor, so it skips the baseline verify");
+            Check(Installer.Reached("vendor-stopped", "vendor-stopped")
+                && Installer.Reached("patched", "vendor-stopped"),
+                "rollback: stopping the vendor is the point where the baseline must be confirmed");
             Check(Installer.Reached("patched", "patched"), "rollback: same stage is reached");
             Check(Installer.Reached("installed", "startup"), "rollback: installed includes startup");
             Check(!Installer.Reached("vendor-stopped", "files"), "rollback: stopped service is before files");

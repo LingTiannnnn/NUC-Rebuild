@@ -57,9 +57,10 @@ namespace NUCFix.Core
                 binding.MaxReceivedMessageSize = int.MaxValue;
                 binding.OpenTimeout = TimeSpan.FromSeconds(5);
                 binding.SendTimeout = TimeSpan.FromSeconds(10);
-                // A hung vendor backend must fail a call, not hold the only worker for minutes.
-                // A full refresh measured 305 ms on the real machine; 8 s stays well above the
-                // 4.5 s write budget, so a slow but legal call is never cut off.
+                // ReceiveTimeout is session inactivity and is reset by every subscription
+                // notification, so it never bounds a wedged call. SendTimeout is the per-request
+                // cap; a full refresh is about 13 calls, so a hung backend costs that many
+                // timeouts. Engine.Stop bounds its wait with Join instead of cancelling a call.
                 binding.ReceiveTimeout = TimeSpan.FromSeconds(8);
 
                 _factory = new DuplexChannelFactory<IUniwillService>(

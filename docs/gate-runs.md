@@ -22,3 +22,7 @@
 | P5.4 | p3 | 3ef21c5 | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p3 |
 | P5.4 | p3 | 3ef21c5 | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p3 |
 | P5.4 | p4 | 3ef21c5 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.4 -Gate p4 |
+| P5.5 | p2 | 21b156e | RESULT: PASS | 40 | 0 | - | tools/gate/launch.ps1 -Phase P5.5 -Gate p2 |
+| P5.5 | p3 | 21b156e | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.5 -Gate p3 |
+| P5.5 | p4 | 21b156e | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.5 -Gate p4 |
+| P5.5 | e2e | 21b156e | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.5 -Gate e2e |

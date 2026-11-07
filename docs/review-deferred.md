@@ -129,3 +129,39 @@ WCF 契约没有 `GetKeyboardLedsEnabled`，Core 只能回读 `HKLM\SOFTWARE\Uni
 ## P5.3：旧控制台会干扰灯光真值
 
 观察窗内 NSS 在收到 profile/亮度回调后可能套用自己的保存 profile，导致真机颜色/亮度与 Core 刚恢复的值不同。生产安装器会禁用 NSS 自启并在安装时阻止旧控制台运行；p3 在写灯光前调用 `Stop-OldConsole`，门禁结果不代表 NSS 同时运行时的行为。
+
+## P5.5：IL 生成器的默认值构造只覆盖当前站点
+
+`CreateDefault` 只发出 `ldnull` 或布尔零，没有 `conv.i8` 与结构体默认值。当前 29 个站点中 28 个返回 `Void`、1 个返回 `Boolean`（`Ldc_I4_0` 合法），没有 Int64、枚举或结构体返回。站点形状变化时需要同时扩展生成器。
+
+## P5.5：switch 表的分支重定向是死代码
+
+`CollectBranchesTo` 用 `ins.Operand == target` 判定分支目标，对 `Instruction[]`（switch 跳转表）永不匹配。实测 `switch-to-site=0`，直接分支已正确重定向。厂商代码若在站点方法内引入 switch，需要单独处理表项。
+
+## P5.5：catch 改写作用于方法内所有 handler
+
+`CloseHandlers` 改写方法内每个 handler 的 `TryEnd`，而不只是新增的那个。当前 29 个方法都只有一个站点且 `preEH=0`，不受影响；厂商版本若在同一方法内出现多个 try 块，需要收窄到目标 handler。
+
+## P5.5：`AlreadyPatched` 按方法跳过
+
+只要方法里存在一个同名 catch，整个方法就被视为已打补丁而跳过。与上一条同一前提：当前每个方法只有一个站点，跳过整个方法等价于跳过该站点。
+
+## P5.5：`VerifyCommand` 不比对启动项 Approved
+
+`VerifyStartup` 接收规格里的 `ApprovedHex` 却不参与比对，只校验 Run 值是否存在与内容。安装器侧的 `RegistryStartup.Matches` 已覆盖 HKCU `NssStartupGuard` 的 Approved 校验，`patcher verify` 的比对边界见 `docs/installer.md`。
+
+## P5.5：`StartupGuard.SafeName` 的字符折叠不是单射
+
+管道名里的不同字符折叠后可能同名，导致互斥过严。只影响奇异管道名，方向是 fail-safe（误拒并以退出码 4 报冲突）。
+
+## P5.5：安装器没有 `recover` 命令
+
+回滚在 `snapshot` 及更早阶段跳过基线校验，`patched` 及之后阶段在 T0 不可读时自愈成 `Degraded`，锁死链条已断开。不新增单独的状态清理命令。
+
+## P5.5：设置页发送被拒时只有断连路径保留暂存
+
+`Apply()` 在控制服务断连时直接返回，暂存批次保留。其余拒绝路径（已有写入在进行、canonical 校验失败）仍会清空暂存；统一处理需要跨三个页面与 `IWriteProgress` 契约，暂缓。
+
+## P5.5：停机不取消在途 WCF 调用
+
+`Engine.Stop` 用 `Join(5000)` 封顶，worker 是后台线程，超时后照常走完收尾；连接阶段另有 `OpenTimeout` 5 秒上限。实测 `channel.Abort()` 0 ms 返回但打不断在途 `Open`（仍跑满 5 秒超时），因此「先 Abort 再 Join」换不来可测收益，当前不采用。若要更快停机，方向是收紧 Join 预算或把连接尝试移出 worker。

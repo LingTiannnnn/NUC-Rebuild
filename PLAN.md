@@ -90,6 +90,7 @@ build.cmd               csc 构建入口
 | P5.2 显示模式 | 接管已保存显示模式的选择，建立回调式回读模板 | `displayMode` 白名单写命令、5 个保存模式、回调回读、期望状态与回放、显示页 | 模式写入/回调回读/还原一致；状态文件与回放可见；一级页 4 ready/2 pending、目录 23/11；p3 78 项全 PASS |
 | P5.3 键盘灯光 | 接管整灯开关、单区单色与两侧亮度，建立注册表回读与关闭态回放门 | 四项白名单写命令、AC/DC 亮度、暖色归一、关闭态回放跳过、灯效页 | 开关/颜色/亮度写入回读一致；关闭状态下写灯效不改 `Power`；关闭态回放不点亮；一级页 5 ready/1 pending、目录 24/12；p3 88 项、p4 73 项全 PASS |
 | P5.4 暖色与空闲熄灭 | 尊重厂商暖色缩放，补键盘空闲熄灭两套档位 | 颜色请求/实际分离、重复写入跳过、状态文件 v2 迁移；AC/DC 空闲定时器六档、快照/回放/灯效页两行 | 暖色请求与 profile 实际分离且不重复变暗；空闲 AC/DC 分侧回读；关闭态回放只跳过颜色/亮度；p3 90 项、p4 73 项全 PASS |
+| P5.5 审查修复 | 修掉第三方扫描中确认且可达的逻辑漏洞 | `patcher` 规格契约拒绝与 manifest 原子写、安装器回滚阶段门与厂商重启、Core 发布守卫、管道探测有界读与负数夹取、UI 断连只读与显示模式去兜底 | 合规规格仍生成逐字节相同的 IL，坏规格退出 2；`snapshot` 原子写不留 temp；回滚在 `snapshot` 阶段跳过基线校验；自检与 p2/p3/p4/e2e 全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -555,6 +556,25 @@ P5.3 的暖色写入会用 `ceil(G/0.7)` 逆缩放，使厂商校准后的实际
 - UI 灯效页 6 行、颜色显示请求色、一级页仍 5 ready/1 pending、目录 24/12。
 - 结束恢复灯光、空闲与开关原值，还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.5 审查修复
+
+第三方逻辑漏洞扫描列了 17 项。逐条核实后只修确认且可达的部分：Patcher 的规格契约拒绝与 manifest 原子写、安装器的回滚阶段门与厂商重启、Core 连接发布守卫、管道探测有界读与 `watch` 负数夹取、UI 断连只读与显示模式去兜底。潜伏项、不可达项与超出最小面的项记入 `docs/review-deferred.md`，与实现不符的文档口径同批更正。
+
+- **规格契约。** `patcher patch` 在哈希校验之后比对 `CatchTypes` 与生成器支持的集合逐项同序；不等即拒绝（退出 2），不产生输出文件。生成器不按规格改写 catch 集合，合规规格产出的 IL 与不带 `CatchTypes` 的规格逐字节相同。
+- **manifest 原子写。** `snapshot` 的 `manifest.json` 先写同目录 `.tmp` 并 `Flush(true)`，再改名落位，避免半截文件。
+- **回滚阶段门。** 回滚只在 `vendor-stopped` 及之后阶段比对基线；`snapshot` 阶段什么都没改，跳过校验。回滚失败时若厂商服务未运行则立即拉起，避免失去风扇与热保护。
+- **连接发布守卫。** `TryConnect` 在 Refresh 之后、发布 `_client` 之前再检查一次停机，防止停机期间落定的刷新把连接写回已停止的 Engine。
+- **有界探测。** 安装器的管道探测改用工作线程 + 有界 `Join` 读取 `ReadLine`，超时按失败处理；`watch` 的 `seconds` 负值按 0 夹取。
+- **断连只读。** 设置页在控制服务断连时禁用所有行与应用按钮，已暂存批次保留；显示模式行只从快照 `displayModes` 取按钮，列表缺失时锁定，不再回退白名单。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（247 项）；Installer `selftest` 全绿（44 项）；UI `--selftest` 全绿（212 项）；合规规格 `patch` 退出 0 且 IL 与不带 `CatchTypes` 的规格逐字节相同；乱序 `CatchTypes` 退出 2 且无输出文件；`snapshot` 产物无 `.tmp` 残留且 `verify` 回 match；p2、p3、p4、e2e 全 PASS：
+
+- 安装器自检断言 `snapshot` 阶段不跑基线校验、`vendor-stopped` 及之后才需要。
+- 设置页断连后行与应用按钮禁用，点击应用不清空暂存；显示模式已知但列表缺失时该行锁定且拒绝选择。
+- 结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -717,3 +737,8 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P5.4 完成：暖色写入不再逆缩放；`desired`/状态文件保存用户请求色，`lastWrite.observed` 与快照保留厂商实际色，回读同时接受请求值与 `Project(requested)`，live 已满足时跳过 setter；UI 只从 `desired`/`restore.items` 显示请求色，消息也不显示实际色。状态文件升级为版本 2，加载 v1 时丢弃暖色颜色并保留冷色和其它项。白名单增加 `keyboardIdleTimerAc`/`keyboardIdleTimerDc`（0–86400 秒，UI 六档：不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟），快照/回调/刷新/状态文件/回放同步，回放不受键盘开关门控。灯效页从 4 行变 6 行；目录与一级页计数保持 24/12、5 ready/1 pending。Core 自检 247、UI 自检 209、p3 90 全 PASS。
 - P5.4 验收通过（`tools/p3/p3.ps1`，提权，90 项全 PASS）：关闭态写颜色/亮度/空闲后 `Power=0`；开启后 profile/亮度/空闲存活；`FFA500` 写入 live=`FF7300`、desired=`FFA500`，重复写不再变暗；空闲 AC/DC 与注册表 `Timer_AC/Timer_DC` 一致；UI set-once 16 项、灯效页 6 行且显示请求色；`state3` 16 项回放、关闭态回放只应用开关与空闲；结束时恢复原值、还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P5.4 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数保持 24/12，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.5 完成：`patcher patch` 在哈希校验后比对 `CatchTypes` 与生成器集合逐项同序，不等退出 2 且不产生输出；合规规格与不带 `CatchTypes` 的规格产出的 IL 哈希相同（`fc9d7522…`）。`snapshot` 的 manifest 改为同目录 `.tmp` + `Flush(true)` + 改名，探针产物无 `.tmp` 残留、`verify` 回 match。回滚只在 `vendor-stopped` 及之后阶段比对基线，失败时若厂商服务未运行立即拉起。`TryConnect` 在 Refresh 之后补停机检查。安装器管道探测改为工作线程 + 有界 `Join`，`watch` 的 `seconds` 负值按 0 夹取。设置页断连时行与应用按钮禁用、暂存保留；显示模式只从 `displayModes` 取按钮，列表缺失时锁定。Core 自检 247、Installer 自检 44、UI 自检 212 全 PASS。
+- P5.5 p2 验收通过（`tools/p2/p2.ps1`，提权，40 项全 PASS）：SCM 服务模式注册、启动、查询与删除，服务停止用时 0 秒；有界 `watch`、`cancel` 后同连接继续请求、强杀客户端后 Core 存活；结束还原原厂二进制、基线 match、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.5 p3 验收通过（`tools/p3/p3.ps1`，提权，90 项全 PASS）：Core 自检 247、UI 自检 212 均纳入门禁；写项、互斥守卫、键锁、显示模式、键盘灯、空闲定时器、启动回放与 UI set-once 全部保持；结束恢复原值、还原基线、`UniwillService` 运行、无新增事件。
+- P5.5 p4 验收通过（`tools/p4/p4.ps1`，提权，RESULT PASS）：九阶段注入回滚、落位夹具、完整安装/卸载与 T0 损坏降级全部保持；`snapshot` 阶段回滚跳过基线校验后，门禁自身的门基线校验仍通过；结束基线、服务与启动项回到起点。
+- P5.5 e2e 验收通过（`tools/e2e/e2e.ps1`，提权，RESULT PASS）：基线 verify → 打补丁 → 订阅压力 → drift → restore → 基线 verify match，`final: service=Running`。

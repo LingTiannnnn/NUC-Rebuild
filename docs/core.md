@@ -39,7 +39,7 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 - 端点只接受回环主机（`ws`/`http` + `Uri.IsLoopback`），其它地址直接拒绝启动：绑定是 `Security=None`，写命令接入后不能把控制流量放出本机。
 - 连接成功后立即 `SysMonitorSubscribe` 全部 11 种 `SysMonType`，再读取一次特性、性能状态、电池、Whisper、Aurora 建立缓存。
 - 通道 faulted 或关闭后，旧客户端整体丢弃，按 1s → 2s → 4s → 8s → 10s 退避重连。
-- 通道接收超时 8 秒（真机整轮刷新实测 305 ms，单次调用远低于此），厂商服务进程活着但内部卡死时，调用在秒级失败并走既有 fault/重连路径，不再占住唯一 worker。
+- 通道接收超时 8 秒是**会话空闲**超时，订阅通知会重置它，因此不约束单次调用；单次请求/应答的上限是发送超时 10 秒，一轮刷新约 13 次调用，后端整体卡死时按调用数累积。停机不取消在途调用：`Stop` 用 `Join(5000)` 封顶，worker 是后台线程，超时后照常走完收尾；连接阶段另有 `OpenTimeout` 5 秒上限，最坏约 5.3 秒。
 - 连续失败 ≥2 次时尝试 `ServiceController.Start()`；启动后轮询 Running（500 ms 间隔，最多 15 秒），成功即重置退避。健康连接会把启动节流清零，下一次中断可立即拉起服务。
 - 重连成功后重新订阅；缓存保留旧值并带 `updatedUtc`/`ageMs`，`reconnectCount` 递增，`lastError` 记录异常类型名。
 - 读取分项进行：任一项失败仍视为可用连接，但 `lastError` 保留 `refresh partial: ...`；全部读取项失败或通道失效才算连接失败并重连。
@@ -61,14 +61,14 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 | `status` | — | `{"ok":true,"snapshot":{...}}`，直接读缓存 |
 | `refresh` | — | 已连接时排队到工作线程重读硬件后返回 snapshot；未连接时立即返回缓存快照；应答顶层带 `stale`（true 表示这次没读到硬件，给的是缓存）。合并请求的 `stale` 以实际执行的那次读取为准 |
 | `set` | `item`、`value`、可选 `id` | 校验 item/value 后排队到工作线程；未连接直接返回 `not connected`；已连接时调用 setter 并轮询 getter 最多 2 秒，回读一致才 `confirmed:true`。应答含 `item`、`requested`、`observed`、`confirmed`、`elapsedMs`、失败时的 `error` 与 `snapshot`；`ok` 与 `confirmed` 同值 |
-| `watch` | `intervalMs`（200–10000，默认 1000）、`seconds`（0 为直到 `cancel` 或断开） | 先 `{"ok":true,"event":"start"}`，随后每周期一行 `{"event":"snapshot","snapshot":{...}}` |
+| `watch` | `intervalMs`（200–10000，默认 1000）、`seconds`（0 或负值为直到 `cancel` 或断开，负值按 0 夹取） | 先 `{"ok":true,"event":"start"}`，随后每周期一行 `{"event":"snapshot","snapshot":{...}}` |
 | `cancel` | — | 停止当前快照流：`{"ok":true,"event":"stopped","reason":"cancel","watching":<bool>}` |
 
 请求可带整数 `id`，所有请求应答原样回显；`watch` 的快照帧不带 id。`id` 只做请求关联，不做幂等键，Core 不缓存重复 id 的结果。
 
 `watch` 在独立写线程上推快照，读取线程继续处理请求，因此同一连接可以在订阅期间发 `cancel`、`status`。`seconds` 到期时服务端发送 `{"event":"stopped","reason":"elapsed"}` 后停止推送，连接保持可用，由客户端决定何时关闭；关闭连接即释放唯一客户端名额。
 
-写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额立刻释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞只影响它自己的会话。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。`set` 会占用管道读线程最多约 5 秒；watch 帧继续推送，但同一连接的 `status`/`cancel` 排在它后面。
+写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额在写线程收尾（最多等 500 ms 取写锁）后释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞只影响它自己的会话。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。`set` 会占用管道读线程最多约 5 秒；watch 帧继续推送，但同一连接的 `status`/`cancel` 排在它后面。
 
 写命令有十七个白名单 item：`profile`（`Performance`/`Balanced`/`BatterySaver`）、`benchmarkMode`（`true`/`false`）、`passiveCooling`（`true`/`false`，快照与 `desired` 都是「启用」语义）、`whisperMode`（`Off`/`Quieter`/`Quiet`/`Balanced`）、`whisperFps`（`60`/`45`/`30`）、`profileConfig`（`<档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>`，档位为 `Performance`/`Balanced`/`BatterySaver`，模式为 1–3）、`keyWinLock`（`true`/`false`，Windows 键锁定启用语义）、`keyFnLock`（`true`/`false`，Fn 锁定启用语义）、`displayMode`（`Standard`/`Gaming`/`Video`/`Reading`/`Custom`）、`batteryMode`（`AcMode`/`Custom`/`BestBattery`）、`batteryChargeLimit`（`50`–`100`，步长 10）、`keyboardLedsEnabled`（`true`/`false`，整灯开关）、`keyboardColor`（`RRGGBB`，可带 `#`，规范为大写六位十六进制）、`keyboardBrightnessAc` 与 `keyboardBrightnessDc`（`0`–`100`）、`keyboardIdleTimerAc` 与 `keyboardIdleTimerDc`（`0`–`86400` 秒；UI 只提供不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟六档）。白名单外返回 `unknown item`；枚举名精确匹配，布尔项接受 JSON bool 或 `"true"`/`"false"`，数值项接受字符串或 JSON 整数。
 

@@ -102,6 +102,19 @@ internal static class PatchCommand
                 return 2;
             }
 
+            // catchTypes is fixed to DefaultCatches, so a divergent spec would be silently ignored.
+            if (spec.CatchTypes != null)
+            {
+                bool same = spec.CatchTypes.Count == DefaultCatches.Length;
+                for (int i = 0; same && i < DefaultCatches.Length; i++)
+                    same = string.Equals(spec.CatchTypes[i], DefaultCatches[i].FullName, StringComparison.Ordinal);
+                if (!same)
+                {
+                    Console.WriteLine("refused   : spec catch types differ from the supported set");
+                    return 2;
+                }
+            }
+
             if (spec.TargetInterfaces != null && spec.TargetInterfaces.Count > 0)
             {
                 targets = new HashSet<string>(spec.TargetInterfaces, StringComparer.Ordinal);

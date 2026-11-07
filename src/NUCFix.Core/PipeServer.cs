@@ -343,6 +343,7 @@ namespace NUCFix.Core
                     if (intervalMs < 200) intervalMs = 200;
                     if (intervalMs > 10000) intervalMs = 10000;
                     int seconds = GetInt(request, "seconds", 0);
+                    if (seconds < 0) seconds = 0;
 
                     if (!StopWatch()) return false;
 

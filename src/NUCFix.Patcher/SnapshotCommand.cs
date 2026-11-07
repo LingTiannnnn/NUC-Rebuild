@@ -78,7 +78,19 @@ internal static class SnapshotCommand
         JavaScriptSerializer serializer = new JavaScriptSerializer();
         serializer.MaxJsonLength = int.MaxValue;
         string json = serializer.Serialize(m);
-        File.WriteAllText(path, json, new UTF8Encoding(false));
+
+        // A torn manifest jams rollback: verify cannot read it, so the state file survives and
+        // preflight then refuses every install. Run refuses an existing manifest, so a durable
+        // temp plus a same-directory rename is enough to land it whole.
+        string temp = path + ".tmp";
+        using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(true);
+        }
+
+        File.Move(temp, path);
     }
 
     private static MachineInfo ReadMachine()

@@ -657,7 +657,10 @@ namespace NUCFix.Installer
                     if (state.VendorWasRunning) StartVendorAfterRestore();
                 }
 
-                if (!state.Degraded && File.Exists(state.ManifestPath))
+                // Before vendor-stopped nothing was modified, so there is no baseline to confirm.
+                // Verifying anyway turns an unreadable T0 into a permanent lockout: rollback fails,
+                // the state file survives, and preflight then refuses every install.
+                if (!state.Degraded && Reached(failedStage, "vendor-stopped") && File.Exists(state.ManifestPath))
                 {
                     ProcessResult verify = PatcherRunner.Verify(options.PayloadDir, state.ManifestPath, 180000);
                     if (verify.ExitCode != 0)
@@ -694,6 +697,8 @@ namespace NUCFix.Installer
                 state.LastError = reason + "; rollback: " + ex.GetType().Name + ": " + ex.Message;
                 TrySaveState(state, options);
                 InstallerLog.Write("rollback failed: " + ex.GetType().Name + ": " + ex.Message);
+                // A stopped vendor service means no fan control; never leave the machine that way.
+                try { if (ServiceControl.QueryState(VendorService) != "Running") StartVendorAfterRestore(); } catch { }
                 return false;
             }
         }

@@ -10,6 +10,29 @@ namespace NUCFix.Installer
 {
     internal static class PipeProbe
     {
+        private const int ReadTimeoutMs = 3000;
+
+        // PipeStream.CanTimeout is false and ReadTimeout throws, so ReadLine has no timeout of
+        // its own. A worker read plus a bounded Join caps the caller's wait; the using blocks
+        // then dispose the pipe and end the session, leaving the reader as a background thread.
+        // Same shape as PipeServer.StopWatch.
+        private static string ReadLine(StreamReader reader, int timeoutMs)
+        {
+            string line = null;
+            Exception failure = null;
+            Thread worker = new Thread(delegate()
+            {
+                try { line = reader.ReadLine(); }
+                catch (Exception ex) { failure = ex; }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+            if (!worker.Join(timeoutMs))
+                throw new TimeoutException("core pipe did not answer within " + timeoutMs + "ms");
+            if (failure != null) throw failure;
+            return line;
+        }
+
         public static Dictionary<string, object> WaitConnected(string pipeName, int timeoutMs)
         {
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -26,7 +49,7 @@ namespace NUCFix.Installer
                         {
                             writer.AutoFlush = true;
                             writer.WriteLine("{\"op\":\"status\",\"id\":1}");
-                            string line = reader.ReadLine();
+                            string line = ReadLine(reader, ReadTimeoutMs);
                             if (line == null) throw new IOException("empty response");
 
                             Dictionary<string, object> response =
@@ -62,7 +85,7 @@ namespace NUCFix.Installer
                     {
                         writer.AutoFlush = true;
                         writer.WriteLine("{\"op\":\"status\",\"id\":1}");
-                        string line = reader.ReadLine();
+                        string line = ReadLine(reader, ReadTimeoutMs);
                         if (line == null) return false;
                         Dictionary<string, object> response =
                             new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;

@@ -1062,6 +1062,18 @@ namespace NUCFix.Ui
                 page.ApplyButton.IsEnabled == false,
                 "settings: completion clears the staged state");
 
+            SettingsPage offline = new SettingsPage();
+            offline.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+            bool stagedBeforeDrop = offline.SelectValue("profile", "BatterySaver");
+            offline.Update(snapshot, items, features, false);
+            Check(report, ref failures, stagedBeforeDrop && offline.RowState(3) == "locked" &&
+                !offline.RowEnabled(3) && offline.ApplyButton.IsEnabled == false,
+                "settings: a dropped connection locks every supported row and the apply button");
+            offline.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, offline.PendingChanges().Count == 1 &&
+                offline.PendingChanges()[0].Key == "profile",
+                "settings: apply on a disconnected page keeps the staged change");
+
             SettingsPage whisperPage = new SettingsPage();
             whisperPage.Show("performance", "性能", "性能配置", items, snapshot, features, true);
             bool whisperStaged = whisperPage.SelectValue("whisperMode", "Balanced");
@@ -1283,6 +1295,16 @@ namespace NUCFix.Ui
                 !unsupported.RowEnabled(0) && !unsupported.SelectValue("displayMode", "Standard") &&
                 unsupported.PendingChanges().Count == 0,
                 "display: a missing display feature is unsupported and read-only");
+
+            Dictionary<string, object> noModes = Snapshot(true, true, "");
+            noModes["displayMode"] = "Video";
+            noModes["displayModeKnown"] = true;
+            SettingsPage noModesPage = new SettingsPage();
+            noModesPage.Show("display", "显示设置", "", items, noModes, features, true);
+            Check(report, ref failures, noModesPage.RowCount == 1 && noModesPage.RowState(0) == "locked" &&
+                !noModesPage.RowEnabled(0) && !noModesPage.SelectValue("displayMode", "Standard") &&
+                noModesPage.PendingChanges().Count == 0,
+                "display: a known mode without a saved list stays locked and read-only");
 
             Check(report, ref failures, ControlSpec.CanonicalValue("displayMode", "Reading") == "Reading" &&
                 ControlSpec.CanonicalValue("displayMode", "video") == null &&
