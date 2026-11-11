@@ -245,6 +245,18 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 - **暖色缩放。** `staging/ColorProbe.exe` 对 Monocolor 逐色写入确认：当 `R>230` 且 `B<20` 时，厂商服务把 `G` 乘以 0.7 并截断（`FFA500→FF7300`、`FF7300→FF5000`、`FFFF00→FFB200`）；`R=230`、`B=20` 或冷色不缩放。缩放后的值会写回 profile，所以同一颜色重复应用会逐次变暗。Core 尊重该行为：写入时发送用户请求色，不做逆缩放；`desired` 与状态文件保存请求色，快照 `keyboardColor` 与 `lastWrite.observed` 保留厂商实际值；回读接受请求色或其投影，live 已满足时跳过 setter，因此重复应用不再变暗。UI 只显示请求色，不显示厂商校准后的实际色。
 - **空闲熄灭。** NSS `KeyboardIdleTimer` 是 0–13 档（0=不超时，1=5 秒，2=10 秒，3=15 秒，4=30 秒，5=45 秒，6=1 分钟，7=2 分钟，8=5 分钟，9=10 分钟，10=30 分钟，11=1 小时，12=2 小时，13=3 小时），写入前换算成秒再调用 `SetIdleTimerValue(int Seconds, bool Ac)`；`GetIdleTimerValue()` 返回 `(AcSeconds, DcSeconds)`，`IdleTimerNotification(int AcSeconds, int DcSeconds)` 回读。真机 `GetIdleTimerValue()` 返回 `(0, 30)`，与注册表 `HKLM\SOFTWARE\Uniwill\RGBKeyboard` 的 `Timer_AC=0`、`Timer_DC=30` 一致，确认 WCF 单位是秒、0 表示不超时。Core 以秒保存两侧值（0–86400），UI 只暴露六档（0/5/30/60/300/1800）；空闲定时器不点亮键盘，因此不受开关门控，关闭状态下也回放。物理熄灭由厂商 console/EC 执行，WCF 只能验证设置、profile 与注册表回读。
 
+## 风扇模式与风扇曲线
+
+契约面只有三个操作与一个回调：`GetFanCurve(int FanMode, FanType TableType, bool AC)`、one-way 的 `SetFanTable(int FanMode, FanType TableType, bool AC, FanTable Table)`、`RestoreFanCurve(int FanMode, FanType TableType, bool AC)`，以及 `UpdateFanCurveSetting(FanCurveSetting)`。没有 `SetFanMode`/`GetFanMode`：风扇模式是 `PerformanceMode.FanMode`，经 `UpdateProfile` + `ApplyProfile` 写入，已由 `profileConfig` 覆盖。`FanType` 只有 `Cpu=0`/`Gpu=1`；`FanMode` 是 int，厂商内部枚举 1=performance、2=standard、3=quiet、4=whisper，但 `UWManager.GetFanCurve`/`SetFanTable` 只映射 1/2/3，其余值静默落到 2，因此 whisper 表经 WCF 不可达。每侧曲线 16 行，EC 路径只消费 `Id`/`UpT`/`DownT`/`Duty`（`PerfMode.SetEcRamFanIndex`），`PreTime`/`PostTime` 不参与。
+
+- **曲线读写在厂商实现中不可达。** `UWPerformanceData` 的 AC/DC 曲线表后备字段 `_UyTMwVWhytJu1R65QBOYuxUcYqf` 与 `_nYkdnIHZDfleJBLuX9VccPl4W3t` 在整个程序集里只出现在自己的 getter/setter 中，`set_AC_Curve_Table`/`set_DC_Curve_Table` 零调用，`.ctor` 只初始化 `Default_Curve_Table`。`GetRamFanTable` 与 `SetRamFanTable` 取这两张恒为 null 的表后立即 `ldfld performance_table`，中间没有判空，必然 NullReferenceException。
+- **动态取证与线形对拍。** `staging/FanCurveProbe.exe` 对 3 模式 × Cpu/Gpu × AC/DC 共 12 组各新建通道：组内 `GetCurrentState()` 先成功（10–15 ms，证明通道健康），随后 `GetFanCurve` 全部抛 `FaultException`，`Code=Receiver`，厂商未开 `IncludeExceptionDetailInFaults` 所以无 detail。`ContractDump.exe` 对 `IntelSDK.FanCurveSetting` 的序列化输出在厂商程序集与 `NUCFix.Contracts` 之间逐字节相同，排除我方契约线形不匹配。全程厂商服务 PID 不变、无新增 1026。
+- **`RestoreFanCurve` 在本版本是纯读。** `RestoreRamFanDefaultTable` 只调 `get_Default_Curve_Table()` 取 performance/standard/quiet 三张表，按 `CPU_Tup`/`CPU_Tdown`/`CPU_Fan`（GPU 侧对应 `GPU_*`）组装 16 行 `FanTable` 后返回，`PreTime`/`PostTime` 置 0，方法内没有任何 `PerfMode`/`ACPICtrl` 调用，即不写 EC。12 组实测全部成功、每表 16 行、首次 31 ms 其余 0 ms，服务 PID 不变、无新增事件。默认表由 `UWManager.Init` 经 EC 握手从 0xF00–0xF50 的六个 16 字节块灌入。该只读性依赖厂商版本，换版本必须重新取证。
+- **默认表的数据口径。** `Duty` 是 EC 原始值而不是百分比，本机实测取值 0/40/60/70/90/110/120/124/130/140/160/180/200；温度阈值实测 55–89 °C，`255` 是「无阈值」哨兵。有效点之后的行是填充（`up=down=255`、duty 恒定），例如 performance/Cpu/AC 的有效点是 0–8，quiet/Cpu/AC 是 0–5。
+- **转速指标键名。** `metrics.Fan.fields` 的键是 `CpuFanSpeed`/`GpuFanSpeed`（RPM）与 `CpuFanDuty`/`GpuFanDuty`（百分比），由厂商 `SystemMonitorData.Data` 决定；风扇页转速读前两个键。p3 在风扇写入前与默认曲线读取后各取一次 `CpuFanSpeed` 断言连续（实测 1207 → 1207）。默认曲线在首次 refresh 惰性读取、与该次快照同帧，门内不存在独立的「读取前」基线，连续性断言覆盖的是风扇写入与曲线展示期间。
+- **注册表与回调。** `HKLM\SOFTWARE\Uniwill\Performance\{Performance,Balanced,batterysaver}` 有 `FanMode_AC`/`FanMode_DC`，没有风扇曲线键，曲线只存在于 EC 与厂商内存。`UWManager.UpdateFanCurveNotification` 在程序集内找不到调用点，回调不能作为回读源，曲线读取只能主动调用。
+- **接管面。** 风扇格接管的是三档 AC/DC 风扇模式（经 `profileConfig`，电源模式为性能时厂商拒绝噪声低风扇）与厂商默认曲线只读展示；曲线编辑因上述厂商缺陷不接管。
+
 ## 现存偏离基线的改动
 
 `System32\UniwillService\` 下的 `UniwillConsole.exe` 已不在原位，同目录存在 `1UniwillConsole.bak`，其 SHA-256 与 DriverStore 中的 `UniwillConsole.exe` 一致，链接计数仍为 2——即该文件只是被改名，数据仍是原厂字节。

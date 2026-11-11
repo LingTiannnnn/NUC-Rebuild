@@ -91,6 +91,7 @@ build.cmd               csc 构建入口
 | P5.3 键盘灯光 | 接管整灯开关、单区单色与两侧亮度，建立注册表回读与关闭态回放门 | 四项白名单写命令、AC/DC 亮度、暖色归一、关闭态回放跳过、灯效页 | 开关/颜色/亮度写入回读一致；关闭状态下写灯效不改 `Power`；关闭态回放不点亮；一级页 5 ready/1 pending、目录 24/12；p3 88 项、p4 73 项全 PASS |
 | P5.4 暖色与空闲熄灭 | 尊重厂商暖色缩放，补键盘空闲熄灭两套档位 | 颜色请求/实际分离、重复写入跳过、状态文件 v2 迁移；AC/DC 空闲定时器六档、快照/回放/灯效页两行 | 暖色请求与 profile 实际分离且不重复变暗；空闲 AC/DC 分侧回读；关闭态回放只跳过颜色/亮度；p3 90 项、p4 73 项全 PASS |
 | P5.5 审查修复 | 修掉第三方扫描中确认且可达的逻辑漏洞 | `patcher` 规格契约拒绝与 manifest 原子写、安装器回滚阶段门与厂商重启、Core 发布守卫、管道探测有界读与负数夹取、UI 断连只读与显示模式去兜底 | 合规规格仍生成逐字节相同的 IL，坏规格退出 2；`snapshot` 原子写不留 temp；回滚在 `snapshot` 阶段跳过基线校验；自检与 p2/p3/p4/e2e 全 PASS |
+| P5.6 风扇 | 接管三档 AC/DC 风扇模式与厂商默认曲线只读展示，曲线编辑记入延后 | 目录 `fanPower` 转已接管、默认曲线进程内只读缓存、风扇页（模式三行 + 实时转速 + 16 点只读表） | 风扇模式经 `profileConfig` 写入回读一致且不改活动档位；默认曲线 12 表 × 16 点且读取前后转速连续；一级页 6 ready/0 pending、目录 24/13；p3 97 项、p4 73 项全 PASS |
 
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
@@ -575,6 +576,20 @@ P5.3 的暖色写入会用 `ceil(G/0.7)` 逆缩放，使厂商校准后的实际
 - 设置页断连后行与应用按钮禁用，点击应用不清空暂存；显示模式已知但列表缺失时该行锁定且拒绝选择。
 - 结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.6 风扇
+
+风扇曲线在厂商 1.0.3.11 实现里不可写，取证后把切片定为「风扇模式接管 + 默认曲线只读展示」，曲线编辑记入延后。一级页风扇格由占位转可用，六格全 ready。
+
+- **取证。** `UWPerformanceData` 的 AC/DC 曲线表后备字段只出现在自己的 getter/setter，`set_AC_Curve_Table`/`set_DC_Curve_Table` 零调用，`.ctor` 只初始化 `Default_Curve_Table`；`GetRamFanTable`/`SetRamFanTable` 取这两张恒为 null 的表后解引用 `performance_table`，必然 NullReferenceException。12 组（3 模式 × Cpu/Gpu × AC/DC）各新建通道、先 `GetCurrentState()` 证明健康再调 `GetFanCurve`，全部 `FaultException Code=Receiver`，厂商 PID 不变、无新增 1026；`ContractDump` 对拍 `FanCurveSetting`/`FanTable` 线形与厂商一致，排除契约不匹配。`RestoreRamFanDefaultTable` 是纯读：只组装 `Default_Curve_Table` 的 performance/standard/quiet 三张表，无 PerfMode/ACPICtrl/EC 调用。
+- **接管面。** 目录 `fanPower`（feature `FanPowerMode`）转已接管，24 项/13 项已接管。`fanPower` 是 umbrella id，不进白名单：风扇模式经既有 `profileConfig` 写入，因此自动进入期望状态、启动回放与默认值文件。本切片不新增写项，不改 `PerformanceControls`/`Engine`/`DesiredStateStore`/`ReplayController`。
+- **默认曲线只读。** Core 在首次 `Refresh` 时惰性调 `RestoreFanCurve` 取 12 表，进程内只尝试一次；成功后缓存并随每个快照全量输出 `fanCurveDefaults`（每表 `{mode,type,ac,up[16],down[16],duty[16]}`）与 `fanCurveDefaultsKnown`。任何异常只置 known=false 并记日志，不影响同次 refresh 的其它读取项，也不判定连接失败。`duty` 是 EC 原始值（真机 0–200），`255` 是无温度阈值哨兵，UI 不按百分比显示或换算。
+- **风扇页。** 新建 `FanPage`：电源与转速行（`metrics.Fan` 的 `CpuFanSpeed`/`GpuFanSpeed`）、三档 AC/DC 风扇模式分段按钮（CPU=1 时该侧噪声低锁灰）、曲线三选择器加 16 行只读表、复用设置页底栏。暂存只产 `profileConfig`，CPU 段从 live 原样保留；基准开启整页只读并清暂存，断连禁用但保留暂存。
+- **安全边界。** 本切片不写曲线，热风险面为零；不给厂商二进制追加 IL 补丁去修 null 曲线表，不直接读写 EC 端口。`RestoreFanCurve` 的只读性依赖厂商版本，未加运行时哈希守卫；版本依赖与曲线可写时的硬下限/高温锁定策略记入 `docs/review-deferred.md`。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（257 项）；UI `--selftest` 全绿（228 项）；Installer `selftest` 全绿（44 项）；p3 97 项全 PASS：非活动档位风扇模式写入回读一致且活动档位不变、随后恢复原表；默认曲线 12 表 × 16 点；转速在风扇写入与曲线读取前后连续；风扇页三行等于门禁开始值、曲线 known、转速非空并截图。p4、p2、e2e 全 PASS；结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -742,3 +757,8 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P5.5 p3 验收通过（`tools/p3/p3.ps1`，提权，90 项全 PASS）：Core 自检 247、UI 自检 212 均纳入门禁；写项、互斥守卫、键锁、显示模式、键盘灯、空闲定时器、启动回放与 UI set-once 全部保持；结束恢复原值、还原基线、`UniwillService` 运行、无新增事件。
 - P5.5 p4 验收通过（`tools/p4/p4.ps1`，提权，RESULT PASS）：九阶段注入回滚、落位夹具、完整安装/卸载与 T0 损坏降级全部保持；`snapshot` 阶段回滚跳过基线校验后，门禁自身的门基线校验仍通过；结束基线、服务与启动项回到起点。
 - P5.5 e2e 验收通过（`tools/e2e/e2e.ps1`，提权，RESULT PASS）：基线 verify → 打补丁 → 订阅压力 → drift → restore → 基线 verify match，`final: service=Running`。
+- P5.6 完成：取证确认厂商 1.0.3.11 的 `GetFanCurve`/`SetFanTable` 解引用从未赋值的 AC/DC 曲线表（12 组新通道探针全 `FaultException Code=Receiver`，`FanCurveSetting`/`FanTable` 线形对拍一致），`RestoreFanCurve` 为纯读。目录 `fanPower` 转已接管（24/13），一级页六格全 ready；风扇模式经 `profileConfig` 写入，不新增写项。Core 首次 refresh 惰性取 12 表默认曲线并进程内缓存，快照新增 `fanCurveDefaults`/`fanCurveDefaultsKnown`，失败只置 known=false。新建风扇页：三档 AC/DC 风扇模式（CPU=1 锁噪声低）、实时转速（`CpuFanSpeed`/`GpuFanSpeed`）、曲线三选择器加 16 行只读表（Duty 为 EC 原始值、255 显示 `—`）；暂存只产 `profileConfig` 且保留 live CPU 段。Core 自检 257、UI 自检 228、Installer 自检 44 全 PASS。
+- P5.6 p3 验收通过（`tools/p3/p3.ps1`，提权，97 项全 PASS）：非活动档位风扇模式写入回读一致且活动档位不变、恢复原表；默认曲线 12 表 × 16 点；转速在风扇写入与曲线读取前后连续（1207 → 1207）；风扇页三行等于门禁开始值、曲线 known、转速非空并截图；其余写项、互斥守卫、启动回放与 UI set-once 保持；结束恢复原值、还原基线、`UniwillService` 运行、无新增事件。
+- P5.6 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数对齐 24/13，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.6 p2 验收通过（`tools/p2/p2.ps1`，提权，40 项全 PASS）：SCM 服务模式注册、启动、查询与删除，有界 `watch`、`cancel` 后同连接继续请求、强杀客户端后 Core 存活；结束还原原厂二进制、基线 match、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.6 e2e 验收通过（`tools/e2e/e2e.ps1`，提权，RESULT PASS）：基线 verify → 打补丁 → 订阅压力 → drift → restore → 基线 verify match，`final: service=Running`。

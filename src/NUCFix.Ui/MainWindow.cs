@@ -25,6 +25,7 @@ namespace NUCFix.Ui
         private readonly SettingsPage _settingsPage;
         private readonly ProfileConfigPage _profileConfigPage;
         private readonly LightingPage _lightingPage;
+        private readonly FanPage _fanPage;
         private readonly DefaultsDocument _defaults;
         private readonly List<KeyValuePair<string, string>> _setOnce;
         private IWriteClient _writeClient;
@@ -127,6 +128,7 @@ namespace NUCFix.Ui
             _settingsPage = new SettingsPage();
             _profileConfigPage = new ProfileConfigPage();
             _lightingPage = new LightingPage();
+            _fanPage = new FanPage();
 
             _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
             _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
@@ -141,6 +143,8 @@ namespace NUCFix.Ui
             _profileConfigPage.BackRequested += delegate { BackToSettings(); };
             _lightingPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartLightingApply(writes); };
             _lightingPage.BackRequested += delegate { BackToControl(); };
+            _fanPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
+            _fanPage.BackRequested += delegate { BackToControl(); };
 
             BuildLayout();
 
@@ -258,6 +262,14 @@ namespace NUCFix.Ui
                 _groupState = "ready";
                 _subtitleText.Text = "控制台 · 灯效";
             }
+            else if (page == "fan")
+            {
+                _host.Content = _fanPage.Root;
+                _page = "fan";
+                _group = "fan";
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · 风扇";
+            }
             else if (page == "settings" && _settingsPage.CurrentGroup.Length > 0)
             {
                 ControlGroup group = ControlPage.FindGroup(_settingsPage.CurrentGroup);
@@ -308,6 +320,14 @@ namespace NUCFix.Ui
                     _lightingPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
                         LightingSupported());
                     NavigateTo("lighting");
+                    return;
+                }
+
+                if (group.Key == "fan")
+                {
+                    _fanPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
+                        BenchmarkOn());
+                    NavigateTo("fan");
                     return;
                 }
 
@@ -481,6 +501,7 @@ namespace NUCFix.Ui
             }
             _lightingPage.Update(snapshot, connected, LightingSupported());
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
+            _fanPage.Update(snapshot, connected, BenchmarkOn());
 
             _monitorPage.SetSnapshot(snapshot);
             _monitorPage.SetMetrics(UiState.MetricsText(snapshot));
@@ -722,6 +743,17 @@ namespace NUCFix.Ui
             if (!StartWriteSequence(writes, "settings", _profileConfigPage, out error))
             {
                 _profileConfigPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void StartFanApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _fanPage, out error))
+            {
+                _fanPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();
             }
@@ -993,6 +1025,7 @@ namespace NUCFix.Ui
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+            _fanPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
         }
 
         private string DefaultsSummary()
@@ -1188,6 +1221,30 @@ namespace NUCFix.Ui
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;
+                state["fanRowCount"] = _fanPage.RowCount;
+                state["fanStaged"] = _fanPage.StagedCount;
+                state["fanLocked"] = _fanPage.IsLocked;
+                state["fanRpm"] = _fanPage.RpmText;
+                state["fanPower"] = _fanPage.PowerText;
+                state["fanCurveDefaultsKnown"] = _fanPage.CurveKnown;
+                state["fanCurveTableCount"] = _fanPage.CurveTableCount;
+                state["fanCurveRowCount"] = _fanPage.CurveRowCount;
+                state["fanCurveMode"] = _fanPage.CurveMode;
+                state["fanCurveType"] = _fanPage.CurveType;
+                state["fanCurveSide"] = _fanPage.CurveSide;
+                state["fanCurveNote"] = _fanPage.CurveNote;
+
+                List<Dictionary<string, object>> fanRows = new List<Dictionary<string, object>>();
+                for (int i = 0; i < _fanPage.RowCount; i++)
+                {
+                    Dictionary<string, object> fanRow = new Dictionary<string, object>();
+                    fanRow["label"] = _fanPage.RowLabel(i);
+                    fanRow["index"] = _fanPage.RowIndex(i);
+                    fanRow["values"] = _fanPage.RowValues(i);
+                    fanRow["changed"] = _fanPage.RowChanged(i);
+                    fanRows.Add(fanRow);
+                }
+                state["fanRows"] = fanRows;
 
                 object desiredValue;
                 if (_snapshot != null && _snapshot.TryGetValue("desired", out desiredValue))

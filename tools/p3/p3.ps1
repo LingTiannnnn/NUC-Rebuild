@@ -21,6 +21,7 @@ $dumpWrite = Join-Path $staging 'p3-ui-write.json'
 $selftestReport = Join-Path $staging 'p3-ui-selftest.txt'
 $shot = Join-Path $staging 'p3-ui.png'
 $shotLighting = Join-Path $staging 'p3-ui-lighting.png'
+$shotFan = Join-Path $staging 'p3-ui-fan.png'
 $stateMain = Join-Path $staging 'p3-state-main.json'
 $stateProbe = Join-Path $staging 'p3-state-probe.json'
 $stateFinal = Join-Path $staging 'p3-state-final.json'
@@ -140,6 +141,16 @@ function Get-LiveValue($snapshot, [string]$item) {
         return [string]$snapshot.$item
     }
     return [string]$snapshot.$item
+}
+
+function Get-FanRpm($snapshot) {
+    $fan = $snapshot.metrics.Fan
+    if ($fan -eq $null) { return -1 }
+    $text = [string]$fan.fields.CpuFanSpeed
+    if ([string]::IsNullOrEmpty($text)) { return -1 }
+    $value = 0
+    if (-not [int]::TryParse($text, [ref]$value)) { return -1 }
+    return $value
 }
 
 function Get-VendorPower {
@@ -758,6 +769,47 @@ try {
         if ((Get-ProfileValue (Get-Snap).snapshot 'Balanced') -ne $pcTarget) { throw 'profileConfig did not update the Balanced table' }
         Pass ('profileConfig=' + $pcTarget + ' confirmed')
 
+        Step 'core writes a fan mode on a non-active profile'
+        $fanIndex = 'Performance'
+        if ([string]$script:perfOriginals.profile -eq 'Performance') { $fanIndex = 'BatterySaver' }
+        $fanOriginal = [string]$script:perfOriginals.profiles[$fanIndex]
+        $fanParts = $fanOriginal.Split('|')
+        if ($fanParts.Count -ne 5) { throw ('fan profile original is malformed: ' + $fanOriginal) }
+        $fanTarget = 2
+        if ([int]$fanParts[2] -eq 2) { $fanTarget = 1 }
+        $fanValue = $fanParts[0] + '|' + $fanParts[1] + '|' + $fanTarget + '|' + $fanParts[3] + '|' + $fanParts[4]
+        $fanBeforeSnap = (Get-Snap).snapshot
+        $fanActiveBefore = [string]$fanBeforeSnap.profile
+        $fanRpmBefore = Get-FanRpm $fanBeforeSnap
+        if ($fanRpmBefore -lt 0) { throw 'fan rpm metric is missing before the fan mode write' }
+        $response = Invoke-PerfSet profileConfig $fanValue
+        if ([string]$response.observed -ne $fanValue) { throw ('fan mode observed ' + [string]$response.observed + ' != ' + $fanValue) }
+        $fanSnap = (Get-Snap).snapshot
+        if ((Get-ProfileValue $fanSnap $fanIndex) -ne $fanValue) { throw 'fan mode did not update the target profile table' }
+        if ([string]$fanSnap.profile -ne $fanActiveBefore) { throw 'fan mode write changed the active profile' }
+        Pass ('fan mode ' + $fanIndex + ' ac=' + $fanTarget + ' confirmed with the active profile unchanged')
+        $null = Invoke-PerfSet profileConfig $fanOriginal
+        if ((Get-ProfileValue (Get-Snap).snapshot $fanIndex) -ne $fanOriginal) { throw 'fan mode restore failed' }
+        Pass 'fan mode restored to the original table'
+
+        Step 'core reads the vendor default fan curves'
+        $curveSnap = (Get-Snap).snapshot
+        if ((Normalize-Bool $curveSnap.fanCurveDefaultsKnown) -ne 'true') { throw 'fan curve defaults are not known' }
+        $curveTables = @($curveSnap.fanCurveDefaults)
+        if ($curveTables.Count -ne 12) { throw ('fan curve default table count ' + $curveTables.Count + ' != 12') }
+        $curveBad = @()
+        foreach ($table in $curveTables) {
+            if (@($table.up).Count -ne 16 -or @($table.down).Count -ne 16 -or @($table.duty).Count -ne 16) {
+                $curveBad += ([string]$table.mode + '/' + [string]$table.type + '/' + [string]$table.ac)
+            }
+        }
+        if ($curveBad.Count -ne 0) { throw ('fan curve tables without sixteen points: ' + ($curveBad -join ', ')) }
+        Pass 'vendor default fan curves: twelve tables of sixteen points'
+        $curveFanRpm = Get-FanRpm $curveSnap
+        if ($curveFanRpm -lt 0) { throw 'fan rpm metric is missing after the default curve read' }
+        if ($fanRpmBefore -gt 0 -and $curveFanRpm -le 0) { throw 'fan stalled after the fan mode write and default curve read' }
+        Pass ('fan rpm continuous across the fan write and default curve read: ' + $fanRpmBefore + ' -> ' + $curveFanRpm)
+
         $null = Invoke-PerfSet whisperMode Balanced
         $response = Invoke-PerfSet whisperFps 45
         $whisperSnap = (Get-Snap).snapshot
@@ -1170,11 +1222,11 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 1 -and [int]$d1.tileReady -eq 5 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 12 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 6 -and $d1.profileConfigLocked -eq $false) {
-            Pass 'ui control page shows one pending and five ready groups'
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 13 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 6 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+            Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
-            Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver + ' lightingRows=' + [string]$d1.lightingRowCount)
+            Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver + ' lightingRows=' + [string]$d1.lightingRowCount + ' fanRows=' + [string]$d1.fanRowCount)
         }
         if ((Normalize-Bool $d1.keyWinLockKnown) -eq 'true' -and (Normalize-Bool $d1.keyFnLockKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
@@ -1285,6 +1337,46 @@ try {
                         '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc)
                 }
                 if (Capture-Ui $ui1.Id $shotLighting) { Pass ('screenshot saved (lighting page): ' + $shotLighting) } else { Fail 'lighting page screenshot failed' }
+                $null = Invoke-UiElement $ui1.Id 'SettingsBack'
+                $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
+            }
+        }
+    }
+
+    Step 'ui opens the fan page from the control grid'
+    if ($ui1 -eq $null) {
+        Fail 'fan page navigation skipped: no ui'
+    }
+    else {
+        if (-not (Invoke-UiElement $ui1.Id 'Tile.fan')) {
+            Fail 'could not invoke the fan tile'
+        }
+        else {
+            $df = Wait-Dump $dump1 { param($d) $d.page -eq 'fan' -and $d.group -eq 'fan' -and [int]$d.fanRowCount -eq 3 } 10
+            if ($df -eq $null) {
+                $dfLast = Read-Dump $dump1
+                Fail ('fan page did not open: page=' + [string]$dfLast.page + ' group=' + [string]$dfLast.group + ' rows=' + [string]$dfLast.fanRowCount)
+            }
+            else {
+                $fanRowsOk = $true
+                $fanDetail = @()
+                foreach ($row in @($df.fanRows)) {
+                    $orig = [string]$script:perfOriginals.profiles[[string]$row.index]
+                    $parts = $orig.Split('|')
+                    $fanDetail += ([string]$row.index + '=' + [string]$row.values)
+                    if ($parts.Count -ne 5 -or [string]$row.values -ne ($parts[2] + '/' + $parts[4])) { $fanRowsOk = $false }
+                }
+                if ($fanRowsOk -and (Normalize-Bool $df.fanCurveDefaultsKnown) -eq 'true' -and
+                    [int]$df.fanCurveTableCount -eq 12 -and [int]$df.fanCurveRowCount -eq 16) {
+                    Pass ('fan page shows the restored fan modes and the vendor default curve: ' + ($fanDetail -join ' '))
+                }
+                else {
+                    Fail ('fan page state: rows=' + ($fanDetail -join ' ') + ' curveKnown=' + [string]$df.fanCurveDefaultsKnown +
+                        ' tables=' + [string]$df.fanCurveTableCount + ' points=' + [string]$df.fanCurveRowCount)
+                }
+                if ([string]$df.fanRpm -ne '风扇转速 —') { Pass ('fan page shows live rpm: ' + [string]$df.fanRpm) }
+                else { Fail 'fan page rpm is unknown' }
+                if (Capture-Ui $ui1.Id $shotFan) { Pass ('screenshot saved (fan page): ' + $shotFan) } else { Fail 'fan page screenshot failed' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
                 $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
             }

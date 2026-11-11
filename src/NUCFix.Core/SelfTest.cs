@@ -43,6 +43,7 @@ namespace NUCFix.Core
             KeyLockStateCache();
             DisplayModeStateCache();
             KeyboardLightingStateCache();
+            FanCurveStateCache();
             EngineLifecycle();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
@@ -312,9 +313,14 @@ namespace NUCFix.Core
                 }
             }
             Check(itemCount == 24, "catalog: twenty-four entries are exposed");
-            Check(takenOver.Count == 12, "catalog: twelve entries are taken over");
+            Check(takenOver.Count == 13, "catalog: thirteen entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
                 "catalog: taken-over entries match the declared directory");
+            Check(takenOver.Contains("fanPower"), "catalog: fan group is taken over");
+            Check(!PerformanceControls.IsKnownItem("fanPower"),
+                "catalog: fanPower is a directory umbrella, not a write item");
+            Check(PerformanceControls.IsKnownItem("profileConfig"),
+                "catalog: fan mode is written through profileConfig");
 
             Dictionary<string, object> snapshot = new StateCache().Build();
             Dictionary<string, object> snapshotCatalog = snapshot["catalog"] as Dictionary<string, object>;
@@ -1271,6 +1277,90 @@ namespace NUCFix.Core
             Check((bool)snap["keyboardLedsEnabledKnown"] && !(bool)snap["keyboardLedsEnabled"]
                 && (bool)snap["keyboardBrightnessKnown"] && (bool)snap["keyboardIdleTimerKnown"],
                 "snapshot: disconnect preserves keyboard lighting known flags");
+        }
+
+        private static void FanCurveStateCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> snap = cache.Build();
+            List<Dictionary<string, object>> empty = snap["fanCurveDefaults"] as List<Dictionary<string, object>>;
+            Check(!(bool)snap["fanCurveDefaultsKnown"] && empty != null && empty.Count == 0,
+                "snapshot: fan curve defaults start unknown and empty");
+
+            List<FanCurveSetting> curves = new List<FanCurveSetting>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (FanType type in new FanType[] { FanType.Cpu, FanType.Gpu })
+                {
+                    foreach (bool ac in new bool[] { true, false })
+                        curves.Add(FanCurve(mode, type, ac));
+                }
+            }
+            cache.SetFanCurveDefaults(curves);
+            snap = cache.Build();
+            List<Dictionary<string, object>> tables = snap["fanCurveDefaults"] as List<Dictionary<string, object>>;
+            Check((bool)snap["fanCurveDefaultsKnown"] && tables != null && tables.Count == 12,
+                "snapshot: twelve default fan curve tables are exposed");
+
+            bool shape = tables != null && tables.Count == 12;
+            if (shape)
+            {
+                foreach (Dictionary<string, object> table in tables)
+                {
+                    int[] up = table["up"] as int[];
+                    int[] down = table["down"] as int[];
+                    int[] duty = table["duty"] as int[];
+                    if (up == null || down == null || duty == null
+                        || up.Length != 16 || down.Length != 16 || duty.Length != 16)
+                    {
+                        shape = false;
+                        break;
+                    }
+                }
+            }
+            Check(shape, "snapshot: every default table carries sixteen up/down/duty points");
+
+            if (tables != null && tables.Count == 12)
+            {
+                Dictionary<string, object> first = tables[0];
+                Check((int)first["mode"] == 1 && (string)first["type"] == "Cpu" && (bool)first["ac"]
+                    && ((int[])first["duty"])[15] == 200 && ((int[])first["up"])[9] == 255,
+                    "snapshot: raw duty and the 255 threshold sentinel survive the round trip");
+            }
+
+            Check(!string.IsNullOrEmpty((string)snap["lastReadUtc"]),
+                "snapshot: a default curve read advances lastReadUtc");
+
+            cache.SetConnected(false, 0);
+            snap = cache.Build();
+            Check((bool)snap["fanCurveDefaultsKnown"]
+                && ((List<Dictionary<string, object>>)snap["fanCurveDefaults"]).Count == 12,
+                "snapshot: disconnect preserves fan curve defaults");
+
+            StateCache failed = new StateCache();
+            failed.SetFanCurveDefaults(null);
+            snap = failed.Build();
+            Check(!(bool)snap["fanCurveDefaultsKnown"],
+                "snapshot: an unavailable default curve read stays unknown");
+        }
+
+        private static FanCurveSetting FanCurve(int mode, FanType type, bool ac)
+        {
+            FanCurveSetting curve = new FanCurveSetting();
+            curve.FanMode = mode;
+            curve.TableType = type;
+            curve.AC = ac;
+            curve.FanCurve = new List<FanTable>();
+            for (int i = 0; i < 16; i++)
+            {
+                FanTable row = new FanTable();
+                row.Id = i;
+                row.UpT = i < 9 ? 70 + i : 255;
+                row.DownT = i < 9 ? 40 + i : 255;
+                row.Duty = i < 9 ? 40 + i * 20 : 200;
+                curve.FanCurve.Add(row);
+            }
+            return curve;
         }
 
         private static void EngineLifecycle()

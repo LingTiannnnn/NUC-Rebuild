@@ -26,3 +26,9 @@
 | P5.5 | p3 | 21b156e | RESULT: PASS | 90 | 0 | - | tools/gate/launch.ps1 -Phase P5.5 -Gate p3 |
 | P5.5 | p4 | 21b156e | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.5 -Gate p4 |
 | P5.5 | e2e | 21b156e | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.5 -Gate e2e |
+| P5.6 | p3 | ece2f02 | RESULT: FAIL (1) | 11 | 1 | exception: fan mode write changed the active profile | tools/gate/launch.ps1 -Phase P5.6 -Gate p3 |
+| P5.6 | p3 | ece2f02 | RESULT: FAIL (1) | 14 | 1 | exception: fan rpm metric is missing after the default curve read | tools/gate/launch.ps1 -Phase P5.6 -Gate p3 |
+| P5.6 | p3 | ece2f02 | RESULT: PASS | 97 | 0 | - | tools/gate/launch.ps1 -Phase P5.6 -Gate p3 |
+| P5.6 | p4 | ece2f02 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.6 -Gate p4 |
+| P5.6 | p2 | ece2f02 | RESULT: PASS | 40 | 0 | - | tools/gate/launch.ps1 -Phase P5.6 -Gate p2 |
+| P5.6 | e2e | ece2f02 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.6 -Gate e2e |

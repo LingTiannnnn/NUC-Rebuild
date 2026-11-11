@@ -7,7 +7,7 @@ namespace NUCFix.Core
         public static readonly string[] TakenOverItems = new string[]
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyboardLed", "keyWinLock", "keyFnLock", "displayMode",
+            "profileConfig", "fanPower", "keyboardLed", "keyWinLock", "keyFnLock", "displayMode",
             "batteryMode", "batteryChargeLimit"
         };
 
@@ -29,7 +29,7 @@ namespace NUCFix.Core
 
             groups.Add(Group("fan", new object[]
             {
-                Item("fanPower", "FanPowerMode", false)
+                Item("fanPower", "FanPowerMode", true)
             }));
 
             groups.Add(Group("lighting", new object[]

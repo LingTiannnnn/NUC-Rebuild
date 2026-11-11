@@ -130,6 +130,22 @@ WCF 契约没有 `GetKeyboardLedsEnabled`，Core 只能回读 `HKLM\SOFTWARE\Uni
 
 观察窗内 NSS 在收到 profile/亮度回调后可能套用自己的保存 profile，导致真机颜色/亮度与 Core 刚恢复的值不同。生产安装器会禁用 NSS 自启并在安装时阻止旧控制台运行；p3 在写灯光前调用 `Stop-OldConsole`，门禁结果不代表 NSS 同时运行时的行为。
 
+## P5.6：风扇曲线读写接口在厂商实现中不可达
+
+`UWPerformanceData` 的 AC/DC 曲线表后备字段全库只出现在自己的 getter/setter，两个 setter 零调用，`.ctor` 只初始化 `Default_Curve_Table`；`GetRamFanTable`/`SetRamFanTable` 取表后不判空直接 `ldfld`，必然 NullReferenceException。12 组只读探针在「新通道 + 健康前置调用成功」的条件下全部得到 `FaultException Code=Receiver`，`ContractDump` 证明线形一致，因此是厂商缺陷而非我方契约问题。曲线编辑不接管，风扇格只接管风扇模式与默认曲线只读展示。判别方法与 IL 位置见 `docs/recon.md`；厂商换版本后需重新取证再决定是否接管。不通过给厂商二进制追加 IL 补丁来「修好」这两张表——那超出补丁规格的 29 个转发点范围。
+
+## P5.6：`RestoreFanCurve` 的只读性依赖厂商版本
+
+Core 用 `RestoreFanCurve` 取厂商默认曲线，依据是本版本 `RestoreRamFanDefaultTable` 只读 `Default_Curve_Table`、方法内无任何 `PerfMode`/`ACPICtrl` 调用。该操作名义上是「恢复默认」，换厂商版本后可能真的写 EC。Core 未加运行时二进制哈希守卫：Core 现无该机制，安装器状态文件在 console 形态与 p3 门禁下不存在，强加会破坏门禁。当前约束是进程内只取一次、失败只置 `fanCurveDefaultsKnown=false` 且不影响其它读取项，并由 p3 断言读取后风扇转速仍上报、验收窗口内无新增事件。
+
+## P5.6：曲线安全下限与高温锁定是未来口径
+
+若后续厂商版本使曲线可写，写入需以厂商默认表为基准设硬下限（每点 duty 不低于默认值的 80%）、高温段（默认升温阈值 ≥80 °C）不低于默认值、温度阈值严格单调递增，越界在 Core 写入口拒绝。80% 与 80 °C 来自方案论证（占空比与风量近似线性、散热能力随风量次线性增长，降 20% 约占散热能力 12–16%，且高温段被锁死），不是厂商契约。权威默认表只能取自 `RestoreFanCurve`，不能用「当前表」当基线，否则用户已调低的表会成为新下限。本切片不实施。
+
+## P5.6：基准模式与曲线写入的互斥未实测
+
+厂商 `SetRamFanTable` 只写 EC RAM 索引，IL 中看不到基准分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式，基准期间写曲线是否被覆盖或覆盖基准散热策略未知。曲线不可写，本切片无需该守卫；若后续接管曲线写入，按最严处理与基准互斥，并补真机取证。
+
 ## P5.5：IL 生成器的默认值构造只覆盖当前站点
 
 `CreateDefault` 只发出 `ldnull` 或布尔零，没有 `conv.i8` 与结构体默认值。当前 29 个站点中 28 个返回 `Void`、1 个返回 `Boolean`（`Ldc_I4_0` 合法），没有 Int64、枚举或结构体返回。站点形状变化时需要同时扩展生成器。

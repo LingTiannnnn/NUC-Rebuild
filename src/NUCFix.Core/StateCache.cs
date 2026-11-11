@@ -51,6 +51,8 @@ namespace NUCFix.Core
         private int _whisperFps = -1;
         private readonly List<Dictionary<string, object>> _profiles = new List<Dictionary<string, object>>();
         private readonly List<Dictionary<string, object>> _displayModes = new List<Dictionary<string, object>>();
+        private readonly List<Dictionary<string, object>> _fanCurveDefaults = new List<Dictionary<string, object>>();
+        private bool _fanCurveDefaultsKnown;
         private bool _auroraEnabled;
         private bool _auroraEnabledKnown;
         private long _notifications;
@@ -359,6 +361,55 @@ namespace NUCFix.Core
             return copy;
         }
 
+        // Duty is a raw EC value (observed 0-200), not a percentage; 255 marks "no threshold".
+        public void SetFanCurveDefaults(List<FanCurveSetting> curves)
+        {
+            lock (_gate)
+            {
+                _fanCurveDefaults.Clear();
+                if (curves != null)
+                {
+                    foreach (FanCurveSetting curve in curves)
+                    {
+                        if (curve != null) _fanCurveDefaults.Add(FanCurveMap(curve));
+                    }
+                }
+                _fanCurveDefaultsKnown = _fanCurveDefaults.Count > 0;
+                MarkRead();
+            }
+        }
+
+        private static Dictionary<string, object> FanCurveMap(FanCurveSetting curve)
+        {
+            int count = curve.FanCurve == null ? 0 : curve.FanCurve.Count;
+            int[] up = new int[count];
+            int[] down = new int[count];
+            int[] duty = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                FanTable row = curve.FanCurve[i];
+                up[i] = row == null ? 0 : row.UpT;
+                down[i] = row == null ? 0 : row.DownT;
+                duty[i] = row == null ? 0 : row.Duty;
+            }
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["mode"] = curve.FanMode;
+            map["type"] = curve.TableType.ToString();
+            map["ac"] = curve.AC;
+            map["up"] = up;
+            map["down"] = down;
+            map["duty"] = duty;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> CopyFanCurveDefaults(List<Dictionary<string, object>> curves)
+        {
+            List<Dictionary<string, object>> copy = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> curve in curves)
+                copy.Add(new Dictionary<string, object>(curve));
+            return copy;
+        }
+
         public void SetKeyboardLedsEnabled(bool enabled)
         {
             lock (_gate)
@@ -521,6 +572,8 @@ namespace NUCFix.Core
                 snap["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
                 snap["keyboardEffect"] = _keyboardEffect;
                 snap["keyboardEffectKnown"] = _keyboardEffectKnown;
+                snap["fanCurveDefaults"] = CopyFanCurveDefaults(_fanCurveDefaults);
+                snap["fanCurveDefaultsKnown"] = _fanCurveDefaultsKnown;
                 snap["powerPluggedIn"] = powerPluggedIn;
                 snap["powerKnown"] = powerKnown;
                 snap["batteryCharge"] = _batteryCharge;

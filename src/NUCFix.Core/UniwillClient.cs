@@ -27,6 +27,9 @@ namespace NUCFix.Core
         private string _displayType = "";
         private int _displayIndex = -1;
 
+        // One attempt per process: the vendor's default tables are EC-derived constants.
+        private volatile bool _fanCurveDefaultsAttempted;
+
         public UniwillClient(string address, StateCache cache, Logger log)
         {
             _address = address;
@@ -232,7 +235,36 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "aurora " + ex.GetType().Name;
             }
 
+            ReadFanCurveDefaults();
+
             return error == null;
+        }
+
+        // GetFanCurve and SetFanTable dereference AC/DC curve tables the vendor never assigns,
+        // so RestoreFanCurve is the only reachable curve entry point on this version.
+        public void ReadFanCurveDefaults()
+        {
+            if (_fanCurveDefaultsAttempted) return;
+            _fanCurveDefaultsAttempted = true;
+            try
+            {
+                IUniwillService proxy = RequireProxy();
+                List<FanCurveSetting> curves = new List<FanCurveSetting>();
+                foreach (int mode in new int[] { 1, 2, 3 })
+                {
+                    foreach (FanType type in new FanType[] { FanType.Cpu, FanType.Gpu })
+                    {
+                        foreach (bool ac in new bool[] { true, false })
+                            curves.Add(proxy.RestoreFanCurve(mode, type, ac));
+                    }
+                }
+                _cache.SetFanCurveDefaults(curves);
+            }
+            catch (Exception ex)
+            {
+                // A curve read must never fail an otherwise healthy refresh.
+                _log.Error("fan curve defaults", ex);
+            }
         }
 
         public void ApplyProfile(ProfileIndex index)
@@ -562,6 +594,7 @@ namespace NUCFix.Core
         public void WhisperModeFpsNotification(int Fps) { Safe(delegate { _cache.SetWhisperFps(Fps); }); }
         // Disabled is the inverse of passiveCooling; invert it before any future cache write.
         public void PassiveCoolingMode(bool Disabled) { }
+        // The vendor never raises UpdateFanCurveNotification, so curve reads stay active.
         public void UpdateFanCurveSetting(FanCurveSetting Setting) { }
         public void BatteryStateNotification(BatteryState CurrentState) { }
         public void OsdNotification(OsdType Type, int Status) { }

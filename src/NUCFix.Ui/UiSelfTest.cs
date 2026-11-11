@@ -270,6 +270,8 @@ namespace NUCFix.Ui
             DisplayPageTest(report, ref failures);
             LightingPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
+            FanPageTest(report, ref failures);
+            FanNavigationTest(report, ref failures);
             SetOnceTest(report, ref failures);
             UnsentWriteTest(report, ref failures);
             NavigationTest(report, ref failures);
@@ -1548,6 +1550,115 @@ namespace NUCFix.Ui
                 "profile config: benchmark mode locks the page");
         }
 
+        private static void FanPageTest(StringBuilder report, ref int failures)
+        {
+            FanPage page = new FanPage();
+            List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
+            page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
+            page.Show(FanSnapshot(), true, false);
+
+            Check(report, ref failures, page.RowCount == 3 &&
+                page.RowLabel(0) == "高性能" && page.RowLabel(1) == "均衡" && page.RowLabel(2) == "省电" &&
+                page.RowValues(0) == "1/1" && page.RowValues(1) == "1/1" && page.RowValues(2) == "1/1" &&
+                page.PendingChanges().Count == 0,
+                "fan: three profiles render with live fan modes");
+            Check(report, ref failures, page.CurveKnown && page.CurveTableCount == 12 &&
+                page.CurveRowCount == 16 && page.CurveRowText(0) == "70 / 40 / 40" &&
+                page.CurveRowText(9) == "— / — / 200",
+                "fan: the vendor default curve renders sixteen points with the 255 sentinel");
+            Check(report, ref failures, page.RpmText.IndexOf("2400", StringComparison.Ordinal) >= 0 &&
+                page.PowerText.IndexOf("外接电源", StringComparison.Ordinal) >= 0,
+                "fan: live rpm and the current power side are shown");
+
+            Check(report, ref failures, page.SelectMode("Balanced", true, 2) &&
+                page.RowChanged(1) && page.RowValues(1) == "2/1" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "profileConfig" &&
+                page.PendingChanges()[0].Value == "Balanced|2|2|2|1",
+                "fan: an ac fan change stages a profileConfig that keeps the live power modes");
+            Check(report, ref failures, !page.SelectMode("Performance", true, 3) &&
+                page.RowValues(0) == "1/1" && !page.RowChanged(0),
+                "fan: quiet fan is refused while the power mode is performance");
+
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, applied.Count == 1 &&
+                applied[0].Key == "profileConfig" && applied[0].Value == "Balanced|2|2|2|1",
+                "fan: apply sends only the profile configuration");
+            page.ApplyCompleted(1, 0, false, "");
+            Check(report, ref failures, page.PendingChanges().Count == 0 && !page.RowChanged(1),
+                "fan: a completed apply clears the staged batch");
+
+            Check(report, ref failures, page.SelectCurveMode(3) && page.SelectCurveType("Gpu") &&
+                page.SelectCurveSide(false) && page.CurveMode == 3 && page.CurveType == "Gpu" &&
+                page.CurveSide == "DC" && page.CurveRowCount == 16,
+                "fan: the curve selector switches mode, fan and power side");
+
+            Check(report, ref failures, page.SelectMode("Balanced", false, 3) && page.StagedCount == 1,
+                "fan: a dc fan change is staged");
+            page.Update(FanSnapshot(), false, false);
+            Check(report, ref failures, page.IsLocked && page.StagedCount == 1 &&
+                !page.SelectMode("Balanced", true, 1),
+                "fan: disconnect locks the page and keeps the staged batch");
+
+            Dictionary<string, object> locked = FanSnapshot();
+            locked["benchmarkMode"] = true;
+            locked["benchmarkModeKnown"] = true;
+            page.Update(locked, true, true);
+            Check(report, ref failures, page.IsLocked && page.StagedCount == 0,
+                "fan: benchmark mode locks the page and clears the staged batch");
+
+            Dictionary<string, object> noCurve = FanSnapshot();
+            noCurve["fanCurveDefaultsKnown"] = false;
+            FanPage bare = new FanPage();
+            bare.Show(noCurve, true, false);
+            Check(report, ref failures, !bare.CurveKnown && bare.CurveRowCount == 0 &&
+                bare.CurveNote == "厂商默认曲线不可用。",
+                "fan: an unavailable default curve degrades to a note");
+
+            Dictionary<string, object> noRpm = FanSnapshot();
+            noRpm["metrics"] = new Dictionary<string, object>();
+            FanPage quiet = new FanPage();
+            quiet.Show(noRpm, true, false);
+            Check(report, ref failures, quiet.RpmText == "风扇转速 —",
+                "fan: missing fan metrics show an unknown rpm");
+        }
+
+        private static void FanNavigationTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                CallWindow(window, "OnSnapshot", FanSnapshot(), false, false);
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetInt(dump, "tileReady") == 1 &&
+                    UiState.GetInt(dump, "catalogTakenOver") == 1 &&
+                    UiState.GetString(dump, "page") == "control",
+                    "fan navigation: a supported fan group becomes ready");
+
+                CallWindow(window, "OpenTile", "fan");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "fan" &&
+                    UiState.GetString(dump, "group") == "fan" &&
+                    UiState.GetString(dump, "groupState") == "ready" &&
+                    UiState.GetInt(dump, "fanRowCount") == 3 &&
+                    UiState.GetBool(dump, "fanCurveDefaultsKnown") &&
+                    UiState.GetInt(dump, "fanCurveTableCount") == 12 &&
+                    UiState.GetInt(dump, "fanCurveRowCount") == 16 &&
+                    UiState.GetString(dump, "fanRpm").IndexOf("2400", StringComparison.Ordinal) >= 0,
+                    "fan navigation: the fan tile opens the fan page and dumps its fields");
+
+                CallWindow(window, "BackToControl");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control",
+                    "fan navigation: the fan page returns to the control page");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
         private static void SetOnceTest(StringBuilder report, ref int failures)
         {
             string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
@@ -2138,6 +2249,66 @@ namespace NUCFix.Ui
             profile["ac"] = ac;
             profile["dc"] = dc;
             return profile;
+        }
+
+        private static Dictionary<string, object> FanSnapshot()
+        {
+            Dictionary<string, object> snapshot = DefaultsSnapshot();
+            snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit,FanPowerMode";
+            snapshot["catalog"] = FanCatalog();
+            snapshot["powerKnown"] = true;
+            snapshot["powerPluggedIn"] = true;
+            snapshot["fanCurveDefaultsKnown"] = true;
+            snapshot["fanCurveDefaults"] = FanCurveDefaults();
+            Dictionary<string, object> fan = new Dictionary<string, object>();
+            fan["ageMs"] = 1200;
+            fan["fields"] = new Dictionary<string, object> { { "CpuFanSpeed", "2400" }, { "GpuFanSpeed", "0" } };
+            snapshot["metrics"] = new Dictionary<string, object> { { "Fan", fan } };
+            return snapshot;
+        }
+
+        private static Dictionary<string, object> FanCatalog()
+        {
+            List<object> groups = new List<object>();
+            groups.Add(FakeCatalogGroup("fan", new object[]
+            {
+                FakeCatalogItem("fanPower", "FanPowerMode", true)
+            }));
+            Dictionary<string, object> catalog = new Dictionary<string, object>();
+            catalog["groups"] = groups;
+            return catalog;
+        }
+
+        private static List<object> FanCurveDefaults()
+        {
+            List<object> tables = new List<object>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (string type in new string[] { "Cpu", "Gpu" })
+                {
+                    foreach (bool ac in new bool[] { true, false })
+                    {
+                        List<object> up = new List<object>();
+                        List<object> down = new List<object>();
+                        List<object> duty = new List<object>();
+                        for (int i = 0; i < 16; i++)
+                        {
+                            up.Add(i < 9 ? 70 + i : 255);
+                            down.Add(i < 9 ? 40 + i : 255);
+                            duty.Add(i < 9 ? 40 + i * 20 : 200);
+                        }
+                        Dictionary<string, object> table = new Dictionary<string, object>();
+                        table["mode"] = mode;
+                        table["type"] = type;
+                        table["ac"] = ac;
+                        table["up"] = up;
+                        table["down"] = down;
+                        table["duty"] = duty;
+                        tables.Add(table);
+                    }
+                }
+            }
+            return tables;
         }
 
         private static Dictionary<string, object> DefaultsCatalog()
