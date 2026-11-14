@@ -93,6 +93,16 @@ build.cmd               csc 构建入口
 | P5.5 审查修复 | 修掉第三方扫描中确认且可达的逻辑漏洞 | `patcher` 规格契约拒绝与 manifest 原子写、安装器回滚阶段门与厂商重启、Core 发布守卫、管道探测有界读与负数夹取、UI 断连只读与显示模式去兜底 | 合规规格仍生成逐字节相同的 IL，坏规格退出 2；`snapshot` 原子写不留 temp；回滚在 `snapshot` 阶段跳过基线校验；自检与 p2/p3/p4/e2e 全 PASS |
 | P5.6 风扇 | 接管三档 AC/DC 风扇模式与厂商默认曲线只读展示，曲线编辑记入延后 | 目录 `fanPower` 转已接管、默认曲线进程内只读缓存、风扇页（模式三行 + 实时转速 + 16 点只读表） | 风扇模式经 `profileConfig` 写入回读一致且不改活动档位；默认曲线 12 表 × 16 点且读取前后转速连续；一级页 6 ready/0 pending、目录 24/13；p3 97 项、p4 73 项全 PASS |
 
+| P5.7 光条 | 接管光条 AC/DC 单色、全局呼吸与两侧空闲熄灭，彩虹与真开关记入延后 | 五项白名单写命令、`lightbarSingleColor` 转已接管、进程内开关记忆、灯效页光条分区七行 | 两侧颜色/呼吸/空闲写入回读逐值相等且未写侧不变；`0|0|0` 熄灭保留记忆；目录 24/14、灯效页 13 行；p3 105 项、p4 73 项全 PASS |
+
+| P5.8 屏显 | 接管 OSD：不只是翻厂商标志，本项目自带屏显渲染；两个死项移出目录 | `keyOsd` 白名单写命令与注册表回读、`OsdNotification` 进缓存、第二条只推管道 `NUCFix.Osd.v1`、独立屏显进程 `NUCFix.Osd.exe`（置顶不抢焦点、1.5 秒自动隐藏）、UI 管条件自启键与进程、目录移除 `batteryChargeRate`/`keyNumPad` | 开关写入回读与注册表 `Enable` 逐值相等；开启态写键锁 `osdSeq` 递增、关闭态不递增；自启键与进程随开关增删并回到起点；目录 22/15、快捷开关页 3 行 |
+
+| P5.9 厂商色彩组件 | 提供屏蔽/恢复厂商色彩组件的能力，恢复组件本身 | `src/Shared/ConsoleComponent.cs` 落位知识、Core `vendorConsole` 布尔写项（只改名不写字节、按映像路径 bounded kill）、Patcher 识别改名对（verify 豁免、restore 归一、prune 保留） | 屏蔽后目标名在位、原名不存在、无该进程、哈希等于原厂；启用后名字互换且进程不立刻出现；任意开关态下卸载/回滚后 verify 回 match |
+
+| P5.10 显示色彩 | 接管 5 个已保存模式的全量色彩编辑、恢复默认与色彩管理总开关 | `displayModeConfig` 复合串、`displayModeRecover`（瞬时项、先校验索引）、`displayModeManagement`、`DisplayColorState` 注册表回读、独立显示页 | 逐模式写入后 `GetSavedDisplayModes` 与注册表逐字段相等且未写模式不变；恢复默认回到出厂值；非法索引被拒不触硬件；目录 23/17 |
+
+| P5.11 观察窗反馈 | 首轮人工观察窗九条反馈：开关语义、吐司形态、极性补测、性能键响应 | Win 键行反转为启用开关、吐司面板减半与状态重弹、亮度三档与 Caps 系统态映射、全屏抑制偏好（UI 本地注册表 + OSD 前景检测）、性能键事件触发 profile 重读、PowerAdapter/NumPad 取证结论落文档 | 反转后写值与显示自洽；偏好不进 Core 写队列且应用落注册表；全屏下默认不画；热键改档 UI 无需 refresh 跟随；复测窗人工确认麦克风方向与观感 |
+
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
 ## P2.1 Core 边界
@@ -590,6 +600,85 @@ P5.3 的暖色写入会用 `ceil(G/0.7)` 逆缩放，使厂商校准后的实际
 
 `build.cmd` 返回 0；Core `--selftest` 全绿（257 项）；UI `--selftest` 全绿（228 项）；Installer `selftest` 全绿（44 项）；p3 97 项全 PASS：非活动档位风扇模式写入回读一致且活动档位不变、随后恢复原表；默认曲线 12 表 × 16 点；转速在风扇写入与曲线读取前后连续；风扇页三行等于门禁开始值、曲线 known、转速非空并截图。p4、p2、e2e 全 PASS；结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
+## P5.7 光条
+
+「光条」是厂商契约里的 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`。取证确认这条路径是真实 EC 写入且回读精确，与风扇曲线的恒 null 表缺陷不同，因此切片定为接管单色、呼吸与两侧空闲熄灭；彩虹与真正的开关语义记入延后。灯效格保持 ready，只在页内新增分区。
+
+- **取证。** `SetLightbarProfile` → `UWManager.SetLightbarProfile` → `UWLedLightBar.SetCurrentProfile`：存静态字段 → 10 次注册表写 → `RGBLightbar_EC.ApplySetting`/`ApplyOnOff` 经 `ACPICtrl` 写 1864/2018/2020 端口，档位乘 2 落字节。`GetCurrentLightbarProfile` 返回该静态字段。`CurrentLightbarProfileNotification` 全程序集零调用点，真机 12 次写入期间回调计数为 0，只能主动回读；`LightBarIdleTimerNotification` 可达，写 5 秒后约 123 ms 收到回调。注册表 `HKLM\SOFTWARE\Uniwill\RGBLightbar` 有 11 值，本机取证前全 0、`Timer_DC=30`，与 NSS `.cctor` 默认一致。NSS `RgbMax=100` 且 hex 往返有损，服务对档位不做夹取（真机存下 127 与 255），Core 按厂商声明面固定上限 100。写→回读 0–4 ms，`ApplyGapMs` 为 0。判别方法与 IL 位置见 `docs/recon.md`。
+- **接管面。** 目录 `lightbarSingleColor`（feature `LightbarSingleColor`）转已接管，24 项/14 项已接管。白名单新增五项：`lightbarColorAc`、`lightbarColorDc`、`lightbarBreathing`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc`，共二十二项。颜色规范串是 `R|G|B`，每段 0–100，`0|0|0` 即熄灭；空闲范围 `0`–`18000`（NSS `IDLE_MAX_INT` 为 5 小时），比键盘窄。五项进入期望状态与启动回放，回放集 21 项，不进默认值文件，`DesiredStateStore.Version` 保持 2。
+- **读改写与厂商缺陷防护。** `SetCurrentProfile` 不判空即解引用两侧，任一侧为 null 会让厂商服务 NullReferenceException。Core 每次写入先读当前 profile，两侧任一缺失即抛 `LightbarProfileNotFoundException`；写入只替换被写侧为 `Monocolor`，未写侧与呼吸原样拷贝，因此写 DC 不动 AC、写呼吸不动颜色。回读逐值相等，无请求/实际分离，也不需要暖色那类投影。
+- **开关行是派生控件。** 主端点没有光条开关操作，`SwitchLightBarLED` 只在 console 端点，而该端点的客户端 `UniwillConsole.exe` 在本机已被改名屏蔽。按厂商自己的模型（`isEnabled(Color)=Color!=Black`）用全 0 表达关闭：开关行与颜色行共享同一侧暂存，同侧只发一条颜色写项。开启时还原 Core 记忆的上次非零颜色（快照 `lightbarLastColorAc/Dc`），无记忆用白色 `100|100|100`，与 NSS `SetPreviousProfile` 兜底一致。记忆只存在 `StateCache`，不进状态文件——`DesiredStateStore.Load` 拒绝非回放键，塞记忆键要改存储契约，代价大于收益。
+- **灯效页。** 扩展现有页面为「键盘灯」「光条」两个分区，键盘 6 行不变，光条 7 行（AC/DC 各一个开关行与颜色行、一个全局呼吸行、两侧空闲行），共 13 行。颜色行是 R/G/B 三个 0–100 滑条加数值与色块，色块只按 `档位×255/100` 做显示换算；厂商当前 Effect 不是 `Monocolor` 时提示「应用后改为单色」，不锁灰。光条可用性由 `lightbarSingleColor` 单独判定，不支持时只有这 7 行锁灰。应用顺序排在键盘段之后：AC 颜色 → DC 颜色 → 呼吸 → AC 空闲 → DC 空闲。一级页版式与六格状态不变。
+- **安全边界。** 不连 console 端点、不调 `SwitchLightBarLED`，不直接读写 EC 端口，不碰 `HidLightbar` 注册表子树。两个光条回调转发点已在 29 点补丁规格内，不改规格、不给厂商二进制追加 IL。不接管 `lightbarMultiColor` 与 `chassisLed`：厂商能力清单是硬编码的 3,4,6,8,9,10,11,12,13,14,17,22，只声明 `LightbarSingleColor`，而 NSS 默认 profile 却是 Rainbow、真机写彩虹也被接受，能力声明与行为不一致，事实记入延后。光条是否真的点亮/变色/呼吸/到点熄灭由取证观察窗人工确认，门禁只验证数据面。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（283 项）；UI `--selftest` 全绿（241 项）；Installer `selftest` 全绿（44 项）；p3 105 项全 PASS：两侧颜色、呼吸与空闲写入回读逐值相等，未写侧不被改动，`0|0|0` 熄灭后记忆保留并可重新点亮，五项进期望状态而记忆键不进；UI `--set-once` 21 项逐项确认；灯效页 13 行、目录 24/14，键盘分区与滚动后的光条分区各截图一张；启动回放与关闭态键盘回放保持。p4、p2、e2e 全 PASS；结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P5.8 屏显
+
+OSD 不是「没有回读」，而是回读在注册表而不在 WCF 面：`EnableOnScreenDisplay` 置静态标志并写 `HKLM\SOFTWARE\Uniwill\OSD\Enable`，与键盘整灯开关 `Power` 同一模式。更关键的是厂商服务端只上报不渲染——`UWOSD::Osd_Event` 全是 EC 码分派，画面原本是 NSS 的事，而本安装已禁用 NSS 自启。所以只翻厂商标志等于空壳，接管必须自带屏显。
+
+- **取证。** 装箱 Boolean + `RegistryValueKind.DWord` 实测确实落盘为 1/0；同一标志门控 `OsdCodeReportHandler`，开启态写 FnKey 收到 1 条 `OsdNotification`、关闭态收到 0 条，且 WCF 写键锁同样触发屏显事件。status 极性按类型不同：`WindowsKeyLock` 同向、`FnLock` 与 `CapsLock` 反向、`TouchpadOn`/`DisableTouchpadToggle` 同向、`AirplaneMode` 同向、`PerformanceMode` 的 status 是 `ProfileIndex`；`MicrophoneMute`/`RGBKeyboardBrightness`/`NumPad`/`PowerAdapter` 尚未实测，渲染器忽略而不猜方向。逐项记录见 `docs/recon.md` 与 `staging/p58-recon.txt`。
+- **接管面。** 白名单新增 `keyOsd`（布尔），共二十三项；目录 `keyOSD` 改 id 为 `keyOsd` 并转已接管。`batteryChargeRate` 与 `keyNumPad` 从目录移除而不是标记延后：前者厂商根本没有实现（特性清单不声明 21、三个端点无对应操作、`DischargeRate` 只写不读），后者走 console 端点而本机该端点无客户端。目录收口到 22 项/15 项已接管，快捷开关组与电池组都不再有「本组其余 N 项尚未接管」。
+- **事件通道。** `OsdNotification` 写缓存并递增序号，快照下发 `keyOsd`/`keyOsdKnown`/`osdSeq`/`osdType`/`osdStatus`/`osdAtUtc`。第二条管道 `NUCFix.Osd.v1` 只推不读、单客户端独占，事件到达即推一帧，开关态变化也推一帧（序号不变）。不复用主管道：那条被控制台 UI 独占，而 Core 仍是唯一 WCF 客户端，屏显进程不连厂商服务。这条管道绑定失败只记警告，主管道才是启动判据。
+- **屏显进程。** 新增 `src/NUCFix.Osd`（纯代码 WPF，无 XAML）：无边框、透明、置顶、`ShowActivated=false`、`Focusable=false`、`IsHitTestVisible=false`，`SourceInitialized` 里加 `WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TRANSPARENT`，绝不调 `Activate()`；工作区底部居中、任务栏之上，约 1.5 秒自动隐藏，新事件重置计时。只在功能开启时后台常驻，`enabled=false` 或退避预算（1/2/4/8/10 秒）内管道始终不可达即退出。`--selftest` 覆盖映射表、极性、隐藏计时、窗口样式常量与管道读取，不建窗口句柄也能跑。
+- **自启与生命周期。** UI 管 `HKCU\...\Run\NUCFixOsd`：观察到 true 就写值并拉起，false 就删值并结束进程；进程按映像路径匹配而不只按进程名。标志可能不经 UI 写入而变化（启动回放、厂商自己的控制台），所以每次快照按观察到的标志对账。这是功能条件自启而不是登录自启，安装器只负责卸载/回滚清理；该值刻意不进 Patcher 的基线启动项名单，否则每次开关屏显都会让 verify 报 drift。
+- **安全边界。** 不改厂商二进制、不连 console 端点、不直接读写 EC。`keyOsd` 不参与键锁的 1 秒去抖。真实屏显外观（置顶、不抢焦点、自动隐藏）由观察窗人工确认，门禁只断言窗口样式常量、事件映射与自启键/进程的对账。
+
+### 验收门
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（310 项）；`NUCFix.Osd --selftest` 全绿（26 项）；UI `--selftest` 全绿（255 项）；Installer `selftest` 全绿；p3 113 项全 PASS：`keyOsd` 写入回读与注册表 `Enable` 逐值相等、进状态文件，开启态写键锁 `osdSeq` 递增且 `osdType=FnLock`、关闭态不递增，UI `--set-once` 22 项逐项确认且屏显自启键与进程真的出现、结束后回到起点，快捷开关页 3 行、目录 22/15 并截图；结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。观察窗另以机器断言覆盖屏显外观：写键锁触发吐司后前景窗口不变、窗口带 topmost ex-style、4 秒内自动隐藏、FnLock 写回原值，并留屏幕区域截图供人工复核；极性链端到端自洽（锁定写→status=0→吐司「Fn 键已锁定」，与取证解锁→status=1 互反）。自启键与进程的增删、UIA 关闭路径、卸载清理（p4）均真机验证。四个未实测热键极性与 Windows ICC 冲突仍待人工。
+
+## P5.9 厂商色彩组件
+
+显示色彩的物理生效链断在被改名的 `UniwillConsole.exe` 上：apply 链最终走 console 端点回调，服务自带的 gamma ramp 实现是零调用点的死代码。本切片恢复该组件以保留厂商功能，同时让本项目自带「屏蔽其错误色彩管理」的能力。
+
+- **共用落位知识。** 新增 `src/Shared/ConsoleComponent.cs`：固定目录（`Environment.SystemDirectory` 拼 `UniwillService`）、两个名字（`UniwillConsole.exe` / `1UniwillConsole.bak`）、原厂 SHA-256（取自 `baseline/manifest.json`）、当前态判定与改名，复用 `FilePlacement.Sha256`/`SameHash`。`build.cmd` 的 Core 编译段加入 `src\Shared\*.cs`。**只改名，绝不写字节**，不碰 DriverStore；改名前后都校验哈希等于原厂值，不符即拒绝。
+- **Core 写项。** `vendorConsole` 布尔（true=组件在位/启用，false=改名屏蔽），入参只有布尔、不接受任何路径，目录与名字全部来自 `ConsoleComponent`。屏蔽先改名再按映像路径 bounded kill（预算 2 秒，不越过 worker body 的 4.5 秒截止）；恢复只改名。确认判据是目标名在位、另一名不存在、且无该进程；改名成功但进程未退出返回 `console process did not exit`，重试幂等。快照加 `vendorConsoleEnabled`/`vendorConsoleKnown`/`vendorConsoleRunning`。**不进状态文件、不参与回放**：文件名本身就是持久态。
+- **启用不是即时生效。** 服务在 OnStart 与 OnSessionChange 里拉起 console 进程，OnStop 结束它们。所以改名是持久屏蔽（跨重启与会话切换都成立），改回原名不会立刻有进程。本切片不重启厂商服务、不自建 `CreateProcessAsUser`；UI 靠 `vendorConsoleRunning` 区分「已启用，等待下次登录」与「已启用并运行中」，文案必须说清。
+- **Patcher 识别改名对。** `VerifyFiles` 在清单记录的屏蔽名缺失但启用名存在且 size+hash 相符时报 `console: enabled` 且不计 drift，`ReportExtraFiles` 对同一对豁免；`RestoreFiles` 还原后若两名同时在位就删除启用名、归一到清单记录的屏蔽名（dry-run 报 `would normalize`）；`PruneExtras` 把启用名识别为已知替代名并保留。这是卸载/回滚能在任意开关态下通过 verify 的关键——`Installer` 在 verify 非 0 时直接抛异常。
+- **安全边界。** 不接管 `EnableDisplay(bool)`：厂商忽略入参、无条件调 `OffDisplay()`，语义是关屏而不是开关显示管理。不给厂商二进制追加 IL，不碰 WindowsApps 包内文件。
+
+### 验收门
+
+Core 自检覆盖改名对判定、哈希守卫拒绝、布尔规范串、目录 23/16（新增 `vendorConsole`，`displaySettings` 仍未接管）与 `vendorConsole` 不在回放键集合；Installer 自检覆盖 restore 归一与 prune 保留启用名。p3：屏蔽后断言屏蔽名在位、启用名不存在、无该进程、哈希等于原厂；启用后断言名字互换、哈希不变、进程仍未出现；再屏蔽还原，门禁用例结束时必须是屏蔽态。p4：在启用态下各跑一次完整卸载与回滚，断言 restore 归一后 verify 回 match，`restore --prune --dry-run` 在两种态下都保留改名对。进程结束路径由取证观察窗覆盖。
+
+`build.cmd` 返回 0；p3 118 项全 PASS：改名对字节等于基线原厂哈希，屏蔽后只有 `1UniwillConsole.bak` 在位且无该进程，启用后名字互换、哈希不变、本次会话仍无进程、快照 known 且 running=false、状态文件不含 `vendorConsole`，再屏蔽回到门禁开始的改名态；显示页的组件开关与进程态与文件系统实测一致并截图。组件态另由 Core 工作线程每 5 秒重读（`Engine.TickVendorConsole`），外部改名或厂商服务在会话切换拉起进程后快照无需 refresh 即跟随——这是色彩观察窗发现的「开关停旧值」缺陷的修复，p3 以 Core 背后改名、仅 watch 帧跟随作回归。p4 85 项全 PASS：启用态下完整卸载与回滚各跑一次，restore 归一到屏蔽名后 verify 回 match，`restore --prune --dry-run` 在两种态下都保留改名对；卸载前预置的 `NUCFixOsd` 值与屏显进程被卸载清零；安装后 UiProbe 断言目录 23/17。结束还原基线、`UniwillService` 运行、厂商色彩组件处于屏蔽态、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P5.10 显示色彩
+
+数据面已实测全通：5 个模式逐值保真、厂商 clamp 对范围内值无投影、`Contrast` 的 float→DWord 无损、未写模式不受影响、恢复默认回到出厂值、色彩管理总开关跟随写入。本切片把这些能力接到 UI。
+
+- **Core 写项。** `displayModeConfig` 复合串 `<模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp>|<R>|<G>|<B>`，照 `profileConfig` 的模式：亮度 0–100、对比度 0–100（线上是 `Single`）、RGB 各 0–255（中性 128）、色温 4000–10000 步长 100。写入是读改写——按类型从 `GetSavedDisplayModes` 找真实 `Index`（不是类型序号），保留 Index/Type 后替换 7 个字段；模式不存在复用 `DisplayModeNotFoundException`。回读比对整条 7 字段，**不依赖回调**（编辑非活动模式时 `Current=false`）。回放键 `displayModeConfig.<模式>`，排在 `displayMode` 之后。
+- **瞬时项与总开关。** `displayModeRecover` 值为模式名，写入口先校验索引存在——厂商 `RecoverDisplayMode` 对 `Table.Find` 与 `DefalutTable.Find` 都不判空直接解引用，非法索引必然 NullReferenceException。**不进状态文件、不回放**，否则每次启动都会抹掉用户编辑。`displayModeManagement` 布尔，回读注册表 `Display\DisplayColor\ModeEnable`，进回放且排在 `displayModeConfig` 之前（先决定套用 saved 还是 StdMode）。
+- **色温范围是产品决定。** 厂商不夹取（3000–12000 全部原样保存），所以 4000–10000 步长 100 是产品选择而非厂商契约，覆盖厂商 5000/6500 默认，文档写明这一点。
+- **显示页。** 新增 `src/NUCFix.Ui/DisplayPage.cs`，结构照 `FanPage`（选择器 + 单块）与 `LightingPage`（滑条 + 色块预览）：厂商色彩组件（从设置页移入）、显示色彩管理开关、显示模式选择、编辑目标模式选择器（可与活动模式不同）、该模式的亮度 AC/DC/对比度/色温/RGB 滑条与预览、恢复默认按钮（走 `ConfirmDialog`）。`MainWindow` 加 `display` 路由，设置页的 display 组随之移除。页面必须明说厂商组件刚启用时本次会话不生效、色彩编辑只改厂商存档。
+- **目录与快照。** `displaySettings` 转已接管，作为「色彩编辑 + 色彩管理总开关 + 厂商组件开关」的 umbrella id（与 `fanPower`/`keyboardLed` 同性质，本身不是写项），目录 23 项/17 项已接管，白名单到 27 项。快照加 `displayModeManagement`/`displayModeManagementKnown`；`displayModes` 已含全部 7 个字段，无需改动。注册表读取新增 `DisplayColorState.cs`，注意值名是 `Temperature` 而不是 `ColorTemp`。`config/console-defaults.json` 不变（仍 10 项）：显示偏好没有跨机型默认值。
+
+### 验收门
+
+Core 自检覆盖 27 项白名单、复合串规范与拒绝、按模式回放键、`displayModeRecover`/`vendorConsole` 不在回放集、目录 23/17、注册表读取降级为未知。UI 自检覆盖显示页行数与选择器、暂存与应用顺序、恢复默认确认、未知/不支持/断连锁灰与暂存保留、厂商组件等待文案、dump 映射与六格导航。p3：逐模式写一组与当前不同的参数，断言 confirmed、`GetSavedDisplayModes` 逐字段相等、注册表 `Color<index>` 一致、未写模式不变；写活动模式断言回调 `Current=true`、写非活动模式断言 `Current=false` 且 live 活动模式不变；恢复默认回到取证记录的出厂值；色彩管理开关断言注册表 `ModeEnable`；索引不存在时拒绝且不触硬件；结束逐模式还原原值。内置屏的物理效果由观察窗人工确认，门禁只验证数据面。
+
+`build.cmd` 返回 0；Core `--selftest` 全绿（341 项）；UI `--selftest` 全绿（265 项）；Installer `selftest` 全绿（48 项）；`NUCFix.Osd --selftest` 全绿（26 项）；p3 129 项全 PASS：五个已保存模式逐组写入后厂商表与注册表 `Color<index>` 逐字段相等、其余模式保持上一次确认值、编辑非活动模式不改动活动模式，逐模式恢复默认回到取证出厂值，`ModeEnable` 跟随写入，未知模式名在规范化阶段被拒不触服务，结束五模式与 `ModeEnable` 全部还原；在 Core 背后把组件改名再改回，仅凭 watch 帧断言快照两次跟随；UI `--set-once` 23 项逐项确认；显示页六分区导航、组件开关与进程态等于文件系统实测，整页与滚动后的恢复默认分区各截图一张；启动回放 `state3` 含色彩管理与按模式配置并随回放应用。结束还原基线、`UniwillService` 运行、厂商色彩组件处于屏蔽态、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+## P5.11 观察窗反馈修复
+
+首轮人工观察窗九条反馈：Win 键开关语义反了（vendor 项是锁，产品语义是启用开关）；吐司过大且状态变化不重弹；亮度三档无吐司；CapsLock vendor status 不可靠；需要全屏抑制开关；性能键需要响应；麦克风方向待复测；NumPad 因 BIOS 延后；插拔电源无事件。
+
+- **Win 键行**：标签「Windows 键」，开=可用；反转只落 LiveValue 与暂存转写值两处，dump 与 Core 写项保持 `keyWinLock` 原值。物理屏蔽的根因是 vendor 语义反转：`EnableWinKey(State)` 的入参是启用标志（true＝可用），Core 在写入、回读与 `KeyStateNotification` 入缓存三处边界取反；真机两段验证锁定态 Win/Win+D 无反应、解锁态可用。吐司文案仍描述锁定态，`WindowsKeyLock` 的 vendor status 即启用标志（写锁定上报 0、写解锁上报 1，实测事件时刻同步），渲染按反向文案。
+- **吐司形态**：面板 360×76→180×38、内边距 20→10、字号 17 不变；Present 已可见时先隐藏再显示（状态变化重弹）。
+- **极性映射**：`RGBKeyboardBrightness` status 0/1/2 → 键盘亮度 0/50/100%；CapsLock 改取系统 `GetKeyState(VK_CAPITAL)`（新增 `OsdKeyState`），vendor 事件只作触发；`MicrophoneMute` 复测定标 status0=静音开后接入。
+- **电源吐司自研**：vendor 无 PowerAdapter 上报点，屏显进程监听 `WM_POWERBROADCAST` 电源状态变化自画「电源已连接/已断开」（`OsdPower`），与其余吐司同生命周期与全屏抑制。
+- **benchmark 首按自动退**：vendor 热键在 benchmark 下只改存档且继续覆盖、不会自退 benchmark；Core 在首个性能键事件且 benchmark 开启时经单写者路径写 `benchmarkMode=false` 再重读 profile（`ShouldExitBenchmark`）；UI 发起写入的互斥守卫不变。
+- **全屏抑制**：快捷开关页第 4 行「全屏时显示吐司」（UI 本地偏好，`HKCU\Software\NUCFix\OsdShowInFullscreen`，缺失=0=抑制），随应用落注册表但不进 Core 写队列；OSD 每次渲染前读值，前景窗口覆盖**吐司所在显示器（主屏）的完整范围**（排除 Progman/WorkerW）时跳过吐司（`FullscreenDetector`，纯函数 `CoversMonitor` 供自检）。按显示器边界而非工作区比较，也使普通最大化窗口自然不算全屏（其底边停在任务栏之上）；Chrome F11 全屏仍带最大化标志，不能按 `IsZoomed` 排除。真机 A/B：全屏下默认全部抑制，开关置 1 后同一按键正常出吐司。
+- **性能键**：Engine worker 见 `PerformanceMode` 事件新序号调一次 `ReadProfiles()`（`ShouldRefreshProfiles` 纯函数），UI 档行跟随热键；vendor `SwitchNextProfileIndex` 在 Whisper 下先解除覆盖再返回保留的 `Current_index`、benchmark 走 `OSD_ToggleBenchmarkMode`，记入 `docs/core.md`。
+- **取证结论**：vendor OSD 上报 helper 16 个调用点无 type 7 → PowerAdapter 厂商无实现，移出待实测；NumPad 根因补 BIOS 关闭 + 87 键 NumLock 改键，延后。
+
+### 验收门
+
+`build.cmd` 返回 0；Core 自检 345、UI 自检 269、OSD 自检 37、Installer 自检 48 全绿；p3 131 项全 PASS（快捷开关页 4 行、Windows 键写值反转、全屏偏好 UIA 往返写注册表 1 再回 0 并自清理，其余写项/回放/set-once 保持）；p4 85 项全 PASS（载荷含新 UI/OSD 二进制，卸载清理不变）。结束还原基线、`UniwillService` 运行、无偏好键残留、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。复测窗（人工在场）完成：麦克风方向、亮度三档、Caps 系统态、性能键档位、电源插拔吐司与减半尺寸观感确认；Win 键两段物理验证（锁定态按 Win 无反应、解锁态可用）配合吐司「已锁定/已解锁」一致；全屏抑制真机 A/B 通过（全屏下默认不画，开关置 1 后正常显示）。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -762,3 +851,8 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 - P5.6 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数对齐 24/13，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P5.6 p2 验收通过（`tools/p2/p2.ps1`，提权，40 项全 PASS）：SCM 服务模式注册、启动、查询与删除，有界 `watch`、`cancel` 后同连接继续请求、强杀客户端后 Core 存活；结束还原原厂二进制、基线 match、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 - P5.6 e2e 验收通过（`tools/e2e/e2e.ps1`，提权，RESULT PASS）：基线 verify → 打补丁 → 订阅压力 → drift → restore → 基线 verify match，`final: service=Running`。
+- P5.7 完成：取证确认光条（厂商契约 lightbar，非 `ChassisLed`）四个主端点操作可达且是真实 EC 写入，`CurrentLightbarProfileNotification` 零调用点、`LightBarIdleTimerNotification` 可达（约 123 ms）；档位 0–100、服务不夹取、RGB 全 0 即熄灭、`SetCurrentProfile` 任一侧 null 会崩服务。目录 `lightbarSingleColor` 转已接管（24/14），白名单新增五项共二十二项，回放集 21 项、状态文件版本仍 2。灯效页扩为键盘灯 6 行 + 光条 7 行共 13 行：两侧开关行是派生控件（关写 `0|0|0`、开还原进程内记忆、无记忆回退白色），颜色行是 0–100 三通道滑条，另有全局呼吸与两侧空闲熄灭；光条不支持时只锁灰这 7 行。Core 自检 283、UI 自检 241、Installer 自检 44 全 PASS；`Inspector refs` 确认 UI 仍不引用 Contracts/ServiceModel。
+- P5.7 p3 验收通过（`tools/p3/p3.ps1`，提权，105 项全 PASS）：光条 AC/DC 颜色、呼吸与两侧空闲经 CoreCli 写入回读逐值相等、未写侧不被改动、`Effect=Monocolor`；`0|0|0` 熄灭后 `lightbarLastColorAc` 保留并可重新点亮；五项进期望状态文件而记忆键不在其中；UI `--set-once` 21 项逐项确认；灯效页 13 行、目录 24/14，键盘分区与最大化滚动后的光条分区各截图一张；启动回放、断连重置、强杀续跑与关闭态键盘回放保持；结束恢复原值、还原基线、`UniwillService` 运行、无新增事件。
+- P5.7 p4 验收通过（`tools/p4/p4.ps1`，提权，73 项全 PASS）：安装器与 `UiProbe` 的目录计数对齐 24/14，完整安装/卸载/故障注入/降级路径保持；结束后基线、服务与启动项回到起点，无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.7 p2 验收通过（`tools/p2/p2.ps1`，提权，40 项全 PASS）：SCM 服务模式注册、启动、查询与删除，有界 `watch`、`cancel` 后同连接继续请求、强杀客户端后 Core 存活；结束还原原厂二进制、基线 match、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+- P5.7 e2e 验收通过（`tools/e2e/e2e.ps1`，提权，RESULT PASS）：基线 verify → 打补丁 → 订阅压力 → drift → restore → 基线 verify match，`final: service=Running`。收尾核对 `Patcher verify` match、`UniwillService` Running、无残留 NUCFix 进程、门窗口无新增 1026。

@@ -66,13 +66,27 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 卸载在 T0 损坏时的降级路径由 p4 门禁实测；回滚与卸载共用 `RestoreVendorBinary` 分支，但门禁没有在安装中途同时破坏安装器自己的 T0 再触发回滚。注入需要改写 snapshot 之后、失败之前的 T0，暂无独立用例。
 
-## P5.1：数字键盘特性已报告但写入不生效
+## 数字键盘不在能力目录内
 
-本机 `GetSupportedFeatures` 报告 `KeyNumPad`，但键盘能力为 `KEY85`（无数字键盘），`EnableKey(NumPad)` 写入 6 秒内不回读变化。目录保留 `keyNumPad` 为未接管，UI 只显示「本组其余 2 项尚未接管」。若后续设备带数字键盘，需要重新取证后再接管。
+`EnableKey` 的 NumPad 分支走 `KeyLockSetHandler`、`GetCurrentKeyStates` 的 NumPad 项走 `KeyLockGetHandler`，两者都落在 `IUniwillConsoleService`，不走 EC——与 WinKey/FnKey 的 `EcKeySetting` 路径不同。该端点在本机没有客户端：唯一的客户端是 `UniwillConsole.exe`（默认由 `vendorConsole` 改名为 `1UniwillConsole.bak` 屏蔽，可在显示设置页启用），`UniwillConsoleShell.exe` 只实现 `IUniwillConsoleShellService`。加上本机键盘能力为 `KEY85`（无数字键盘），这一项没有可接管的写路径，已从目录移除而不是标记延后。本机 BIOS 另关闭了小键盘功能，87 键键盘经 NumLock 把部分按键改键为小键盘实现，用户决定该项延后。
 
-## P5.1：OSD 没有读回接口
+## OSD 只渲染已确定极性的类型
 
-`EnableOnScreenDisplay(bool)` 只返回厂商 SDK 的布尔结果，没有对应的 getter，`GetCurrentKeyStates` 也不包含 OSD。缺少回读就无法满足「写入/回读断言齐」，因此 `keyOSD` 保持未接管。
+屏显已接管：`keyOsd` 写 `EnableOnScreenDisplay`，回读走 `HKLM\SOFTWARE\Uniwill\OSD` 的 `Enable`（无 WCF getter），事件经 `OsdNotification` 进缓存并由第二条管道推给 `NUCFix.Osd.exe` 渲染。厂商服务端只做 EC 码分派与上报，没有任何渲染代码，所以接管必须自带屏显。
+
+status 的极性按类型不同，已确定的有：`WindowsKeyLock` 的 status 是启用标志（锁定写上报 0、解锁写上报 1，真机实测），渲染按反向文案；`FnLock` 反向、`TouchpadOn` 与 `DisableTouchpadToggle` 同向（`SyncTouchPadStatus`/`SyncDisableTouchpadToggleStatus` 的 `state?1:0`）、`AirplaneMode` 同向、`PerformanceMode` 的 status 是 `ProfileIndex`（1 高性能 / 2 均衡 / 3 省电）。`RGBKeyboardBrightness` 已接入（status 为三档索引 0/1/2 → 0/50/100%）；`CapsLock` 渲染改取系统键态（vendor status 实测不可靠）；`MicrophoneMute` 已接入（实测 status0=静音开）；`NumPad` 因 BIOS 关闭延后；`PowerAdapter` 厂商无上报点（见下），电源吐司由屏显进程自研电源状态检测承担。
+
+## 充电速率厂商没有实现
+
+`FeatureType.BatteryChargeRate = 21` 只是枚举成员：`GetSupportedFeatures` 两个分支的硬编码清单都是 3,4,6,8,9,10,11,12,13,14,17,22，不含 21；三个 WCF 端点没有任何充电速率操作；电池 EC 路径只有充电上限位（1977）与 `IsChargeFullOver24hrs`（1990）；注册表 `BatteryCharging` 只有 `Mode`/`Custom_ChargeLimit`。唯一带 Rate 的 `SystemInfoModel.BatteryInformation.DischargeRate` 只被 `GetBatteryDeviceInfomation` 赋值、全程序集无消费点，Battery 监控字段里也没有速率。这一项已从目录移除而不是标记延后。
+
+## 电源适配器事件厂商没有上报点
+
+OSD 上报 helper `_eypIohAng4WcawOFdWbeyJaYuqb(OsdType, Int32)` 全程序 16 个调用点（IL 23310–23706）覆盖 type 0/1/3/4/5/6/8/9 与三个 sync 函数，**没有 type 7（PowerAdapter）的上报点**。观察窗实测插拔电源不产生 `OsdNotification`，属厂商无实现而不是检测缺陷；已从待实测清单移除，渲染器继续忽略该类型。
+
+## 色温滑条范围是产品决定
+
+厂商不夹取色温：3000/4000/5000/6500/7500/9000/10000/12000 全部原样保存。因此滑条范围是产品决定而非厂商契约，定为 4000–10000、步长 100，覆盖厂商 5000/6500 默认。
 
 ## P5.1：键锁不进入默认值文件
 
@@ -86,13 +100,17 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 WinKey 同一键连续写入的去抖约 800 ms，Core 固定 1 秒间隔；该阈值来自本机探针，不是厂商契约。不同固件版本可能需要更长间隔，门禁的同键写回断言会暴露回归。
 
-## P5.2：显示设置只接管已保存模式选择
+## P5.10：显示色彩的物理生效依赖厂商色彩组件
 
-`displaySettings` 目录项保留为未接管：亮度、对比度、色温、RGB 自定义颜色、`UpdateDisplayMode` 编辑保存模式、`RecoverDisplayMode` 与 `EnableDisplay`/`EnableDisplayModeManagement` 都不在本阶段。当前设置页只渲染「显示模式」一行。
+`displaySettings` 是「色彩编辑 + 色彩管理总开关 + 厂商组件开关」的 umbrella 目录项，本身不是写项。数据面全通：五个已保存模式的亮度 AC/DC、对比度、色温与 RGB 逐值保真，恢复默认回到出厂值，`ModeEnable` 跟随写入。但 apply 链最终走 console 端点回调，服务自带的 gamma ramp 实现是零调用点的死代码，所以物理生效取决于 `UniwillConsole.exe` 是否在位并被拉起。
+
+组件屏蔽态下编辑只改厂商存档与注册表；启用只改名，进程要等厂商服务下次启动或会话切换才出现，本次会话看不到物理变化。内置屏的实际效果、以及外接屏是否受影响（用户当前用外接屏），由观察窗人工确认，门禁只验证数据面。观察窗结论：厂商 gamma ramp 作用于所有输出，且与 Windows 色彩管理冲突（内屏偏红、两屏对比度加深，切换 Windows 色彩配置文件后恢复）；厂商没有任何模式不做颜色变换，所以在 Windows 有色彩管理文件时默认屏蔽组件是保持色准的正确方式，启用只作为用户显式选择。
+
+`EnableDisplay(bool)` 不接管：厂商忽略入参、无条件调 `OffDisplay()`，语义是关屏而不是开关显示管理。`displayModeRecover` 不进期望状态也不回放，否则每次启动都会抹掉用户编辑。
 
 ## P5.2：显示模式回读依赖回调
 
-`GetCurrentDisplayMode` 是 one-way，回读依赖 `DisplayModeCallback(Current=true)`；Core 最多等 2 秒，超时记为 `TimeoutException`。如果厂商服务未开启显示模式管理或回调丢失，`displayModeKnown` 会保持 false，设置页禁用该行。门禁只覆盖本机回调正常路径，未覆盖回调丢失时的 UI 重试。
+`GetCurrentDisplayMode` 是 one-way，回读依赖 `DisplayModeCallback(Current=true)`；Core 最多等 2 秒，超时记为 `TimeoutException`。如果厂商服务未开启显示模式管理或回调丢失，`displayModeKnown` 会保持 false，显示页禁用该行。门禁只覆盖本机回调正常路径，未覆盖回调丢失时的 UI 重试。
 
 ## P5.2：显示模式不进入默认值文件
 
@@ -145,6 +163,26 @@ Core 用 `RestoreFanCurve` 取厂商默认曲线，依据是本版本 `RestoreRa
 ## P5.6：基准模式与曲线写入的互斥未实测
 
 厂商 `SetRamFanTable` 只写 EC RAM 索引，IL 中看不到基准分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式，基准期间写曲线是否被覆盖或覆盖基准散热策略未知。曲线不可写，本切片无需该守卫；若后续接管曲线写入，按最严处理与基准互斥，并补真机取证。
+
+## P5.7：光条彩虹不接管，尽管服务接受写入
+
+厂商 `GetSupportedFeatures` 的硬编码清单只声明 `LightbarSingleColor`，不含 `LightbarMultiColor`；但 NSS 的客户端默认 profile 把 AC 侧设为 Rainbow，真机写 `Effect=Rainbow` 也被服务接受并落注册表 `Effect_AC=1`。能力声明与实际行为不一致，无法判断彩虹在本机是完整支持还是未声明的残留路径。本切片只接管单色：被写侧 `Effect` 固定 `Monocolor`，未写侧原样保留，UI 不暴露彩虹开关，只在厂商当前为彩虹时提示「应用后改为单色」。若后续要接管，需要先确认彩虹的硬件效果与厂商能力声明的关系，再决定是否把 `lightbarMultiColor` 转已接管。
+
+## P5.7：光条开关记忆不持久化
+
+开关行的还原记忆（`lightbarLastColorAc/Dc`）只存在 Core 进程内的 `StateCache`，不进期望状态文件：`DesiredStateStore.Load` 会拒绝任何非回放键，塞记忆键需要改存储契约与版本，代价大于收益。Core 是长驻服务，记忆可跨 UI 重启；Core 或厂商服务重启后记忆丢失，UI 开启时回退白色 `100|100|100`，与厂商 NSS `SetPreviousProfile` 的兜底一致。若后续要持久化，应作为独立的非回放存储而不是混进回放集。
+
+## P5.7：console 端点的光条开关未使用
+
+`IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关操作，但该端点的客户端是服务自己拉起的 `UniwillConsole.exe`（本机默认由 `vendorConsole` 改名屏蔽，端点无客户端），Core 只连主端点。本切片用厂商自己的模型（RGB 全 0 即熄灭）表达关闭，不新增第二个 WCF 客户端。若后续需要真正的开关语义（例如保留颜色但断电），要先取证 console 端点是否允许多客户端、`ReportUniwillConsoleReady` 的前置要求，以及会不会干扰厂商 OSD/热键。
+
+## P5.7：光条物理效果由人工确认，门禁只验证数据面
+
+p3 断言的是应答、快照 live、注册表与期望状态文件，以及「未写侧不被改动」「熄灭保留记忆」这类数据不变量；光条是否真的点亮、变色、呼吸、到点熄灭由取证探针的观察窗人工确认。门禁不驱动图像采集，也不假设 EC 写入必然产生可见光。厂商换版本或换机型后需要重新人工确认。
+
+## P5.7：`HidLightbar` 注册表子树未取证
+
+`HKLM\SYSTEM\CurrentControlSet\Services\UniwillService\SOFTWARE\Uniwill\HidLightbar` 是另一套指示器配置（Audio/BatteryChargeState/CpuFrequency/Rainbow/Solid/VoiceAssistant），与本机实际走的 `HKLM\SOFTWARE\Uniwill\RGBLightbar` + EC 路径不同。本切片不触碰该子树，也没有取证它与光条硬件的关系。若后续机型走 HID 指示器路径，需要重新取证再决定接管面。
 
 ## P5.5：IL 生成器的默认值构造只覆盖当前站点
 

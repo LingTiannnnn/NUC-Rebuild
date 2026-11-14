@@ -226,7 +226,7 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 (瞬时 launcher 19380，已退出) -> NucSoftwareStudio(22060)
 ```
 
-`UniwillConsoleShell.exe` 由服务自身拉起，是托盘侧组件。
+`UniwillConsoleShell.exe` 由服务自身拉起，是托盘侧组件，只实现 `IUniwillConsoleShellService`。`IUniwillConsoleService` 的客户端是另一个二进制 `UniwillConsole.exe`（含 `KeyLockType` 与 `DisplayColorSetting`），本机已被改名为 `1UniwillConsole.bak`，所以该端点当前无客户端。服务在 OnStart 与 OnSessionChange（登录/解锁类原因）里经 `UserProcess.StartProcessAndByWinLogon`/`StartProcessAndByCurrentUser` 把这两个进程拉进用户会话（IL 里没有 `Process.Start`），OnStop 调 `UserProcess.EndProcess` 结束它们。因此改名是持久屏蔽（下次拉起会因文件不存在失败，跨重启与会话切换都成立），而改回原名不会立刻有进程，要等下次服务启动或会话切换。
 
 ### 托盘启动与状态同步
 
@@ -257,17 +257,50 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 - **注册表与回调。** `HKLM\SOFTWARE\Uniwill\Performance\{Performance,Balanced,batterysaver}` 有 `FanMode_AC`/`FanMode_DC`，没有风扇曲线键，曲线只存在于 EC 与厂商内存。`UWManager.UpdateFanCurveNotification` 在程序集内找不到调用点，回调不能作为回读源，曲线读取只能主动调用。
 - **接管面。** 风扇格接管的是三档 AC/DC 风扇模式（经 `profileConfig`，电源模式为性能时厂商拒绝噪声低风扇）与厂商默认曲线只读展示；曲线编辑因上述厂商缺陷不接管。
 
+## 光条
+
+「光条」是厂商契约里的 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`。取证对在位二进制重跑，IL 落 `staging/p57-all.il`、`staging/p57-lb-uwled.il`、`staging/p57-nss-lb.il`、`staging/p57-features.il`，动态结果落 `staging/p57-lightbar-probe.txt`。
+
+- **四个主端点操作全部可达，且是真实 EC 写入。** `WCFUniwillService.SetLightbarProfile` → `UWManager.SetLightbarProfile` → `UWLedLightBar.SetCurrentProfile`：存进程内静态字段 → `_2gvdIurmAgxQHCl5ekflCoJaYSK` 写注册表（10 次 `URegistry.RegistryValueWrite`）→ `_eA0p9GKppcfaqkqfbUukji6ilWG` 写 EC。`GetCurrentLightbarProfile` 直接返回该静态字段。EC 层是 `LightingModel.RGBLightbar_EC.ApplySetting(bAC, RGBLB_SETTING, breathing)` 与 `ApplyOnOff(bAC, bOn)`，经 `ACPICtrl.Read/Write` 操作 1864(0x748)/2018(0x7E2)/2020(0x7E4) 等端口，`R_level` 等档位乘 2 后落字节。与风扇曲线的恒 null 表缺陷不同，这条路径没有不可达分支。
+- **profile 回调零调用点。** `UWManager::CurrentLightbarProfileNotification` 在全程序集只有定义没有调用，`UWLedLightBar/ProfileChangedHandler` 也没有 add/remove 入口。真机探针连续 12 次写入期间该回调计数为 0，动态证实静态结论。颜色、效果与呼吸只能主动回读。
+- **空闲定时器回调可达。** `UWManager.Init` 把 `UWLedLightBar.IdleTimerChangedEvent` 接到 `LightBarLedIdleTimerNotification`，再转发 WCF `LightBarIdleTimerNotification(Ac,Dc)`。真机写入 `SetLightBarIdleTimerValue(5,false)` 后约 123 ms 收到回调，值为 `ac=0 dc=5`。
+- **注册表与厂商默认值。** `HKLM\SOFTWARE\Uniwill\RGBLightbar` 有 `Effect_AC`/`R_AC`/`G_AC`/`B_AC`、`Effect_DC`/`R_DC`/`G_DC`/`B_DC`、`BreathingEnable`、`Timer_AC`、`Timer_DC`（11 值 = 9 profile + 2 timer，与 IL 的 10 写 / 11 读吻合）。本机取证前为全 0、`BreathingEnable=0`、`Timer_AC=0`、`Timer_DC=30`，与 NSS `.cctor` 的 `AC_DEFAULT=0`、`DC_DEFAULT=30` 逐项一致，说明停在厂商默认。`HKLM\SYSTEM\CurrentControlSet\Services\UniwillService\SOFTWARE\Uniwill\HidLightbar` 是另一套指示器配置（Audio/BatteryChargeState/CpuFrequency/Rainbow/Solid/VoiceAssistant），本机走的是 `RGBLightbar` + EC，Core 不触碰该子树。
+- **档位是 0–100，服务不夹取。** NSS `MobileLightbarSettingsMgr` 的 `RgbMin=0`、`RgbMax=100`；`GetByte(level)=(byte)(level/100.0*255)`、`ReturnInt(b)=b*100/255`，所以厂商 UI 的 hex 往返本身有损。真机依次写 `100|0|0`、`100|100|100`、`127|0|0`、`255|0|0`，注册表与回读都原样保存（`R_AC=127`、`R_AC=255`），服务不做范围校验；EC 侧乘 2 后 `conv.u1` 会截断，因此 Core 按厂商声明面把上限固定在 100。写→回读时延 send 0–22 ms、read 0–4 ms，无需 settle，`ApplyGapMs` 为 0。
+- **熄灭就是全 0。** NSS `isEnabled(Color)=Color!=Black`、`DetermineEnabledStatus` 由两侧颜色派生 `acEnabled`/`dcEnabled`/`lightbarEnabled`，`DisableAc`/`DisableDc`/`DisableLightbar` 就是把对应侧 R/G/B 置 0 后 `SetLightbarProfile`。主端点没有光条开关操作；`SwitchLightBarLED(bool)` 与 `QueryLightBarLedIdleTimer()` 只在 `IUniwillConsoleService`，该端点的客户端是服务自己拉起的 `UniwillConsole.exe`（本机已改名为 `1UniwillConsole.bak`，端点无客户端），Core 不连。真机写 `0|0|0` 后回读与注册表都为 0。
+- **两侧独立，未写侧不被改动。** 真机写 DC `0|0|100` 后 AC 侧保持 `0|100|0`；写呼吸不动两侧颜色。`SetCurrentProfile` 不判空即持久化并解引用两侧，任一侧 setting 为 null 会让厂商服务 NullReferenceException，因此 Core 读改写前强制校验两侧非 null，失败抛 `LightbarProfileNotFoundException`。
+- **彩虹：服务接受但厂商不声明该能力。** `UWManager.GetSupportedFeatures` 的 `set_Type` 常量序列是 3,4,6,8,9,10,11,12,13,14,17,22，只含 `LightbarSingleColor`(4)，不含 `LightbarMultiColor`(5) 与 `ChassisLed`(1)，且是硬编码而非按设备探测。NSS 的 `CreateDefaultProfile` 却把 AC 默认设为 Rainbow + 100/100/100。真机写 `Effect=Rainbow` 后注册表 `Effect_AC=1`、回读 `Rainbow`，服务不拒绝。Core 只接管单色：被写侧 `Effect` 固定 `Monocolor`，未写侧原样保留，彩虹不在 UI 暴露。
+- **NSS 光条页没有「重启回开」缺陷。** `MobileLightbarSettingsMgr` 构造函数只调 `LoadCustomDefaults`/`LoadClientDefaults`，后者仅在内存建默认 profile；`SetLightbarProfile` 的调用点都在用户动作里（`ChooseNewColor`/`DisableLightbar`/`SendProfileToSDK`）。与键盘 `KeyboardProfileManager` 构造即 `ApplyProfile` 的路径不同。NSS 的还原记忆 `_previousProfile` 也只存在进程内，存档色全 0 时用白色 100/100/100 兜底。
+- **空闲定时器的厂商上限是 5 小时。** NSS `.cctor` 的 `IDLE_MAX_INT = TimeSpan.FromHours(5).TotalSeconds = 18000`，`SecondsToTimerString` 把 0 显示为 Off。Core 的光条定时器范围取 `0`–`18000`，比键盘的 `0`–`86400` 窄。真机写 5 秒后在 9 秒观察窗内 profile 与注册表都不变（厂商只关 EC，不改 profile），写 0 后回读为 0。
+- **补丁规格无需改动。** `LightBarIdleTimerNotification` 与 `CurrentLightbarProfileNotification` 两个转发点都在 19 个 `IUniwillServiceCallback` 站点内，已被 29 点规格按接口匹配覆盖。
+- **还原证明。** 探针末步把 profile 与两个定时器写回基线，回读与注册表逐值相等（`restore MATCH`），`UniwillService` PID 全程 12940 不变，观察窗内无新增涉及 `NUCFix`/`UniwillService` 的事件。
+
+## 屏显与显示色彩
+
+实测记录在 `staging/p58-recon.txt`（探针 `staging/P58Probe.exe`，逐项还原，服务 PID 全程不变）。
+
+**屏显。** `EnableOnScreenDisplay(bool)` 置静态标志并写 `HKLM\SOFTWARE\Uniwill\OSD\Enable`（装箱 Boolean + `RegistryValueKind.DWord`，实测确实落盘为 1/0），所以注册表是唯一回读源。同一标志门控 `OsdCodeReportHandler`：开启态写 FnKey 收到 1 条 `OsdNotification`，关闭态同样操作收到 0 条；WCF 写键锁也触发屏显事件，不只是物理热键。服务端 `UWOSD::Osd_Event` 全是 EC 码分派（读 ACPI → 执行动作 → 上报），没有任何渲染代码——渲染原本是 NSS 的事。
+
+status 的极性按类型不同，不能统一取反：`WindowsKeyLock`(6) 的 vendor status 是启用标志（真机写锁定上报 0、写解锁上报 1，事件时刻同步），渲染按反向文案（0→已锁定）；`FnLock`(3) 反向（未锁定=1，与 `SyncFnKeyLockStatus` 的 `state?0:1` 一致）、`CapsLock`(5) 反向（开=0）；`TouchpadOn`(2) 与 `DisableTouchpadToggle`(10) 由 `SyncTouchPadStatus`/`SyncDisableTouchpadToggleStatus` 的 `state?1:0` 确定为同向；`AirplaneMode`(1) 的 status 是 `SwitchAirplane()` 结果，`PerformanceMode`(0) 的 status 是 `SwitchNextProfileIndex()` 即 `ProfileIndex`，`RGBKeyboardBrightness`(9) 的 status 是 `FnCycleLight()` 返回元组的 `Item2`。`RGBKeyboardBrightness`(9) 的 status 是三档亮度索引（实测循环 1→2→0，对应 0/50/100%）；`MicrophoneMute`(8) 实测 0/1 切换且 **status0=静音开**（观察窗对照系统声音设置监听定标），渲染已接入；`CapsLock`(5) 的 vendor status 实测不可靠（四次切换全 0），渲染改取系统 `GetKeyState(VK_CAPITAL)` 真实状态，vendor 事件只作触发；`PerformanceMode`(0) 的路径是 `Osd_Event` → `SwitchNextProfileIndex()` → 上报 (0, ProfileIndex)，Whisper 开启时该函数先 `SetWhisperModeType(0,false)` 再返回保留的 `Current_index`（即第一次按键回到打开覆盖前的档位），benchmark 走独立 EC 码 `OSD_ToggleBenchmarkMode`；`PowerAdapter`(7) 全程序无上报点（上报 helper 16 个调用点无 type 7），插拔电源在本机不产生事件，属厂商无实现；电源吐司改由屏显进程自研检测（`WM_POWERBROADCAST`/`PBT_APMPOWERSTATUSCHANGE` + `GetSystemPowerStatus`，仅 keyOsd 开启时常驻，与其余吐司同生命周期与全屏抑制）；`NumPad`(4) 本机 BIOS 关闭小键盘（87 键经 NumLock 改键实现），用户决定延后。
+
+**显示色彩。** 5 个已保存模式各写一组范围内值，`GetSavedDisplayModes` 与注册表 `Display\DisplayColor\Color<Index>` 全部逐值相等：厂商 clamp 对范围内值无投影，`Contrast` 的 float→DWord 无精度损失，未写模式不受影响。回调的 `Current` 标志正确（写活动模式为 true，其余为 false），所以编辑保存模式的回读用 `GetSavedDisplayModes` 而不是回调。`RecoverDisplayMode` 对 5 个模式都回到出厂值。`EnableDisplayModeManagement` 后注册表 `ModeEnable` 跟随写入，`GetSavedDisplayModes` 不受影响。色温厂商不夹取（3000–12000 全部原样保存），滑条范围因此是产品决定。编辑 Reading/Custom 后厂商新建了 `Color3`/`Color4` 子键，值等于出厂默认，属首次写入的正常行为。
+
+注册表值名是 `Temperature` 而不是 `ColorTemp`；`Display\DisplayColor` 还有 `ModeEnable` 与 `ModeIndex`。数据面全通，但物理生效链断在被改名的 `UniwillConsole.exe` 上：apply 链最终调 `ConsoleDisplayApplyColorNotification` → console 端点回调，而服务自带的 `DisplayModel.DisplayColorSetting::Apply`（gamma ramp）全程序集零调用点，是死代码。已接管的 `displayMode` 在本机同样是纯数据面。另外 `EnableDisplay(bool)` 忽略入参、无条件调 `OffDisplay()`，语义是关屏而不是开关显示管理，不暴露；`RecoverDisplayMode` 对不存在的索引不判空直接解引用，必然 NullReferenceException，写入口必须先校验索引。
+
+**观察窗（需人工确认）。** `staging/ConsoleObserveProbe.exe`（由 `staging/build-consoleobserve.cmd` 编译，复用 `src/Shared/ConsoleComponent.cs` 的落位知识与哈希守卫）在提权的交互会话里把组件改回原名并拉起一次，留出 `--hold <秒>`（默认 90，可 5–1800）供人工确认内置屏的亮度/对比度/色温/RGB 是否真的变化、外接屏是否受影响、是否与 Windows 色彩管理冲突；随后按映像路径结束进程、改名回屏蔽态。全程记录两名各自的 SHA-256 与 `fsutil hardlink list`，并断言厂商服务 PID 不变、结束回到屏蔽态且字节仍是原厂。探针不连厂商 WCF 端点（Core 是唯一客户端），观察期间的色彩编辑另用 UI 或 CoreCli。`MicrophoneMute`/`NumPad`/`PowerAdapter`/`RGBKeyboardBrightness` 的 status 极性同样需要物理热键观察窗。
+
+**观察窗实测。** 组件启用并拉起后，内置屏与外接屏都会随色彩编辑变色——厂商 gamma ramp 作用于所有输出，不是只作用于内置屏，且与 Windows 色彩管理冲突：内置屏在厂商色调下呈现明显偏红、两屏对比度同时加深，在 Windows 设置里切换一次内屏色彩配置文件后该内屏偏红才消失；还原厂商色彩后内屏仍残留偏色，同样要在 Windows 设置里再切一次配置文件才恢复。厂商没有任何一个模式是不调整色彩的，默认模式也加了一层颜色变换。结论：Windows 有色彩管理文件时 Uniwill 色彩管理不应参与，默认屏蔽（`vendorConsole=false`）是保持色准的正确方式。显示页的组件开关与进程态跟随外部改名与会话切换拉起：Core 工作线程每 5 秒重读 `vendorConsole`，p3 以「在 Core 背后改名、仅 watch 帧跟随」作回归断言。OSD 观察窗（`staging/observe-osd.ps1`）无人值守跑完机械面并自行还原基线：UI `--set-once` 开启、UIA 点击关闭，自启键与进程随开关增删并清零；写键锁触发吐司后前景窗口不变、窗口带 topmost ex-style、4 秒内自动隐藏、FnLock 写回原值，吐司屏幕区域截图在 `staging/observe-osd-toast.png`。极性链端到端自洽：锁定写→status=0→吐司「Fn 键已锁定」，与取证解锁→status=1→「Fn 键已解锁」互反。屏蔽态下每轮门重启厂商服务后都无 console 进程出现，即服务下次拉起因启用名不存在而失败；启用态的拉起要等会话切换。屏幕观感与各热键吐司已在复测窗人工确认。
+
 ## 现存偏离基线的改动
 
-`System32\UniwillService\` 下的 `UniwillConsole.exe` 已不在原位，同目录存在 `1UniwillConsole.bak`，其 SHA-256 与 DriverStore 中的 `UniwillConsole.exe` 一致，链接计数仍为 2——即该文件只是被改名，数据仍是原厂字节。
+`System32\UniwillService\` 下的 `UniwillConsole.exe` 已不在原位，同目录存在 `1UniwillConsole.bak`，其 SHA-256 与 DriverStore 中的 `UniwillConsole.exe` 一致；经基线还原重建目录项后链接计数为 1（与 DriverStore 副本是两份独立文件），字节仍是原厂。硬链接不变量约束的是「绝不原地写」，不是「始终保持双链接」。
 
 改名是刻意为之，不是故障：NUC 默认的色彩管理是错的，把 `UniwillConsole.exe` 改名后它无法启动，屏幕色彩交由 Windows 自身的色彩管理处理。长期保持该状态不影响 UniwillService 与控制台运行，也没有产生额外报错。
 
 对后续工作的含义：
 
-- 这是当前环境的既定状态，T0 快照按现状记录，`1UniwillConsole.bak` 不作为异常上报，也不需要「修复」。
-- 还原时不能假设文件名与 INF 的 copy 列表一致，必须按 manifest 逐项比对；还原到这个状态是正确行为。
-- 新控制台阶段有两条可选路径：反编译 `UniwillConsole` 找到关闭其色彩管理的位置，或继续沿用改名方式让它不启动、完全忽略该组件。两条都能用，届时按实际验证结果取舍，现在不做决定。
+- 基线仍以屏蔽态记录：T0 快照按现状记录 `1UniwillConsole.bak`，不作为异常上报。`vendorConsole` 写项把这一对名字变成用户可切换的开关（显示设置页「厂商色彩组件」），默认屏蔽；`verify` 对启用态豁免、`restore` 归一回屏蔽名，所以任意开关态下卸载/回滚都能通过基线校验。
+- 还原时不能假设文件名与 INF 的 copy 列表一致，必须按 manifest 逐项比对；还原到屏蔽态是正确行为。
+- 取舍已定：沿用改名方式控制该组件是否启动，不反编译、不改厂商二进制。启用只改名，进程由厂商服务在下次启动或会话切换时拉起；屏蔽改名后按映像路径结束进程。
 
 `UniwillService.exe` 当前与 DriverStore 副本是两份独立文件：两边链接计数均为 1，字节都是原厂哈希；baseline 的 Hardlinks 只记录仍为双链接的文件。硬链接不变量约束的是「绝不原地写」，不是「始终保持双链接」。
 
@@ -283,6 +316,10 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 | 驱动包导出 | 未执行 | `pnputil /export-driver` 需要提权，随快照工具一并实现 |
 | 回调线程归属 | 完成 | 19 个转发点均由 IntelSDK 事件驱动，落在线程池/定时器线程，不在 WCF 调度线程 |
 | 网络暴露面验证 | 未执行 | 确认 58594 是否对外可达 |
+| 厂商色彩组件物理生效 | 完成 | 两屏都随编辑变色已人工确认；与 Windows 色彩管理冲突已确认：厂商色调导致内屏偏红、两屏对比度加深，切换 Windows 色彩配置文件后内屏恢复；还原后内屏仍需再切一次配置文件才完全恢复。默认模式也做颜色变换，屏蔽态是保持色准的正确方式 |
+| 物理热键极性 | 部分完成 | 亮度三档/触摸板/键锁/麦克风（status0=静音开）已实测接入；性能键三档与 Whisper 首按保留档已实测；`PowerAdapter` 厂商无上报点改自研检测、`NumPad` BIOS 关闭，不再列待测 |
+| Win 键物理屏蔽 | 完成 | 根因是语义反转：vendor `EnableWinKey(State)` 的 State 是启用标志（true＝Win 键可用），与 `keyWinLock` 锁定语义相反；Core 已在写入/回读/缓存边界取反，真机两段验证锁定态 Win/Win+D 无反应、解锁态可用。厂商 `WindowsKeyLock` 屏显 status 即该启用标志（锁定 0/解锁 1），吐司按反向文案渲染。基线键锁态：Win 键开启（`keyWinLock=false`）、Fn 锁开启（`keyFnLock=true`） |
+| 屏显外观 | 完成 | 不抢焦点、topmost ex-style、4 秒内自动隐藏、FnLock 还原原值已机器断言；面板减半 180×38（字号不变、状态变化重弹）、亮度三档百分比、Caps 系统态、麦克风方向（status0=静音开）、电源插拔自研吐司、Win 键锁定/解锁文案经复测窗人工确认；全屏抑制真机 A/B 通过（F11 全屏下默认不画，开关置 1 后正常显示）。Win 键物理屏蔽两段验证通过（锁定态按 Win 无反应、解锁态可用）；截图 `staging/observe-osd-toast.png` |
 
 ## 对后续阶段的影响
 

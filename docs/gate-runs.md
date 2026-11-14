@@ -32,3 +32,27 @@
 | P5.6 | p4 | ece2f02 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.6 -Gate p4 |
 | P5.6 | p2 | ece2f02 | RESULT: PASS | 40 | 0 | - | tools/gate/launch.ps1 -Phase P5.6 -Gate p2 |
 | P5.6 | e2e | ece2f02 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.6 -Gate e2e |
+| P5.7 | p3 | d0460f1 | RESULT: FAIL (3) | 98 | 3 | ui lighting page: requested=00FF00 selected=00FF00 expected=00FF00 rows=13; lighting page did not open: page=lighting group=lighting rows=13; could not invoke the fan tile | tools/gate/launch.ps1 -Phase P5.7 -Gate p3 |
+| P5.7 | p3 | d0460f1 | RESULT: PASS | 104 | 0 | - | tools/gate/launch.ps1 -Phase P5.7 -Gate p3 |
+| P5.7 | p3 | d0460f1 | RESULT: PASS | 105 | 0 | - | tools/gate/launch.ps1 -Phase P5.7 -Gate p3 |
+| P5.7 | p4 | d0460f1 | RESULT: PASS | 73 | 0 | - | tools/gate/launch.ps1 -Phase P5.7 -Gate p4 |
+| P5.7 | p2 | d0460f1 | RESULT: PASS | 40 | 0 | - | tools/gate/launch.ps1 -Phase P5.7 -Gate p2 |
+| P5.7 | e2e | d0460f1 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.7 -Gate e2e |
+| P5.8 | p3 | d0460f1 | RESULT: PASS | 112 | 0 | - | tools/gate/launch.ps1 -Phase P5.8 -Gate p3 |
+| P5.8 | p3 | d0460f1 | RESULT: PASS | 113 | 0 | - | tools/gate/launch.ps1 -Phase P5.8 -Gate p3 |
+| P5.9 | p3 | d0460f1 | RESULT: PASS | 118 | 0 | - | tools/gate/launch.ps1 -Phase P5.9 -Gate p3 |
+| P5.9 | p4 | d0460f1 | RESULT: PASS | 82 | 0 | - | tools/gate/launch.ps1 -Phase P5.9 -Gate p4 |
+| P5.10 | p3 | d0460f1 | RESULT: FAIL (1) | 33 | 1 | exception: editing Reading disturbed Video | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p3 | d0460f1 | RESULT: FAIL (1) | 39 | 1 | exception: set displayModeConfig=NoSuchMode/40/55/60/6000/120/130/140 expected error display mode not found but got {... | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p3 | d0460f1 | RESULT: FAIL (1) | 39 | 1 | exception: set displayModeConfig=NoSuchMode/40/55/60/6000/120/130/140 expected error invalid value but got {"ok":fals... | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p3 | d0460f1 | RESULT: PASS | 127 | 0 | - | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p3 | d0460f1 | RESULT: PASS | 128 | 0 | - | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p3 | d0460f1 | RESULT: PASS | 129 | 0 | - | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.10 | p4 | d0460f1 | RESULT: FAIL (3) | 21 | 3 | native startup install returned 1; full install failed: exit 1; exception: full install failed | tools/gate/launch.ps1 -Phase P5.10 -Gate p4 |
+| P5.10 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.10 -Gate p4 |
+| P5.10 | p3 | d0460f1 | RESULT: PASS | 129 | 0 | - | tools/gate/launch.ps1 -Phase P5.10 -Gate p3 |
+| P5.9 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.9 -Gate p4 |
+| P5.11 | p3 | d0460f1 | RESULT: PASS | 131 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p3 |
+| P5.11 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p4 |
+| P5.11 | p3 | d0460f1 | RESULT: PASS | 131 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p3 |
+| P5.11 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p4 |

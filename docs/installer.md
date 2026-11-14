@@ -6,15 +6,15 @@ P4 安装器是独立 C# 控制台，负责把当前控制台从仓库构建产�
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
+| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
 | `%ProgramData%\NUCFix\installer-state.json` | 版本 1 安装状态：当前阶段与已达的最远安装阶段（`Stage`/`MaxStage`）、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
 | `%ProgramData%\NUCFix\backups\install-<UTC>` | 安装时生成的 T0 快照（`manifest.json`、files、registry、drivers） |
 | `%ProgramData%\NUCFix\logs` | Core 与 installer 日志；卸载保留 |
 | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
 
-安装器不把自身复制进安装目录；卸载使用同一份安装器包。UI 不设登录自启，Core 由 SCM 自动启动；用户从开始菜单打开 UI。
+安装器不把自身复制进安装目录；卸载使用同一份安装器包。UI 不设登录自启，Core 由 SCM 自动启动；用户从开始菜单打开 UI。`NUCFix.Osd.exe` 是**功能条件自启**而不是登录自启：只有屏显提示（`keyOsd`）开启时才由 UI 写 `HKCU\...\Run\NUCFixOsd` 并拉起，关闭时由 UI 删值并结束进程；安装器只负责卸载/回滚时清理这条值与进程。
 
-安装器输出目录同时作为默认载荷目录：构建把 Core、Contracts、UI、默认值、Patcher、Mono.Cecil 与 `uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`。`--payload` 可指向另一份同布局目录。
+安装器输出目录同时作为默认载荷目录：构建把 Core、Contracts、UI、Osd、默认值、Patcher、Mono.Cecil 与 `uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`。`--payload` 可指向另一份同布局目录。
 
 ## 服务与启动项
 
@@ -24,7 +24,7 @@ NSS 有两条自启链，安装器同时检测：
 - 旁加载守卫链：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NssStartupGuard`。安装时记录该值类型/数据与 `StartupApproved\Run` 二进制值，然后删除 Run 值；不修改守卫程序本身。卸载按原值类型、数据和 Approved 字节恢复；原值不存在时保持不存在。
 - 原 NSS 启动任务：包清单声明 `windows.startupTask`，TaskId 为 `NucSoftwareStudioStartupTask`，执行 `NssOnStartupLauncher`。用户状态在 `HKCU\Software\Classes\Local Settings\...\AppModel\SystemAppData\<包族名>\NucSoftwareStudioStartupTask\State`：0/1/3 为禁用，2/4 为启用。安装器检测包是否安装、任务键是否存在及状态；已启用（2）时写为 1，状态缺失时创建禁用状态，启用但被策略锁定（4）时拒绝安装；卸载恢复原 State 值和键存在性。本机是守卫链 + 原任务 `State=1` 的例外状态，其他设备通常没有守卫链、原任务为启用。
 
-`detect` 命令只读输出两条链的当前状态，安装预检也会记录 `nssRun` 与 `nssTask`。安装时停止旧控制台 `NucSoftwareStudio`、旧守卫进程与新 UI/Core，只操作这些白名单进程和 `UniwillService`。
+`detect` 命令只读输出两条链的当前状态，安装预检也会记录 `nssRun` 与 `nssTask`。安装时停止旧控制台 `NucSoftwareStudio`、旧守卫进程与新 UI/Osd/Core，只操作这些白名单进程和 `UniwillService`。卸载与回滚在 `startup` 阶段额外删除 `NUCFixOsd` Run 值（这是本项目自己新增的值，没有原值可恢复，删掉即归零），删除后仍在位则报错。p4 在卸载前预置该值与一个屏显进程（`--pipe` 指向不存在的管道，使其停在重连退避里而不是收到 `enabled=false` 自行退出），断言卸载后值与进程都清零。
 
 ## 流程
 
@@ -84,10 +84,10 @@ NUCFix.Installer.exe selftest
 - 不做 MSI/MSIX 打包、代码签名、自动更新或静默升级；安装器包需保留到卸载。
 - 不改驱动存储、不重装驱动、不修改 `UniwillService` 的失败恢复策略。
 - 卸载只恢复 T0 记录的 NSS 启动链（守卫 Run/Approved 与原生任务 State）；安装期间由其他程序新增的 Run 值不在处理范围内。
-- 受管 `.bak` 是 T1 降级源：与目标同目录、字节等于补丁规格的原厂哈希，只读不写；`verify` 与 `restore --prune` 按「基名 + 原厂哈希」识别并豁免，卸载成功或降级消费后清理。`1UniwillConsole.bak` 是 T0 内的既有文件，不参与该约定。
+- 受管 `.bak` 是 T1 降级源：与目标同目录、字节等于补丁规格的原厂哈希，只读不写；`verify` 与 `restore --prune` 按「基名 + 原厂哈希」识别并豁免，卸载成功或降级消费后清理。`1UniwillConsole.bak` 是 T0 内的既有文件，不参与该约定；它与 `UniwillConsole.exe` 构成**受管改名对**（厂商色彩组件的屏蔽/启用态，由 Core 的 `vendorConsole` 写项切换）：`verify` 在清单记录的屏蔽名缺失但启用名在位且 size+hash 相符时报 `console   : enabled` 且不计 drift，`ReportExtraFiles` 对同一对豁免；`restore` 还原后若启用名仍在位且字节等于原厂哈希，就删除启用名、归一到清单记录的屏蔽名并报 `console   : normalized`（dry-run 报 `would normalize`），字节不符则保留并交 `verify` 报偏差；`restore --prune` 把启用名识别为已知替代名并保留。这是卸载与回滚能在任意开关态下通过 `verify` 的关键——安装器在 `verify` 非 0 时直接抛异常。改名对只替换目录项名，绝不原地写字节，也不碰 DriverStore 副本。
 - NSS 主程序的二进制不在备份范围内：`AppUp.IntelNUCSoftwareStudio` 是 WindowsApps MSIX 包，包目录 ACL 受限，安装器不复制、不修改包内文件。「一键备份」的实义是驱动侧文件与服务注册表完整、NSS 身份与启动链可查；NSS 是否安装不影响驱动侧还原，没有 NSS 就是没有，不作异常上报，也不承诺恢复它。
-- 基线的启动项范围由 `Patcher` 的 `StartupScope.IsTrackedName` 单点决定：只跟踪值名命中 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启值；`SnapshotCommand` 写清单、`VerifyCommand` 比现状、`.reg` 导出过滤三处共用这一个判定。安装器若开始管理别的 Run 值名，必须在同一次改动里扩这个名单——否则快照、校验与还原会一致地看不见它，回滚也无从恢复该值。名单之外的第三方自启项既不进基线，也不会被 `restore` 写入或删除。
+- 基线的启动项范围由 `Patcher` 的 `StartupScope.IsTrackedName` 单点决定：只跟踪值名命中 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启值；`SnapshotCommand` 写清单、`VerifyCommand` 比现状、`.reg` 导出过滤三处共用这一个判定。安装器若开始管理别的 Run 值名，必须在同一次改动里扩这个名单——否则快照、校验与还原会一致地看不见它，回滚也无从恢复该值。名单之外的第三方自启项既不进基线，也不会被 `restore` 写入或删除。`NUCFixOsd` 刻意留在这个名单之外：它是本项目自己的功能条件自启，随用户开关增删，若纳入基线会让 `verify` 在每次开关屏显时报 drift；它由安装器的卸载/回滚单独删除，不经快照与还原。
 - `patcher verify` 不比对 `registry/*.reg` 的内容，这些导出只服务于 `restore`；因此 `HKLM\SOFTWARE\Uniwill` 下随使用与调参变化的值（`Mode`、性能档 `CpuMode_AC`/`CpuMode_DC`、`WhisperMode`、`Custom_ChargeLimit` 等）会被冻进基线，并在每次 `restore` 时整体写回采集当时的值。
 - 补丁规格的 `CatchTypes` 必须与生成器支持的集合逐项同序相等（`WebSocketException`、`CommunicationException`、`TimeoutException`、`ObjectDisposedException`），否则 `patcher patch` 拒绝（退出 2），不产生输出文件；生成器不按规格改写 catch 集合。换厂商版本需要不同集合时，必须同时改生成器与规格。
 - 回滚只在已经动过厂商侧之后才比对基线：`snapshot` 及更早的阶段直接跳过 `patcher verify`。否则一个读不出的 T0 会让回滚必然失败，状态文件留存后预检永久拒绝安装。
-- UI 不设自启；Core 服务是开机后台入口。
+- UI 不设登录自启；Core 服务是开机后台入口。屏显进程是功能条件自启，只在 `keyOsd` 开启时存在，由 UI 增删 `NUCFixOsd` 值并管理进程，安装器只在卸载/回滚时清理。
