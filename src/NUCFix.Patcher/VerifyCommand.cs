@@ -95,6 +95,19 @@ internal static class VerifyCommand
 
             if (!File.Exists(entry.Path))
             {
+                if (ConsoleComponent.IsRenamePair(entry.Path) && ConsoleComponent.EnabledPresent)
+                {
+                    FileInfo enabled = new FileInfo(ConsoleComponent.EnabledPath);
+                    if (enabled.Length == entry.Size && string.Equals(Native.Sha256(ConsoleComponent.EnabledPath),
+                        entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 受管改名对：启用名在位且字节仍是原厂，说明用户选了启用，不是偏差。
+                        // 登记进 known，ReportExtraFiles 才不会把启用名当垃圾报。
+                        known[ConsoleComponent.EnabledPath] = entry.Sha256;
+                        Console.WriteLine("console   : enabled");
+                        continue;
+                    }
+                }
                 Console.WriteLine("missing   : " + entry.Path);
                 drift++;
                 continue;

@@ -607,7 +607,44 @@ internal static class RestoreCommand
                 Console.WriteLine("failed    : " + entry.Path + " " + ex.GetType().Name + " " + ex.Message);
             }
         }
+        restored += NormalizeConsole(m, dryRun);
         return restored;
+    }
+
+    /// 改名对归一：清单记录的是屏蔽名，启用名只是它的受管替代名。卸载与回滚可能在
+    /// 任意开关态下发生，归一到基线名之后 verify 才能回 match。
+    private static int NormalizeConsole(Manifest m, bool dryRun)
+    {
+        FileEntry entry = null;
+        foreach (FileEntry candidate in m.Files)
+        {
+            if (ConsoleComponent.IsRenamePair(candidate.Path))
+            {
+                entry = candidate;
+                break;
+            }
+        }
+        if (entry == null || !ConsoleComponent.EnabledPresent) return 0;
+        // 不是原厂字节就不删：那可能是唯一降级源，交 verify 报偏差更安全。
+        if (!ConsoleComponent.IsOriginal(ConsoleComponent.EnabledPath)) return 0;
+
+        if (dryRun)
+        {
+            Console.WriteLine("would normalize: " + ConsoleComponent.EnabledPath);
+            return 1;
+        }
+
+        try
+        {
+            File.Delete(ConsoleComponent.EnabledPath);
+            Console.WriteLine("console   : normalized " + entry.Path);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("failed    : " + ConsoleComponent.EnabledPath + " " + ex.GetType().Name + " " + ex.Message);
+            return 0;
+        }
     }
 
     private static void ReplaceEntry(string backup, string target)
@@ -711,6 +748,13 @@ internal static class RestoreCommand
                 if (IsManagedBackup(file, known))
                 {
                     Console.WriteLine("prune --  : kept managed .bak " + file);
+                    continue;
+                }
+
+                if (string.Equals(file, ConsoleComponent.EnabledPath, StringComparison.OrdinalIgnoreCase) &&
+                    ConsoleComponent.IsOriginal(file))
+                {
+                    Console.WriteLine("prune --  : kept console enabled name " + file);
                     continue;
                 }
 

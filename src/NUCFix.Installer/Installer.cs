@@ -35,7 +35,7 @@ namespace NUCFix.Installer
 
         private static readonly string[] PayloadFiles =
         {
-            "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe",
+            "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe", "NUCFix.Osd.exe",
             "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll"
         };
 
@@ -201,6 +201,7 @@ namespace NUCFix.Installer
                 DeleteInstallDirectory(state.InstallDir);
                 Shortcut.Delete(state.ShortcutPath);
                 RegistryStartup.Restore(BuildStartupBackup(state));
+                OsdStartup.Remove();
                 NssTaskBackup task = BuildNssTaskBackup(state);
                 NssStartupTask.Restore(task);
                 if (!NssStartupTask.Matches(task))
@@ -319,6 +320,7 @@ namespace NUCFix.Installer
         private static void StopNewProcesses()
         {
             ProcessControl.StopByName("NUCFix.Ui", 5000);
+            ProcessControl.StopByName("NUCFix.Osd", 5000);
             ProcessControl.StopByName("NUCFix.Core", 5000);
         }
 
@@ -636,6 +638,7 @@ namespace NUCFix.Installer
                 if (Reached(failedStage, "startup"))
                 {
                     RegistryStartup.Restore(BuildStartupBackup(state));
+                    OsdStartup.Remove();
                     NssTaskBackup task = BuildNssTaskBackup(state);
                     NssStartupTask.Restore(task);
                     if (!NssStartupTask.Matches(task))

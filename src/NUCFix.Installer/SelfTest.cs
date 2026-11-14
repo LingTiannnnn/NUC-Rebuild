@@ -20,6 +20,7 @@ namespace NUCFix.Installer
             NssTaskDetectionLogic();
             RollbackStageOrder();
             PlacementLogic();
+            ConsoleRenamePair();
             NssPackageMessages();
             PayloadPresence();
 
@@ -300,6 +301,35 @@ namespace NUCFix.Installer
             }
         }
 
+        // restore 归一与 prune 保留都只认这一对名字加原厂哈希；真正的改名/删除由 p4 在
+        // 启用态下跑完整卸载与回滚覆盖，自检不碰 System32。
+        private static void ConsoleRenamePair()
+        {
+            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath),
+                "console: the baseline blocked path is the managed rename pair");
+            Check(!ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath) &&
+                !ConsoleComponent.IsRenamePair(Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")) &&
+                !ConsoleComponent.IsRenamePair(Path.Combine(Path.GetTempPath(), ConsoleComponent.BlockedName)),
+                "console: the enabled name and lookalike paths are not the pair");
+
+            string directory = Path.Combine(Path.GetTempPath(), "NUCFix.SelfTest." + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string foreign = Path.Combine(directory, ConsoleComponent.EnabledName);
+                File.WriteAllBytes(foreign, new byte[] { 9, 8, 7 });
+                Check(!ConsoleComponent.IsOriginal(foreign),
+                    "console: foreign bytes never pass the hash guard, so normalize and prune keep them");
+                Check(!ConsoleComponent.IsOriginal(Path.Combine(directory, "absent.exe")),
+                    "console: a missing enabled name needs no normalization");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); }
+                catch { }
+            }
+        }
+
         private static void NssPackageMessages()
         {
             NssPackageInfo missing = new NssPackageInfo();
@@ -328,7 +358,7 @@ namespace NUCFix.Installer
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             string[] files =
             {
-                "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe",
+                "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe", "NUCFix.Osd.exe",
                 "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll",
                 "uniwillservice-1.0.3.11.json"
             };
