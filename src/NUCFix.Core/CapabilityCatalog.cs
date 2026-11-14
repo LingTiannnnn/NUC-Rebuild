@@ -7,8 +7,8 @@ namespace NUCFix.Core
         public static readonly string[] TakenOverItems = new string[]
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "fanPower", "keyboardLed", "keyWinLock", "keyFnLock", "displayMode",
-            "batteryMode", "batteryChargeLimit"
+            "profileConfig", "fanPower", "keyboardLed", "lightbarSingleColor", "keyWinLock", "keyFnLock",
+            "keyOsd", "displayMode", "displaySettings", "vendorConsole", "batteryMode", "batteryChargeLimit"
         };
 
         public static Dictionary<string, object> Build()
@@ -37,7 +37,7 @@ namespace NUCFix.Core
                 Item("keyboardLed", "KeyboardLedIndividualKeyControl", true),
                 Item("keyboardLedSingleColor", "KeyboardLedSingleColor", false),
                 Item("keyboardLedIndividualKeyControl", "KeyboardLedIndividualKeyControl", false),
-                Item("lightbarSingleColor", "LightbarSingleColor", false),
+                Item("lightbarSingleColor", "LightbarSingleColor", true),
                 Item("lightbarMultiColor", "LightbarMultiColor", false),
                 Item("chassisLed", "ChassisLed", false)
             }));
@@ -46,21 +46,23 @@ namespace NUCFix.Core
             {
                 Item("keyWinLock", "KeyWinLock", true),
                 Item("keyFnLock", "KeyFnLock", true),
-                Item("keyNumPad", "KeyNumPad", false),
-                Item("keyOSD", "KeyOSD", false)
+                Item("keyOsd", "KeyOSD", true)
             }));
 
             groups.Add(Group("display", new object[]
             {
                 Item("displayMode", "DisplaySettings", true),
-                Item("displaySettings", "DisplaySettings", false)
+                Item("displaySettings", "DisplaySettings", true),
+                Item("vendorConsole", "", true)
             }));
 
+            // batteryChargeRate and keyNumPad are gone, not deferred: the vendor never declares
+            // FeatureType 21 and has no charge-rate operation on any endpoint, and NumPad lock is
+            // forwarded to the console endpoint, which has no client on this machine.
             groups.Add(Group("battery", new object[]
             {
                 Item("batteryMode", "", true),
-                Item("batteryChargeLimit", "BatteryChargeLimit", true),
-                Item("batteryChargeRate", "BatteryChargeRate", false)
+                Item("batteryChargeLimit", "BatteryChargeLimit", true)
             }));
 
             Dictionary<string, object> catalog = new Dictionary<string, object>();

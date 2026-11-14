@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using IntelSDK;
 
@@ -44,6 +45,11 @@ namespace NUCFix.Core
             DisplayModeStateCache();
             KeyboardLightingStateCache();
             FanCurveStateCache();
+            LightbarStateCache();
+            OsdEventCache();
+            OsdPushPipe();
+            ConsoleComponentKnowledge();
+            PerformanceProfileRefresh();
             EngineLifecycle();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
@@ -135,12 +141,175 @@ namespace NUCFix.Core
             Check(ReferenceEquals(inner, unwrapped), "refresh: aggregate unwrap keeps the inner type");
         }
 
+        private static void PerformanceProfileRefresh()
+        {
+            Check(Engine.ShouldRefreshProfiles("PerformanceMode", 1, 0)
+                && Engine.ShouldRefreshProfiles("PerformanceMode", 5, 4),
+                "engine: a new performance-mode OSD event triggers a profile re-read");
+            Check(!Engine.ShouldRefreshProfiles("PerformanceMode", 4, 4)
+                && !Engine.ShouldRefreshProfiles("FnLock", 5, 4)
+                && !Engine.ShouldRefreshProfiles("", 0, 0),
+                "engine: repeated or unrelated OSD events do not re-read profiles");
+            Check(Engine.ShouldExitBenchmark("PerformanceMode", true)
+                && !Engine.ShouldExitBenchmark("PerformanceMode", false)
+                && !Engine.ShouldExitBenchmark("FnLock", true),
+                "engine: the first performance-key event under benchmark exits benchmark");
+        }
+
+        private static void ConsoleComponentKnowledge()
+        {
+            Check(ConsoleComponent.EnabledName == "UniwillConsole.exe" &&
+                ConsoleComponent.BlockedName == "1UniwillConsole.bak",
+                "console: the managed rename pair names are fixed");
+            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath),
+                "console: the baseline blocked path is a rename pair");
+            Check(!ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath),
+                "console: the enabled name is not the manifest entry");
+            Check(!ConsoleComponent.IsRenamePair(
+                System.IO.Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")),
+                "console: an unrelated .bak in the same directory is not a pair");
+            Check(!ConsoleComponent.IsRenamePair(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), ConsoleComponent.BlockedName)),
+                "console: the same file name outside the vendor directory is not a pair");
+            Check(!ConsoleComponent.IsRenamePair(null) && !ConsoleComponent.IsRenamePair(""),
+                "console: an empty manifest path is not a pair");
+            Check(!ConsoleComponent.IsOriginal(
+                System.IO.Path.Combine(ConsoleComponent.InstallDirectory, "nucfix-selftest-missing.exe")),
+                "console: a missing file is never the vendor original");
+
+            string temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "NUCFix.SelfTest." + Guid.NewGuid().ToString("N") + ".bin");
+            try
+            {
+                System.IO.File.WriteAllBytes(temp, new byte[] { 1, 2, 3, 4 });
+                Check(!ConsoleComponent.IsOriginal(temp), "console: the hash guard rejects foreign bytes");
+            }
+            finally
+            {
+                try { System.IO.File.Delete(temp); }
+                catch { }
+            }
+
+            bool present = ConsoleComponent.EnabledPresent;
+            bool blocked = ConsoleComponent.BlockedPresent;
+            bool enabled;
+            bool known = ConsoleComponent.TryReadEnabled(out enabled);
+            Check(known == (present != blocked), "console: exactly one name in place is a known state");
+            Check(!known || enabled == present, "console: the known state reports the name that is in place");
+
+            StateCache consoleCache = new StateCache();
+            UniwillClient consoleClient = new UniwillClient("ws://127.0.0.1:1/UniwillService", consoleCache, null);
+            bool readEnabled;
+            bool readKnown = consoleClient.TryReadVendorConsole(out readEnabled);
+            Dictionary<string, object> consoleSnapshot = consoleCache.Build();
+            object snapshotEnabled;
+            object snapshotKnown;
+            consoleSnapshot.TryGetValue("vendorConsoleEnabled", out snapshotEnabled);
+            consoleSnapshot.TryGetValue("vendorConsoleKnown", out snapshotKnown);
+            Check(readKnown == known && (!known || readEnabled == enabled) &&
+                Convert.ToBoolean(snapshotKnown, CultureInfo.InvariantCulture) == known &&
+                (!known || Convert.ToBoolean(snapshotEnabled, CultureInfo.InvariantCulture) == enabled),
+                "console: the readback refreshes the cache without a connection or a refresh request");
+        }
+
         private static void ControlCatalog()
         {
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 17, "catalog: seventeen control items");
+            Check(PerformanceControls.KnownItems.Length == 27, "catalog: twenty-seven control items");
+            Check(PerformanceControls.IsKnownItem("vendorConsole") && PerformanceControls.IsBoolItem("vendorConsole"),
+                "catalog: vendorConsole is a known bool item");
+            string consoleCanonical;
+            string consoleError;
+            Check(PerformanceControls.TryCanonicalize("vendorConsole", true, out consoleCanonical, out consoleError)
+                && consoleCanonical == "true", "catalog: vendorConsole canonical true");
+            Check(PerformanceControls.TryCanonicalize("vendorConsole", "false", out consoleCanonical, out consoleError)
+                && consoleCanonical == "false", "catalog: vendorConsole canonical false");
+            Check(!PerformanceControls.TryCanonicalize("vendorConsole", "C:\\any\\path.exe",
+                out consoleCanonical, out consoleError), "catalog: vendorConsole rejects a path argument");
+            string consoleKey;
+            Check(!ReplayItems.TryKeyFor("vendorConsole", "true", out consoleKey)
+                && !ReplayItems.IsReplayableKey("vendorConsole"),
+                "catalog: vendorConsole stays out of the replay set");
+            string colorCanonical;
+            string colorError;
+            Check(PerformanceControls.TryCanonicalize("displayModeConfig",
+                "Reading|40|50|60|5000|128|128|128", out colorCanonical, out colorError)
+                && colorCanonical == "Reading|40|50|60|5000|128|128|128",
+                "catalog: displayModeConfig canonical round trip");
+            Check(!PerformanceControls.TryCanonicalize("displayModeConfig",
+                "Reading|40|50|60|5050|128|128|128", out colorCanonical, out colorError),
+                "catalog: displayModeConfig rejects an off-step color temperature");
+            Check(!PerformanceControls.TryCanonicalize("displayModeConfig",
+                "Reading|101|50|60|5000|128|128|128", out colorCanonical, out colorError),
+                "catalog: displayModeConfig rejects an out-of-range brightness");
+            Check(!PerformanceControls.TryCanonicalize("displayModeConfig",
+                "Reading|40|50|60|5000|256|128|128", out colorCanonical, out colorError),
+                "catalog: displayModeConfig rejects an out-of-range channel");
+            Check(!PerformanceControls.TryCanonicalize("displayModeConfig",
+                "NoSuchMode|40|50|60|5000|128|128|128", out colorCanonical, out colorError),
+                "catalog: displayModeConfig rejects an unknown mode");
+            Check(!PerformanceControls.TryCanonicalize("displayModeConfig",
+                "Reading|40|50|60|5000|128|128", out colorCanonical, out colorError),
+                "catalog: displayModeConfig rejects a short tuple");
+            string colorKey;
+            Check(ReplayItems.TryKeyFor("displayModeConfig", "Reading|40|50|60|5000|128|128|128", out colorKey)
+                && colorKey == "displayModeConfig.Reading"
+                && ReplayItems.IsReplayableKey(colorKey)
+                && ReplayItems.BaseItem(colorKey) == "displayModeConfig",
+                "catalog: displayModeConfig replays per mode");
+            Check(ReplayItems.IsReplayableKey("displayModeManagement")
+                && !ReplayItems.IsReplayableKey("displayModeConfig.NoSuchMode"),
+                "catalog: management replays, unknown mode keys do not");
+            string recoverKey;
+            Check(PerformanceControls.TryCanonicalize("displayModeRecover", "Custom", out colorCanonical, out colorError)
+                && colorCanonical == "Custom"
+                && !PerformanceControls.TryCanonicalize("displayModeRecover", "custom", out colorCanonical, out colorError)
+                && !ReplayItems.TryKeyFor("displayModeRecover", "Custom", out recoverKey),
+                "catalog: displayModeRecover is a transient exact-name item");
+            Check(PerformanceControls.IsBoolItem("displayModeManagement"),
+                "catalog: displayModeManagement is a bool item");
+            Check(PerformanceControls.IsKnownItem("keyOsd") && PerformanceControls.IsBoolItem("keyOsd"),
+                "catalog: keyOsd is a known bool item");
+            string osdCanonical;
+            string osdError;
+            Check(PerformanceControls.TryCanonicalize("keyOsd", true, out osdCanonical, out osdError)
+                && osdCanonical == "true", "catalog: keyOsd canonical true");
+            Check(PerformanceControls.TryCanonicalize("keyOsd", "false", out osdCanonical, out osdError)
+                && osdCanonical == "false", "catalog: keyOsd canonical false");
+            Check(!PerformanceControls.TryCanonicalize("keyOsd", "1", out osdCanonical, out osdError),
+                "catalog: keyOsd rejects numeric strings");
+            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[9] == "keyOsd",
+                "catalog: keyOsd replays right after keyFnLock");
+            string osdKey;
+            Check(ReplayItems.TryKeyFor("keyOsd", "true", out osdKey) && osdKey == "keyOsd",
+                "catalog: keyOsd maps to its own replay key");
+            Check(ReplayItems.IsReplayableValue("keyOsd", "true") && !ReplayItems.IsReplayableValue("keyOsd", "1"),
+                "catalog: keyOsd replay value validation");
+            Dictionary<string, object> osdCatalog = CapabilityCatalog.Build();
+            List<object> osdGroups = (List<object>)osdCatalog["groups"];
+            int osdItemCount = 0;
+            int osdTakenOver = 0;
+            bool osdShortcutsHasNumPad = false;
+            bool osdBatteryHasRate = false;
+            foreach (object groupObj in osdGroups)
+            {
+                Dictionary<string, object> group = (Dictionary<string, object>)groupObj;
+                foreach (object itemObj in (List<object>)group["items"])
+                {
+                    Dictionary<string, object> item = (Dictionary<string, object>)itemObj;
+                    osdItemCount++;
+                    if ((bool)item["takenOver"]) osdTakenOver++;
+                    string id = (string)item["id"];
+                    if (id == "keyNumPad") osdShortcutsHasNumPad = true;
+                    if (id == "batteryChargeRate") osdBatteryHasRate = true;
+                }
+            }
+            Check(osdItemCount == 23 && osdTakenOver == 17, "catalog: 23 items / 17 taken over");
+            Check(!osdShortcutsHasNumPad && !osdBatteryHasRate,
+                "catalog: keyNumPad and batteryChargeRate are removed, not deferred");
+            Check(CapabilityCatalog.TakenOverItems.Length == 17, "catalog: taken-over list has 17 entries");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -289,6 +458,41 @@ namespace NUCFix.Core
             Check(PerformanceControls.PassiveDisabled("false") == true,
                 "catalog: passive disabled means disable=true");
 
+            string lbCanonical;
+            string lbError;
+            Check(PerformanceControls.TryCanonicalize("lightbarColorAc", "100|0|50", out lbCanonical, out lbError)
+                && lbCanonical == "100|0|50",
+                "catalog: lightbar color canonical");
+            Check(PerformanceControls.TryCanonicalize("lightbarColorDc", "00|5|000", out lbCanonical, out lbError)
+                && lbCanonical == "0|5|0",
+                "catalog: lightbar color strips leading zeros");
+            Check(!PerformanceControls.TryCanonicalize("lightbarColorAc", "101|0|0", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarColorAc", "-1|0|0", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarColorAc", "1|0", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarColorAc", "1|0|0|0", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarColorAc", "a|0|0", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarColorAc", "", out lbCanonical, out lbError),
+                "catalog: lightbar color rejects out of range and malformed levels");
+            Check(PerformanceControls.TryCanonicalize("lightbarBreathing", "True", out lbCanonical, out lbError)
+                && lbCanonical == "true",
+                "catalog: lightbar breathing is a bool item");
+            Check(PerformanceControls.TryCanonicalize("lightbarIdleTimerAc", "18000", out lbCanonical, out lbError)
+                && lbCanonical == "18000"
+                && PerformanceControls.TryCanonicalize("lightbarIdleTimerDc", "0", out lbCanonical, out lbError)
+                && lbCanonical == "0",
+                "catalog: lightbar idle timer accepts the vendor five hour ceiling");
+            Check(!PerformanceControls.TryCanonicalize("lightbarIdleTimerAc", "18001", out lbCanonical, out lbError)
+                && !PerformanceControls.TryCanonicalize("lightbarIdleTimerDc", "-1", out lbCanonical, out lbError),
+                "catalog: lightbar idle timer rejects beyond the vendor ceiling");
+            Check(PerformanceControls.ApplyGapMs("lightbarColorAc") == 0
+                && PerformanceControls.ApplyGapMs("lightbarBreathing") == 0
+                && PerformanceControls.ApplyGapMs("lightbarIdleTimerAc") == 0,
+                "catalog: lightbar writes need no debounce gap");
+            Check(PerformanceControls.MatchesReadback("lightbarColorAc", "100|0|0", "100|0|0")
+                && !PerformanceControls.MatchesReadback("lightbarColorAc", "100|0|0", "99|0|0")
+                && !PerformanceControls.ShouldSkipApply("lightbarColorAc", "100|0|0", "100|0|0"),
+                "catalog: lightbar readback is exact and never skipped");
+
             Dictionary<string, object> catalog = CapabilityCatalog.Build();
             List<object> groups = catalog["groups"] as List<object>;
             Check(groups != null && groups.Count == 6, "catalog: six capability groups are exposed");
@@ -312,13 +516,18 @@ namespace NUCFix.Core
                     }
                 }
             }
-            Check(itemCount == 24, "catalog: twenty-four entries are exposed");
-            Check(takenOver.Count == 13, "catalog: thirteen entries are taken over");
+            Check(itemCount == 23, "catalog: twenty-three entries are exposed");
+            Check(takenOver.Count == 17, "catalog: seventeen entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
                 "catalog: taken-over entries match the declared directory");
             Check(takenOver.Contains("fanPower"), "catalog: fan group is taken over");
             Check(!PerformanceControls.IsKnownItem("fanPower"),
                 "catalog: fanPower is a directory umbrella, not a write item");
+            Check(takenOver.Contains("lightbarSingleColor"), "catalog: lightbar single color is taken over");
+            Check(!takenOver.Contains("lightbarMultiColor") && !takenOver.Contains("chassisLed"),
+                "catalog: lightbar multi color and chassis led stay pending");
+            Check(!PerformanceControls.IsKnownItem("lightbarEnabledAc"),
+                "catalog: the lightbar switch row is not a write item");
             Check(PerformanceControls.IsKnownItem("profileConfig"),
                 "catalog: fan mode is written through profileConfig");
 
@@ -694,7 +903,19 @@ namespace NUCFix.Core
                 && !ReplayItems.IsReplayableValue("keyboardBrightnessAc", "101")
                 && !ReplayItems.IsReplayableValue("keyboardIdleTimerAc", "86401"),
                 "replay: keyboard lighting and idle timer values must be canonical");
-            Check(ReplayItems.Order.Length == 16, "replay: the fixed order holds sixteen items");
+            Check(ReplayItems.IsReplayableValue("lightbarColorAc", "0|0|0")
+                && ReplayItems.IsReplayableValue("lightbarColorDc", "100|100|100")
+                && ReplayItems.IsReplayableValue("lightbarBreathing", "false")
+                && ReplayItems.IsReplayableValue("lightbarIdleTimerAc", "0")
+                && ReplayItems.IsReplayableValue("lightbarIdleTimerDc", "18000"),
+                "replay: lightbar values are replayable including the extinguished color");
+            Check(!ReplayItems.IsReplayableValue("lightbarColorAc", "101|0|0")
+                && !ReplayItems.IsReplayableValue("lightbarIdleTimerAc", "18001")
+                && !ReplayItems.IsReplayableValue("lightbarLastColorAc", "100|0|0"),
+                "replay: lightbar rejects non canonical values and the non replayable memory key");
+            Check(ReplayItems.TryKeyFor("lightbarColorAc", "1|2|3", out key) && key == "lightbarColorAc",
+                "replay: lightbar writes map to their own key");
+            Check(ReplayItems.Order.Length == 28, "replay: the fixed order holds twenty-eight items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -726,17 +947,29 @@ namespace NUCFix.Core
                 "whisperFps", "45",
                 "keyWinLock", "true",
                 "keyFnLock", "false",
+                "keyOsd", "true",
                 "displayMode", "Video",
+                "displayModeManagement", "true",
+                "displayModeConfig.Standard", "Standard|50|50|50|6500|128|128|128",
+                "displayModeConfig.Gaming", "Gaming|50|50|60|6500|100|90|110",
+                "displayModeConfig.Video", "Video|50|50|50|6500|111|120|115",
+                "displayModeConfig.Reading", "Reading|50|50|50|5000|128|128|128",
+                "displayModeConfig.Custom", "Custom|50|50|50|6500|128|128|128",
                 "keyboardLedsEnabled", "true",
                 "keyboardColor", "00FF00",
                 "keyboardBrightnessAc", "40",
                 "keyboardBrightnessDc", "60",
                 "keyboardIdleTimerAc", "300",
-                "keyboardIdleTimerDc", "60");
+                "keyboardIdleTimerDc", "60",
+                "lightbarColorAc", "100|0|0",
+                "lightbarColorDc", "0|0|100",
+                "lightbarBreathing", "false",
+                "lightbarIdleTimerAc", "0",
+                "lightbarIdleTimerDc", "30");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 16,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 28,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -756,16 +989,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 16
+                && Convert.ToInt32(status["done"]) == 28
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 16
+                && Convert.ToInt32(status["attempts"]) == 28
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 16,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 28,
                 "replay: a process runs one round");
         }
 
@@ -1167,15 +1400,15 @@ namespace NUCFix.Core
             cache.SetKeyStates(new List<KeyState> { win, fn });
 
             snap = cache.Build();
-            Check((bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
+            Check(!(bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
                 && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
-                "snapshot: a key state read confirms both locks");
+                "snapshot: vendor WinKey enable=true caches as unlocked, FnKey stays same-direction");
 
             cache.SetKeyState(KeyType.WinKey, false);
             snap = cache.Build();
-            Check(!(bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
+            Check((bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
                 && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
-                "snapshot: a key notification only changes its own key");
+                "snapshot: a key notification only changes its own key, WinKey inverted");
         }
 
         private static void DisplayModeStateCache()
@@ -1344,6 +1577,75 @@ namespace NUCFix.Core
                 "snapshot: an unavailable default curve read stays unknown");
         }
 
+        private static void LightbarStateCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> snap = cache.Build();
+            Check(!(bool)snap["lightbarProfileKnown"] && !(bool)snap["lightbarIdleTimerKnown"]
+                && (string)snap["lightbarColorAc"] == "" && (int)snap["lightbarIdleTimerAc"] == -1
+                && (string)snap["lightbarLastColorAc"] == "",
+                "snapshot: lightbar starts unknown");
+
+            cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Monocolor, 100, 0, 0, 0, 0, 100, false));
+            snap = cache.Build();
+            Check((bool)snap["lightbarProfileKnown"]
+                && (string)snap["lightbarColorAc"] == "100|0|0"
+                && (string)snap["lightbarColorDc"] == "0|0|100"
+                && (string)snap["lightbarEffectAc"] == "Monocolor"
+                && !(bool)snap["lightbarBreathing"]
+                && (string)snap["lightbarLastColorAc"] == "100|0|0"
+                && (string)snap["lightbarLastColorDc"] == "0|0|100",
+                "snapshot: one profile read carries colors, effects, breathing and the switch memory");
+
+            cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Monocolor, 0, 0, 0, 0, 0, 0, true));
+            snap = cache.Build();
+            Check((string)snap["lightbarColorAc"] == "0|0|0"
+                && (string)snap["lightbarLastColorAc"] == "100|0|0"
+                && (string)snap["lightbarLastColorDc"] == "0|0|100"
+                && (bool)snap["lightbarBreathing"],
+                "snapshot: extinguishing keeps the last non-zero color for the switch row");
+
+            cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Rainbow, 100, 100, 100, 0, 0, 0, false));
+            snap = cache.Build();
+            Check((string)snap["lightbarEffectAc"] == "Rainbow"
+                && (string)snap["lightbarColorAc"] == "100|100|100",
+                "snapshot: a vendor rainbow effect is reported as it is");
+
+            cache.SetLightbarIdleTimers(0, 30);
+            snap = cache.Build();
+            Check((bool)snap["lightbarIdleTimerKnown"] && (int)snap["lightbarIdleTimerAc"] == 0
+                && (int)snap["lightbarIdleTimerDc"] == 30,
+                "snapshot: lightbar idle timers are exposed per side");
+
+            cache.SetLightbarProfile(null);
+            LightbarProfile half = new LightbarProfile();
+            half.AcSetting = LightbarLighting.Monocolor(1, 2, 3);
+            cache.SetLightbarProfile(half);
+            snap = cache.Build();
+            Check((string)snap["lightbarColorAc"] == "100|100|100" && (bool)snap["lightbarProfileKnown"],
+                "snapshot: a null or half profile never overwrites a good read");
+
+            cache.SetConnected(false, 0);
+            snap = cache.Build();
+            Check((bool)snap["lightbarProfileKnown"] && (bool)snap["lightbarIdleTimerKnown"]
+                && (string)snap["lightbarLastColorAc"] == "100|100|100",
+                "snapshot: disconnect preserves the lightbar state and memory");
+        }
+
+        private static LightbarProfile MakeLightbarProfile(LightBarEffect acEffect, int ar, int ag, int ab,
+            int dr, int dg, int db, bool breathing)
+        {
+            LightbarProfile profile = new LightbarProfile();
+            profile.AcSetting = new LightbarSetting();
+            profile.AcSetting.Effect = acEffect;
+            profile.AcSetting.R_Brightness = ar;
+            profile.AcSetting.G_Brightness = ag;
+            profile.AcSetting.B_Brightness = ab;
+            profile.DcSetting = LightbarLighting.Monocolor(dr, dg, db);
+            profile.BreathingEnable = breathing;
+            return profile;
+        }
+
         private static FanCurveSetting FanCurve(int mode, FanType type, bool ac)
         {
             FanCurveSetting curve = new FanCurveSetting();
@@ -1363,18 +1665,145 @@ namespace NUCFix.Core
             return curve;
         }
 
+        private static void OsdEventCache()
+        {
+            StateCache cache = new StateCache();
+            Dictionary<string, object> fresh = cache.Build();
+            Check(fresh.ContainsKey("keyOsd") && fresh.ContainsKey("keyOsdKnown")
+                && fresh.ContainsKey("osdSeq") && fresh.ContainsKey("osdType")
+                && fresh.ContainsKey("osdStatus") && fresh.ContainsKey("osdAtUtc"),
+                "osd: snapshot carries the flag and the last code");
+            Check(!(bool)fresh["keyOsdKnown"] && !(bool)fresh["keyOsd"],
+                "osd: an unread flag is unknown, never on");
+            Check(Convert.ToInt64(fresh["osdSeq"], CultureInfo.InvariantCulture) == 0,
+                "osd: sequence starts at zero");
+
+            cache.SetOsdEvent(OsdType.FnLock, 1);
+            cache.SetOsdEvent(OsdType.CapsLock, 0);
+            Dictionary<string, object> frame = cache.OsdFrame();
+            Check(Convert.ToInt64(frame["seq"], CultureInfo.InvariantCulture) == 2,
+                "osd: every code advances the sequence");
+            Check((string)frame["type"] == "CapsLock"
+                && Convert.ToInt32(frame["status"], CultureInfo.InvariantCulture) == 0,
+                "osd: frame keeps the vendor type and raw status");
+            Check(((string)frame["atUtc"]).Length != 0 && !(bool)frame["enabled"],
+                "osd: a code does not imply the flag is on");
+
+            Dictionary<string, object> after = cache.Build();
+            Check(Convert.ToInt64(after["osdSeq"], CultureInfo.InvariantCulture) == 2
+                && (string)after["osdType"] == "CapsLock"
+                && Convert.ToInt32(after["osdStatus"], CultureInfo.InvariantCulture) == 0,
+                "osd: snapshot mirrors the last frame");
+            Check(!(bool)after["keyOsdKnown"], "osd: codes do not mark the flag as read");
+
+            cache.SetOsdEnabled(true);
+            Check((bool)cache.OsdFrame()["enabled"] && (bool)cache.Build()["keyOsdKnown"],
+                "osd: registry readback enables the frame");
+            cache.SetOsdEnabled(false);
+            Check(!(bool)cache.OsdFrame()["enabled"] && (bool)cache.Build()["keyOsdKnown"],
+                "osd: a read false stays known");
+        }
+
+        // PipeStream refuses ReadTimeout, so the bound comes from the overlapped read instead.
+        private static Dictionary<string, object> ReadOsdFrame(NamedPipeClientStream stream)
+        {
+            MemoryStream buffer = new MemoryStream();
+            byte[] one = new byte[1];
+            while (true)
+            {
+                IAsyncResult async = stream.BeginRead(one, 0, 1, null, null);
+                if (!async.AsyncWaitHandle.WaitOne(3000)) return null;
+                int count;
+                try { count = stream.EndRead(async); }
+                catch { return null; }
+                if (count == 0) return null;
+                if (one[0] == (byte)'\n') break;
+                buffer.WriteByte(one[0]);
+            }
+            string line = Encoding.UTF8.GetString(buffer.ToArray());
+            return new JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>;
+        }
+
+        private static void OsdPushPipe()
+        {
+            string name = "NUCFix.SelfTest.Osd." + Process.GetCurrentProcess().Id;
+            StateCache cache = new StateCache();
+            Logger log = new Logger(false);
+            OsdPipeServer server = new OsdPipeServer(name, cache, log);
+
+            string error;
+            Check(server.Start(out error), "osd pipe: listens on its own name");
+
+            using (NamedPipeClientStream client = new NamedPipeClientStream(".", name, PipeDirection.In))
+            {
+                client.Connect(3000);
+
+                Dictionary<string, object> first = ReadOsdFrame(client);
+                Check(first != null && (string)first["event"] == "osd"
+                    && Convert.ToInt64(first["seq"], CultureInfo.InvariantCulture) == 0
+                    && !(bool)first["enabled"],
+                    "osd pipe: a connecting renderer gets the current state at once");
+
+                bool refused = false;
+                try
+                {
+                    using (NamedPipeClientStream extra = new NamedPipeClientStream(".", name, PipeDirection.In))
+                    {
+                        extra.Connect(400);
+                    }
+                }
+                catch (TimeoutException) { refused = true; }
+                catch (IOException) { refused = true; }
+                Check(refused, "osd pipe: admits one renderer at a time");
+
+                cache.SetOsdEvent(OsdType.WindowsKeyLock, 1);
+                Dictionary<string, object> code = ReadOsdFrame(client);
+                Check(code != null
+                    && Convert.ToInt64(code["seq"], CultureInfo.InvariantCulture) == 1
+                    && (string)code["type"] == "WindowsKeyLock"
+                    && Convert.ToInt32(code["status"], CultureInfo.InvariantCulture) == 1,
+                    "osd pipe: a code is pushed without waiting for a watch cycle");
+
+                cache.SetOsdEnabled(true);
+                Dictionary<string, object> enabled = ReadOsdFrame(client);
+                Check(enabled != null && (bool)enabled["enabled"]
+                    && Convert.ToInt64(enabled["seq"], CultureInfo.InvariantCulture) == 1,
+                    "osd pipe: an enable change is pushed with the sequence unchanged");
+            }
+
+            server.Stop();
+
+            bool rebound = false;
+            for (int attempt = 0; attempt < 10 && !rebound; attempt++)
+            {
+                OsdPipeServer again = new OsdPipeServer(name, cache, log);
+                string againError;
+                if (again.Start(out againError))
+                {
+                    rebound = true;
+                    again.Stop();
+                }
+                else
+                {
+                    Thread.Sleep(200);
+                }
+            }
+            Check(rebound, "osd pipe: stop releases the name");
+        }
+
         private static void EngineLifecycle()
         {
             string pipe = "NUCFix.SelfTest." + Process.GetCurrentProcess().Id;
+            string osdPipe = pipe + ".Osd";
             string directory = NewTempDirectory("engine");
             string statePath = Path.Combine(directory, "desired.json");
             Logger log = new Logger(false);
-            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath);
+            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath, osdPipe);
 
             int code;
             Check(engine.Start(out code), "engine: starts on a private pipe");
 
-            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath);
+            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath, osdPipe);
             int secondCode;
             bool secondStarted = second.Start(out secondCode);
             Check(!secondStarted && secondCode == 4, "engine: same pipe refuses a second instance");

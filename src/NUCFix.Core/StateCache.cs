@@ -31,8 +31,19 @@ namespace NUCFix.Core
         private bool _keyWinLockKnown;
         private bool _keyFnLock;
         private bool _keyFnLockKnown;
+        private bool _keyOsd;
+        private bool _keyOsdKnown;
+        private long _osdSeq;
+        private string _osdType = "";
+        private int _osdStatus;
+        private string _osdAtUtc = "";
         private string _displayMode = "Unknown";
         private bool _displayModeKnown;
+        private bool _vendorConsoleEnabled;
+        private bool _vendorConsoleKnown;
+        private bool _vendorConsoleRunning;
+        private bool _displayModeManagement;
+        private bool _displayModeManagementKnown;
         private bool _keyboardLedsEnabled;
         private bool _keyboardLedsEnabledKnown;
         private string _keyboardColor = "";
@@ -45,6 +56,17 @@ namespace NUCFix.Core
         private bool _keyboardIdleTimerKnown;
         private string _keyboardEffect = "Unknown";
         private bool _keyboardEffectKnown;
+        private string _lightbarColorAc = "";
+        private string _lightbarColorDc = "";
+        private string _lightbarEffectAc = "Unknown";
+        private string _lightbarEffectDc = "Unknown";
+        private bool _lightbarBreathing;
+        private bool _lightbarProfileKnown;
+        private int _lightbarIdleTimerAc = -1;
+        private int _lightbarIdleTimerDc = -1;
+        private bool _lightbarIdleTimerKnown;
+        private string _lightbarLastColorAc = "";
+        private string _lightbarLastColorDc = "";
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
@@ -275,7 +297,8 @@ namespace NUCFix.Core
                         if (key == null) continue;
                         if (key.Type == KeyType.WinKey)
                         {
-                            _keyWinLock = key.State;
+                            // Vendor WinKey state is an enable flag; the cache keeps lock semantics.
+                            _keyWinLock = !key.State;
                             _keyWinLockKnown = true;
                         }
                         else if (key.Type == KeyType.FnKey)
@@ -295,7 +318,7 @@ namespace NUCFix.Core
             {
                 if (type == KeyType.WinKey)
                 {
-                    _keyWinLock = state;
+                    _keyWinLock = !state;
                     _keyWinLockKnown = true;
                 }
                 else if (type == KeyType.FnKey)
@@ -307,6 +330,90 @@ namespace NUCFix.Core
                 {
                     return;
                 }
+                MarkRead();
+            }
+        }
+
+        public event Action OsdChanged;
+
+        public void SetOsdEnabled(bool enabled)
+        {
+            lock (_gate)
+            {
+                _keyOsd = enabled;
+                _keyOsdKnown = true;
+                MarkRead();
+            }
+        }
+
+        // OSD codes are transient: without a sequence number a renderer polling snapshots would
+        // miss events that arrive and expire between two frames.
+        public void SetOsdEvent(OsdType type, int status)
+        {
+            lock (_gate)
+            {
+                _osdSeq++;
+                _osdType = type.ToString();
+                _osdStatus = status;
+                _osdAtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                MarkRead();
+            }
+            Action handler = OsdChanged;
+            if (handler != null) handler();
+        }
+
+        public void OsdCursor(out string type, out long seq)
+        {
+            lock (_gate)
+            {
+                type = _osdType;
+                seq = _osdSeq;
+            }
+        }
+
+        public bool BenchmarkEnabled
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _benchmarkModeKnown && _benchmark;
+                }
+            }
+        }
+
+        public Dictionary<string, object> OsdFrame()
+        {
+            lock (_gate)
+            {
+                Dictionary<string, object> frame = new Dictionary<string, object>();
+                frame["event"] = "osd";
+                frame["seq"] = _osdSeq;
+                frame["type"] = _osdType;
+                frame["status"] = _osdStatus;
+                frame["atUtc"] = _osdAtUtc;
+                frame["enabled"] = _keyOsdKnown && _keyOsd;
+                return frame;
+            }
+        }
+
+        public void SetVendorConsole(bool enabled, bool known, bool running)
+        {
+            lock (_gate)
+            {
+                _vendorConsoleEnabled = enabled;
+                _vendorConsoleKnown = known;
+                _vendorConsoleRunning = running;
+                MarkRead();
+            }
+        }
+
+        public void SetDisplayModeManagement(bool enabled)
+        {
+            lock (_gate)
+            {
+                _displayModeManagement = enabled;
+                _displayModeManagementKnown = true;
                 MarkRead();
             }
         }
@@ -468,6 +575,36 @@ namespace NUCFix.Core
             }
         }
 
+        // One profile read carries both colors, both effects and breathing. The last non-zero
+        // color is the switch row's restore target; an extinguish write must not clear it.
+        public void SetLightbarProfile(LightbarProfile profile)
+        {
+            if (profile == null || profile.AcSetting == null || profile.DcSetting == null) return;
+            lock (_gate)
+            {
+                _lightbarColorAc = LightbarLighting.FormatLevels(profile.AcSetting);
+                _lightbarColorDc = LightbarLighting.FormatLevels(profile.DcSetting);
+                _lightbarEffectAc = profile.AcSetting.Effect.ToString();
+                _lightbarEffectDc = profile.DcSetting.Effect.ToString();
+                _lightbarBreathing = profile.BreathingEnable;
+                _lightbarProfileKnown = true;
+                if (!LightbarLighting.IsExtinguished(_lightbarColorAc)) _lightbarLastColorAc = _lightbarColorAc;
+                if (!LightbarLighting.IsExtinguished(_lightbarColorDc)) _lightbarLastColorDc = _lightbarColorDc;
+                MarkRead();
+            }
+        }
+
+        public void SetLightbarIdleTimers(int ac, int dc)
+        {
+            lock (_gate)
+            {
+                _lightbarIdleTimerAc = ac;
+                _lightbarIdleTimerDc = dc;
+                _lightbarIdleTimerKnown = true;
+                MarkRead();
+            }
+        }
+
         // Only a confirmed write becomes desired state; every terminal attempt is observable
         // through lastWrite, including mismatches and timeouts.
         public void RecordWrite(string item, string requested, string observed, bool confirmed, string error)
@@ -557,9 +694,20 @@ namespace NUCFix.Core
                 snap["keyWinLockKnown"] = _keyWinLockKnown;
                 snap["keyFnLock"] = _keyFnLock;
                 snap["keyFnLockKnown"] = _keyFnLockKnown;
+                snap["keyOsd"] = _keyOsd;
+                snap["keyOsdKnown"] = _keyOsdKnown;
+                snap["osdSeq"] = _osdSeq;
+                snap["osdType"] = _osdType;
+                snap["osdStatus"] = _osdStatus;
+                snap["osdAtUtc"] = _osdAtUtc;
                 snap["displayMode"] = _displayMode;
                 snap["displayModeKnown"] = _displayModeKnown;
                 snap["displayModes"] = CopyDisplayModes(_displayModes);
+                snap["vendorConsoleEnabled"] = _vendorConsoleEnabled;
+                snap["vendorConsoleKnown"] = _vendorConsoleKnown;
+                snap["vendorConsoleRunning"] = _vendorConsoleRunning;
+                snap["displayModeManagement"] = _displayModeManagement;
+                snap["displayModeManagementKnown"] = _displayModeManagementKnown;
                 snap["keyboardLedsEnabled"] = _keyboardLedsEnabled;
                 snap["keyboardLedsEnabledKnown"] = _keyboardLedsEnabledKnown;
                 snap["keyboardColor"] = _keyboardColor;
@@ -572,6 +720,17 @@ namespace NUCFix.Core
                 snap["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
                 snap["keyboardEffect"] = _keyboardEffect;
                 snap["keyboardEffectKnown"] = _keyboardEffectKnown;
+                snap["lightbarColorAc"] = _lightbarColorAc;
+                snap["lightbarColorDc"] = _lightbarColorDc;
+                snap["lightbarEffectAc"] = _lightbarEffectAc;
+                snap["lightbarEffectDc"] = _lightbarEffectDc;
+                snap["lightbarBreathing"] = _lightbarBreathing;
+                snap["lightbarProfileKnown"] = _lightbarProfileKnown;
+                snap["lightbarIdleTimerAc"] = _lightbarIdleTimerAc;
+                snap["lightbarIdleTimerDc"] = _lightbarIdleTimerDc;
+                snap["lightbarIdleTimerKnown"] = _lightbarIdleTimerKnown;
+                snap["lightbarLastColorAc"] = _lightbarLastColorAc;
+                snap["lightbarLastColorDc"] = _lightbarLastColorDc;
                 snap["fanCurveDefaults"] = CopyFanCurveDefaults(_fanCurveDefaults);
                 snap["fanCurveDefaultsKnown"] = _fanCurveDefaultsKnown;
                 snap["powerPluggedIn"] = powerPluggedIn;

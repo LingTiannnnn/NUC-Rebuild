@@ -38,9 +38,13 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyWinLock", "keyFnLock", "displayMode", "batteryMode", "batteryChargeLimit",
+            "profileConfig", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
+            "displayModeConfig", "displayModeRecover", "displayModeManagement",
+            "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
-            "keyboardIdleTimerAc", "keyboardIdleTimerDc"
+            "keyboardIdleTimerAc", "keyboardIdleTimerDc",
+            "lightbarColorAc", "lightbarColorDc", "lightbarBreathing",
+            "lightbarIdleTimerAc", "lightbarIdleTimerDc"
         };
 
         // Display mode types are matched by enum name in both directions so the pipe payload
@@ -143,6 +147,31 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "lightbarColorAc" || item == "lightbarColorDc")
+            {
+                string text = raw as string;
+                int r, g, b;
+                if (text == null || !LightbarLighting.TryParseLevels(text, out r, out g, out b))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = LightbarLighting.FormatLevels(r, g, b);
+                return true;
+            }
+
+            if (item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc")
+            {
+                int seconds;
+                if (!TryInt(raw, out seconds) || seconds < 0 || seconds > LightbarLighting.MaxIdleSeconds)
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = seconds.ToString(CultureInfo.InvariantCulture);
+                return true;
+            }
+
             if (item == "profileConfig")
             {
                 string text = raw as string;
@@ -153,6 +182,31 @@ namespace NUCFix.Core
                     return false;
                 }
                 canonical = FormatProfileConfig(config);
+                return true;
+            }
+
+            if (item == "displayModeConfig")
+            {
+                string text = raw as string;
+                DisplayMode config;
+                if (text == null || !TryParseDisplayModeConfig(text, out config))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = FormatDisplayModeConfig(config);
+                return true;
+            }
+
+            if (item == "displayModeRecover")
+            {
+                string text = raw as string;
+                if (text == null || !IsDisplayModeName(text))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = text;
                 return true;
             }
 
@@ -199,6 +253,8 @@ namespace NUCFix.Core
         public static bool IsBoolItem(string item)
         {
             return item == "benchmarkMode" || item == "passiveCooling" || item == "keyboardLedsEnabled"
+                || item == "lightbarBreathing" || item == "keyOsd" || item == "vendorConsole"
+                || item == "displayModeManagement"
                 || IsKeyLockItem(item);
         }
 
@@ -251,12 +307,20 @@ namespace NUCFix.Core
             // Key locks are independent of the performance profile; no exclusivity applies.
             if (IsKeyLockItem(item)) return "";
 
-            if (item == "displayMode")
+            if (item == "displayMode" || item == "displayModeConfig" || item == "displayModeRecover")
             {
                 // The vendor service addresses modes by index, so only a saved mode can be
-                // selected; the type name is matched against the current saved list.
+                // selected or edited. RecoverDisplayMode dereferences a missing index without
+                // a null check, so the index must be validated before any write reaches it.
+                string name = canonical;
+                if (item == "displayModeConfig")
+                {
+                    DisplayMode config;
+                    if (!TryParseDisplayModeConfig(canonical, out config)) return "display mode not found";
+                    name = config.Type.ToString();
+                }
                 DisplayModeType target;
-                if (!TryParseDisplayMode(canonical, out target)) return "display mode not found";
+                if (!TryParseDisplayMode(name, out target)) return "display mode not found";
 
                 List<DisplayMode> modes = client.ReadDisplayModes();
                 if (modes != null)
@@ -343,7 +407,9 @@ namespace NUCFix.Core
 
             if (item == "keyWinLock")
             {
-                client.EnableKey(KeyType.WinKey, canonical == "true");
+                // The vendor WinKey state is an enable flag (true = Win key usable), the
+                // opposite of our lock semantics; invert at the boundary, not in the UI.
+                client.EnableKey(KeyType.WinKey, canonical != "true");
                 return;
             }
 
@@ -353,9 +419,56 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "keyOsd")
+            {
+                client.SetOsdEnabled(canonical == "true");
+                return;
+            }
+
+            if (item == "vendorConsole")
+            {
+                VendorConsole.Apply(canonical == "true");
+                return;
+            }
+
             if (item == "displayMode")
             {
                 client.SetDisplayModeType(canonical);
+                return;
+            }
+
+            if (item == "displayModeConfig")
+            {
+                DisplayMode config;
+                if (!TryParseDisplayModeConfig(canonical, out config)) throw new DisplayModeNotFoundException();
+                DisplayMode saved = FindSavedMode(client, config.Type);
+                if (saved == null) throw new DisplayModeNotFoundException();
+                // Read-modify-write: keep the vendor's real Index and Type, replace only the
+                // seven color fields. The type ordinal is not the stored index.
+                saved.BrightnessAC = config.BrightnessAC;
+                saved.BrightnessDC = config.BrightnessDC;
+                saved.Contrast = config.Contrast;
+                saved.ColorTemp = config.ColorTemp;
+                saved.Red = config.Red;
+                saved.Green = config.Green;
+                saved.Blue = config.Blue;
+                client.UpdateDisplayMode(saved);
+                return;
+            }
+
+            if (item == "displayModeRecover")
+            {
+                DisplayModeType target;
+                if (!TryParseDisplayMode(canonical, out target)) throw new DisplayModeNotFoundException();
+                DisplayMode saved = FindSavedMode(client, target);
+                if (saved == null) throw new DisplayModeNotFoundException();
+                client.RecoverDisplayMode(saved.Index);
+                return;
+            }
+
+            if (item == "displayModeManagement")
+            {
+                client.SetDisplayModeManagement(canonical == "true");
                 return;
             }
 
@@ -397,6 +510,28 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "lightbarColorAc" || item == "lightbarColorDc")
+            {
+                int r, g, b;
+                if (!LightbarLighting.TryParseLevels(canonical, out r, out g, out b))
+                    throw new LightbarProfileNotFoundException();
+                client.ApplyLightbarColor(item == "lightbarColorAc", r, g, b);
+                return;
+            }
+
+            if (item == "lightbarBreathing")
+            {
+                client.ApplyLightbarBreathing(canonical == "true");
+                return;
+            }
+
+            if (item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc")
+            {
+                client.SetLightbarIdleTimer(int.Parse(canonical, CultureInfo.InvariantCulture),
+                    item == "lightbarIdleTimerAc");
+                return;
+            }
+
             if (item == "batteryMode")
             {
                 client.SetBatteryMode(ParseBattery(canonical));
@@ -427,10 +562,53 @@ namespace NUCFix.Core
                 return FormatProfileConfig(requested);
             }
 
-            if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "true" : "false";
+            if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "false" : "true";
             if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
 
+            if (item == "keyOsd")
+            {
+                bool osd;
+                return client.TryReadOsdEnabled(out osd) ? (osd ? "true" : "false") : "";
+            }
+
+            if (item == "vendorConsole")
+            {
+                bool console;
+                return client.TryReadVendorConsole(out console) ? (console ? "true" : "false") : "";
+            }
+
             if (item == "displayMode") return client.ReadDisplayMode();
+
+            if (item == "displayModeConfig")
+            {
+                DisplayMode config;
+                if (!TryParseDisplayModeConfig(canonical, out config)) return "";
+                DisplayMode saved = FindSavedMode(client, config.Type);
+                return saved == null ? "" : FormatDisplayModeConfig(saved);
+            }
+
+            if (item == "displayModeRecover")
+            {
+                // Recover is confirmed when the saved table and the vendor's registry copy of
+                // the same index agree on all seven fields; the callback is not involved.
+                DisplayModeType target;
+                if (!TryParseDisplayMode(canonical, out target)) return "";
+                DisplayMode saved = FindSavedMode(client, target);
+                if (saved == null) return "";
+                DisplayColorValues registry;
+                if (!DisplayColorState.TryReadMode(saved.Index, out registry)) return "";
+                if (saved.BrightnessAC != registry.BrightnessAc || saved.BrightnessDC != registry.BrightnessDc ||
+                    (int)saved.Contrast != registry.Contrast || saved.ColorTemp != registry.ColorTemp ||
+                    saved.Red != registry.Red || saved.Green != registry.Green || saved.Blue != registry.Blue)
+                    return "";
+                return canonical;
+            }
+
+            if (item == "displayModeManagement")
+            {
+                bool management;
+                return client.TryReadDisplayManagement(out management) ? (management ? "true" : "false") : "";
+            }
 
             if (item == "keyboardLedsEnabled")
             {
@@ -457,6 +635,22 @@ namespace NUCFix.Core
             {
                 Tuple<int, int> timers = client.ReadKeyboardIdleTimers();
                 return (item == "keyboardIdleTimerAc" ? timers.Item1 : timers.Item2)
+                    .ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (item == "lightbarColorAc" || item == "lightbarColorDc" || item == "lightbarBreathing")
+            {
+                LightbarProfile profile = client.ReadLightbarProfile();
+                if (profile == null || profile.AcSetting == null || profile.DcSetting == null)
+                    throw new LightbarProfileNotFoundException();
+                if (item == "lightbarBreathing") return profile.BreathingEnable ? "true" : "false";
+                return LightbarLighting.FormatLevels(item == "lightbarColorAc" ? profile.AcSetting : profile.DcSetting);
+            }
+
+            if (item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc")
+            {
+                Tuple<int, int> timers = client.ReadLightbarIdleTimers();
+                return (item == "lightbarIdleTimerAc" ? timers.Item1 : timers.Item2)
                     .ToString(CultureInfo.InvariantCulture);
             }
 
@@ -589,6 +783,73 @@ namespace NUCFix.Core
                 + "|" + config.AcFan.ToString(CultureInfo.InvariantCulture)
                 + "|" + config.DcCpu.ToString(CultureInfo.InvariantCulture)
                 + "|" + config.DcFan.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // The color-temperature slider range is a product decision, not a vendor contract:
+        // the vendor stores 3000-12000 unchanged. 4000-10000 step 100 covers its 5000/6500 defaults.
+        public const int ColorTempMin = 4000;
+        public const int ColorTempMax = 10000;
+        public const int ColorTempStep = 100;
+
+        private static bool TryParseDisplayModeConfig(string text, out DisplayMode config)
+        {
+            config = null;
+            if (string.IsNullOrEmpty(text)) return false;
+
+            string[] parts = text.Split('|');
+            if (parts.Length != 8) return false;
+
+            DisplayModeType type;
+            if (!TryParseDisplayMode(parts[0], out type)) return false;
+
+            int ac, dc, contrast, temp, red, green, blue;
+            if (!TryRange(parts[1], 0, 100, out ac) || !TryRange(parts[2], 0, 100, out dc)
+                || !TryRange(parts[3], 0, 100, out contrast)
+                || !TryRange(parts[4], ColorTempMin, ColorTempMax, out temp)
+                || (temp - ColorTempMin) % ColorTempStep != 0
+                || !TryRange(parts[5], 0, 255, out red)
+                || !TryRange(parts[6], 0, 255, out green)
+                || !TryRange(parts[7], 0, 255, out blue))
+                return false;
+
+            config = new DisplayMode();
+            config.Type = type;
+            config.BrightnessAC = ac;
+            config.BrightnessDC = dc;
+            config.Contrast = contrast;
+            config.ColorTemp = temp;
+            config.Red = red;
+            config.Green = green;
+            config.Blue = blue;
+            return true;
+        }
+
+        private static string FormatDisplayModeConfig(DisplayMode config)
+        {
+            return config.Type.ToString() + "|" + config.BrightnessAC.ToString(CultureInfo.InvariantCulture)
+                + "|" + config.BrightnessDC.ToString(CultureInfo.InvariantCulture)
+                + "|" + ((int)config.Contrast).ToString(CultureInfo.InvariantCulture)
+                + "|" + config.ColorTemp.ToString(CultureInfo.InvariantCulture)
+                + "|" + config.Red.ToString(CultureInfo.InvariantCulture)
+                + "|" + config.Green.ToString(CultureInfo.InvariantCulture)
+                + "|" + config.Blue.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static bool TryRange(string text, int min, int max, out int value)
+        {
+            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return false;
+            return value >= min && value <= max;
+        }
+
+        private static DisplayMode FindSavedMode(UniwillClient client, DisplayModeType type)
+        {
+            List<DisplayMode> modes = client.ReadDisplayModes();
+            if (modes == null) return null;
+            foreach (DisplayMode mode in modes)
+            {
+                if (mode != null && mode.Type == type) return mode;
+            }
+            return null;
         }
 
         private static bool TryProfileIndex(string text, out ProfileIndex index)

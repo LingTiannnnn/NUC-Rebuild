@@ -18,24 +18,34 @@ namespace NUCFix.Core
     internal static class ReplayItems
     {
         public const string ProfileConfigPrefix = "profileConfig.";
+        public const string DisplayModeConfigPrefix = "displayModeConfig.";
 
         // Replay order is fixed: configurations first, then the active profile, then the
         // settings that a profile application can reset. Key locks follow because they are
         // independent of the profile and also belong to the cross-process desired state; the
         // display mode is independent of the profile in the same way. Keyboard lighting is
         // last: the switch goes first so an off state can suppress the color/brightness items.
+        // The lightbar follows the keyboard; it has no separate switch, so an extinguished
+        // color is replayed as the color 0|0|0 and needs no suppression rule.
         public static readonly string[] Order =
         {
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
-            "displayMode", "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc",
-            "keyboardBrightnessDc", "keyboardIdleTimerAc", "keyboardIdleTimerDc"
+            "keyOsd", "displayMode", "displayModeManagement",
+            "displayModeConfig.Standard", "displayModeConfig.Gaming", "displayModeConfig.Video",
+            "displayModeConfig.Reading", "displayModeConfig.Custom",
+            "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc",
+            "keyboardBrightnessDc", "keyboardIdleTimerAc", "keyboardIdleTimerDc",
+            "lightbarColorAc", "lightbarColorDc", "lightbarBreathing",
+            "lightbarIdleTimerAc", "lightbarIdleTimerDc"
         };
 
         public static string BaseItem(string key)
         {
             if (key != null && key.StartsWith(ProfileConfigPrefix, StringComparison.Ordinal))
                 return "profileConfig";
+            if (key != null && key.StartsWith(DisplayModeConfigPrefix, StringComparison.Ordinal))
+                return "displayModeConfig";
             return key;
         }
 
@@ -47,19 +57,28 @@ namespace NUCFix.Core
                 string name = key.Substring(ProfileConfigPrefix.Length);
                 return name == "Performance" || name == "Balanced" || name == "BatterySaver";
             }
+            if (key.StartsWith(DisplayModeConfigPrefix, StringComparison.Ordinal))
+            {
+                return PerformanceControls.IsDisplayModeName(key.Substring(DisplayModeConfigPrefix.Length));
+            }
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
-                || key == "keyWinLock" || key == "keyFnLock"
-                || key == "displayMode" || key == "keyboardLedsEnabled"
+                || key == "keyWinLock" || key == "keyFnLock" || key == "keyOsd"
+                || key == "displayMode" || key == "displayModeManagement"
+                || key == "keyboardLedsEnabled"
                 || key == "keyboardColor" || key == "keyboardBrightnessAc"
                 || key == "keyboardBrightnessDc" || key == "keyboardIdleTimerAc"
-                || key == "keyboardIdleTimerDc";
+                || key == "keyboardIdleTimerDc"
+                || key == "lightbarColorAc" || key == "lightbarColorDc"
+                || key == "lightbarBreathing" || key == "lightbarIdleTimerAc"
+                || key == "lightbarIdleTimerDc";
         }
 
         // Maps a confirmed console write to the key used by the persisted replay set.
         // Key locks and the display mode also enter the cross-process desired state;
         // benchmark mode stays transient and the battery pair is replayed by the vendor
-        // service from its registry.
+        // service from its registry. The console component is absent on purpose: its file
+        // name already is the persistent state, so replaying it would rename on every boot.
         public static bool TryKeyFor(string item, string canonical, out string key)
         {
             key = null;
@@ -75,13 +94,26 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "displayModeConfig")
+            {
+                string normalized;
+                string error;
+                if (!PerformanceControls.TryCanonicalize(item, canonical, out normalized, out error)) return false;
+                key = DisplayModeConfigPrefix + normalized.Split('|')[0];
+                return true;
+            }
+
             if (item == "profile" || item == "passiveCooling"
                 || item == "whisperMode" || item == "whisperFps"
-                || item == "keyWinLock" || item == "keyFnLock"
-                || item == "displayMode" || item == "keyboardLedsEnabled"
+                || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
+                || item == "displayMode" || item == "displayModeManagement"
+                || item == "keyboardLedsEnabled"
                 || item == "keyboardColor" || item == "keyboardBrightnessAc"
                 || item == "keyboardBrightnessDc" || item == "keyboardIdleTimerAc"
-                || item == "keyboardIdleTimerDc")
+                || item == "keyboardIdleTimerDc"
+                || item == "lightbarColorAc" || item == "lightbarColorDc"
+                || item == "lightbarBreathing" || item == "lightbarIdleTimerAc"
+                || item == "lightbarIdleTimerDc")
             {
                 key = item;
                 return true;

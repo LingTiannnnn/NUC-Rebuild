@@ -17,6 +17,15 @@ namespace NUCFix.Core
             }
         }
 
+        public static string OsdPipeName
+        {
+            get
+            {
+                string v = Environment.GetEnvironmentVariable("NUCFIX_OSD_PIPE");
+                return string.IsNullOrEmpty(v) ? "NUCFix.Osd.v1" : v;
+            }
+        }
+
         public static string Address
         {
             get
@@ -52,6 +61,7 @@ namespace NUCFix.Core
 
             bool console = false;
             string pipe = CoreConfig.PipeName;
+            string osdPipe = CoreConfig.OsdPipeName;
             string address = CoreConfig.Address;
             bool autoStart = CoreConfig.AutoStartService;
             int exitAfterMs = 0;
@@ -62,6 +72,7 @@ namespace NUCFix.Core
                 string a = args[i];
                 if (a == "--console") console = true;
                 else if (a == "--pipe" && i + 1 < args.Length) pipe = args[++i];
+                else if (a == "--osd-pipe" && i + 1 < args.Length) osdPipe = args[++i];
                 else if (a == "--address" && i + 1 < args.Length) address = args[++i];
                 else if (a == "--state" && i + 1 < args.Length) statePath = args[++i];
                 else if (a == "--no-service-start") autoStart = false;
@@ -72,7 +83,7 @@ namespace NUCFix.Core
                 }
                 else if (a == "--help")
                 {
-                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--address <ws-url>] [--state <path>] [--no-service-start] [--exit-after-ms <ms>]");
+                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--osd-pipe <name>] [--address <ws-url>] [--state <path>] [--no-service-start] [--exit-after-ms <ms>]");
                     return 0;
                 }
             }
@@ -98,7 +109,7 @@ namespace NUCFix.Core
                 return 3;
             }
 
-            Engine engine = new Engine(address, pipe, autoStart, log, statePath);
+            Engine engine = new Engine(address, pipe, autoStart, log, statePath, osdPipe);
 
             ManualResetEvent stop = new ManualResetEvent(false);
             int presses = 0;

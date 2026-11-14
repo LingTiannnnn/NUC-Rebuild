@@ -214,6 +214,19 @@ namespace NUCFix.Core
             if (KeyboardLighting.TryReadEnabled(out keyboardEnabled))
                 _cache.SetKeyboardLedsEnabled(keyboardEnabled);
 
+            // Same situation for the OSD flag: EnableOnScreenDisplay has no getter.
+            bool osdEnabled;
+            if (OsdState.TryReadEnabled(out osdEnabled))
+                _cache.SetOsdEnabled(osdEnabled);
+
+            // 组件开关的持久态就是文件名；进程态单独下发，启用后本次会话不会有进程。
+            bool consoleEnabled;
+            TryReadVendorConsole(out consoleEnabled);
+
+            // EnableDisplayModeManagement has no getter either; ModeEnable is the readback.
+            bool managementEnabled;
+            TryReadDisplayManagement(out managementEnabled);
+
             try
             {
                 Tuple<int, int> timers = _proxy.GetIdleTimerValue();
@@ -223,6 +236,27 @@ namespace NUCFix.Core
             catch (Exception ex)
             {
                 error = (error == null ? "" : error + "; ") + "keyboard idle " + ex.GetType().Name;
+            }
+
+            try
+            {
+                _cache.SetLightbarProfile(_proxy.GetCurrentLightbarProfile());
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "lightbar " + ex.GetType().Name;
+            }
+
+            try
+            {
+                Tuple<int, int> lightbarTimers = _proxy.GetLightBarIdleTimerValue();
+                if (lightbarTimers != null) _cache.SetLightbarIdleTimers(lightbarTimers.Item1, lightbarTimers.Item2);
+                anySucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                error = (error == null ? "" : error + "; ") + "lightbar idle " + ex.GetType().Name;
             }
 
             try
@@ -406,6 +440,28 @@ namespace NUCFix.Core
             return modes;
         }
 
+        public void UpdateDisplayMode(DisplayMode mode)
+        {
+            RequireProxy().UpdateDisplayMode(mode);
+        }
+
+        public void RecoverDisplayMode(int index)
+        {
+            RequireProxy().RecoverDisplayMode(index);
+        }
+
+        public void SetDisplayModeManagement(bool enabled)
+        {
+            RequireProxy().EnableDisplayModeManagement(enabled);
+        }
+
+        public bool TryReadDisplayManagement(out bool enabled)
+        {
+            if (!DisplayColorState.TryReadManagement(out enabled)) return false;
+            _cache.SetDisplayModeManagement(enabled);
+            return true;
+        }
+
         // Writes are addressed by the index the vendor service assigned to each saved mode, so
         // the type name is resolved against the live list before the one-way set call.
         public void SetDisplayModeType(string type)
@@ -481,6 +537,25 @@ namespace NUCFix.Core
             return true;
         }
 
+        public void SetOsdEnabled(bool enabled)
+        {
+            RequireProxy().EnableOnScreenDisplay(enabled);
+        }
+
+        public bool TryReadOsdEnabled(out bool enabled)
+        {
+            if (!OsdState.TryReadEnabled(out enabled)) return false;
+            _cache.SetOsdEnabled(enabled);
+            return true;
+        }
+
+        public bool TryReadVendorConsole(out bool enabled)
+        {
+            bool known = ConsoleComponent.TryReadEnabled(out enabled);
+            _cache.SetVendorConsole(enabled, known, VendorConsole.Running);
+            return known;
+        }
+
         public void SetKeyboardIdleTimer(int seconds, bool ac)
         {
             RequireProxy().SetIdleTimerValue(seconds, ac);
@@ -490,6 +565,55 @@ namespace NUCFix.Core
         {
             Tuple<int, int> timers = RequireProxy().GetIdleTimerValue();
             if (timers != null) _cache.SetKeyboardIdleTimers(timers.Item1, timers.Item2);
+            return timers;
+        }
+
+        // SetLightbarProfile replaces the whole profile, so a single-item write reads the
+        // current one first and keeps the untouched side, including its effect, as it is.
+        public void ApplyLightbarColor(bool ac, int r, int g, int b)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = proxy.GetCurrentLightbarProfile();
+            if (current == null || current.AcSetting == null || current.DcSetting == null)
+                throw new LightbarProfileNotFoundException();
+
+            LightbarProfile profile = new LightbarProfile();
+            profile.AcSetting = ac ? LightbarLighting.Monocolor(r, g, b) : LightbarLighting.Copy(current.AcSetting);
+            profile.DcSetting = ac ? LightbarLighting.Copy(current.DcSetting) : LightbarLighting.Monocolor(r, g, b);
+            profile.BreathingEnable = current.BreathingEnable;
+            proxy.SetLightbarProfile(profile);
+        }
+
+        public void ApplyLightbarBreathing(bool breathing)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = proxy.GetCurrentLightbarProfile();
+            if (current == null || current.AcSetting == null || current.DcSetting == null)
+                throw new LightbarProfileNotFoundException();
+
+            LightbarProfile profile = new LightbarProfile();
+            profile.AcSetting = LightbarLighting.Copy(current.AcSetting);
+            profile.DcSetting = LightbarLighting.Copy(current.DcSetting);
+            profile.BreathingEnable = breathing;
+            proxy.SetLightbarProfile(profile);
+        }
+
+        public void SetLightbarIdleTimer(int seconds, bool ac)
+        {
+            RequireProxy().SetLightBarIdleTimerValue(seconds, ac);
+        }
+
+        public LightbarProfile ReadLightbarProfile()
+        {
+            LightbarProfile profile = RequireProxy().GetCurrentLightbarProfile();
+            _cache.SetLightbarProfile(profile);
+            return profile;
+        }
+
+        public Tuple<int, int> ReadLightbarIdleTimers()
+        {
+            Tuple<int, int> timers = RequireProxy().GetLightBarIdleTimerValue();
+            if (timers != null) _cache.SetLightbarIdleTimers(timers.Item1, timers.Item2);
             return timers;
         }
 
@@ -580,11 +704,13 @@ namespace NUCFix.Core
         // ---- IUniwillServiceCallback: must never throw ----
 
         public void IdleTimerNotification(int AcSeconds, int DcSeconds) { Safe(delegate { _cache.SetKeyboardIdleTimers(AcSeconds, DcSeconds); }); }
-        public void LightBarIdleTimerNotification(int AcSeconds, int DcSeconds) { }
+        public void LightBarIdleTimerNotification(int AcSeconds, int DcSeconds) { Safe(delegate { _cache.SetLightbarIdleTimers(AcSeconds, DcSeconds); }); }
         public void EnableKeyboardLedsNotification(bool Enable) { Safe(delegate { _cache.SetKeyboardLedsEnabled(Enable); }); }
         public void ProjectAuroraStateNotification(bool Enable) { Safe(delegate { _cache.SetAurora(Enable); }); }
         public void CurrentKeyboardLedProfileNotification(KeyboardLedProfile CurrentProfile) { Safe(delegate { _cache.SetKeyboardProfile(CurrentProfile); }); }
         public void KeyboardBrightnessNotification(int Ac, int Dc) { Safe(delegate { _cache.SetKeyboardBrightness(Ac, Dc); }); }
+        // UWManager.CurrentLightbarProfileNotification has no call site in the vendor assembly,
+        // so the profile can only be read back actively.
         public void CurrentLightbarProfileNotification(LightbarProfile CurrentProfile) { }
         public void KeyStateNotification(KeyState State) { Safe(delegate { _cache.SetKeyState(State.Type, State.State); }); }
         public void CurrentProfile(ProfileIndex Index) { Safe(delegate { _cache.SetProfile(Index); }); }
@@ -597,7 +723,7 @@ namespace NUCFix.Core
         // The vendor never raises UpdateFanCurveNotification, so curve reads stay active.
         public void UpdateFanCurveSetting(FanCurveSetting Setting) { }
         public void BatteryStateNotification(BatteryState CurrentState) { }
-        public void OsdNotification(OsdType Type, int Status) { }
+        public void OsdNotification(OsdType Type, int Status) { Safe(delegate { _cache.SetOsdEvent(Type, Status); }); }
         public void DisplayModeCallback(DisplayMode Mode, bool Current)
         {
             // Only the current-mode callback is a readback; edits of saved modes use Current=false.

@@ -19,12 +19,16 @@ namespace NUCFix.Core
         private readonly WorkQueue _queue = new WorkQueue();
         private readonly string _address;
         private readonly string _pipeName;
+        private readonly string _osdPipeName;
         private readonly bool _autoStartService;
 
         private volatile bool _running;
         private Thread _worker;
         private PipeServer _pipe;
+        private OsdPipeServer _osdPipe;
         private volatile UniwillClient _client;
+        private DateTime _nextConsoleReadUtc = DateTime.MinValue;
+        private long _lastProfileOsdSeq;
         private StartupGuard _guard;
 
         private readonly DesiredStateStore _store;
@@ -46,9 +50,16 @@ namespace NUCFix.Core
         }
 
         public Engine(string address, string pipeName, bool autoStartService, Logger log, string statePath)
+            : this(address, pipeName, autoStartService, log, statePath, null)
+        {
+        }
+
+        public Engine(string address, string pipeName, bool autoStartService, Logger log,
+            string statePath, string osdPipeName)
         {
             _address = address;
             _pipeName = pipeName;
+            _osdPipeName = string.IsNullOrEmpty(osdPipeName) ? CoreConfig.OsdPipeName : osdPipeName;
             _autoStartService = autoStartService;
             _log = log;
             _store = new DesiredStateStore(
@@ -105,18 +116,37 @@ namespace NUCFix.Core
             }
             _pipe = pipe;
 
+            OsdPipeServer osdPipe = new OsdPipeServer(_osdPipeName, _cache, _log);
+            string osdError;
+            if (osdPipe.Start(out osdError))
+            {
+                _osdPipe = osdPipe;
+            }
+            else
+            {
+                // The renderer is an optional consumer: losing the side channel must not stop
+                // the console pipe, which is what the UI and the gates actually depend on.
+                _log.Write("osd pipe unavailable (" + _osdPipeName + "): " + osdError);
+            }
+
             _worker = new Thread(WorkerLoop);
             _worker.IsBackground = true;
             _worker.Name = "nucfix-core-worker";
             _worker.Start();
 
-            _log.Write("core started pipe=" + _pipeName + " address=" + _address);
+            _log.Write("core started pipe=" + _pipeName + " osdPipe="
+                + (_osdPipe != null ? _osdPipeName : "unavailable") + " address=" + _address);
             return true;
         }
 
         public void Stop()
         {
             _running = false;
+            if (_osdPipe != null)
+            {
+                _osdPipe.Stop();
+                _osdPipe = null;
+            }
             if (_pipe != null)
             {
                 _pipe.Stop();
@@ -376,6 +406,8 @@ namespace NUCFix.Core
                 bool connected = IsConnected();
                 if (!connected) _stableSinceUtc = DateTime.MinValue;
                 if (_running) TickReplay(connected);
+                if (connected) TickVendorConsole();
+                if (connected) TickPerformanceProfile();
 
                 WorkItem item = _queue.Take(250);
                 if (item == null) continue;
@@ -411,6 +443,63 @@ namespace NUCFix.Core
                 RunReplayItem(item);
                 return null;
             });
+        }
+
+        // The component's file names and its process change outside our writes (the vendor
+        // service relaunches it at session change, an external rename moves it), so a
+        // connect-time read would leave the console switch at a stale position until someone
+        // presses refresh. Re-read on the worker thread, which already owns all writes.
+        private void TickVendorConsole()
+        {
+            DateTime now = DateTime.UtcNow;
+            if (now < _nextConsoleReadUtc) return;
+            _nextConsoleReadUtc = now.AddMilliseconds(5000);
+            UniwillClient client = _client;
+            if (client == null) return;
+            bool enabled;
+            client.TryReadVendorConsole(out enabled);
+        }
+
+        // The performance hotkey changes the vendor profile without a Core write, so the
+        // console would show a stale mode until refresh. The OSD event is the trigger; the
+        // read itself stays on the worker thread that owns all backend calls.
+        internal static bool ShouldRefreshProfiles(string osdType, long osdSeq, long lastSeq)
+        {
+            return osdType == "PerformanceMode" && osdSeq != lastSeq;
+        }
+
+        // The vendor hotkey changes the saved profile under benchmark but benchmark keeps
+        // overriding it; unlike Whisper the vendor does not exit benchmark itself, so the
+        // first performance-key event exits it on our side before the profile is re-read.
+        internal static bool ShouldExitBenchmark(string osdType, bool benchmarkOn)
+        {
+            return osdType == "PerformanceMode" && benchmarkOn;
+        }
+
+        private void TickPerformanceProfile()
+        {
+            string type;
+            long seq;
+            _cache.OsdCursor(out type, out seq);
+            if (!ShouldRefreshProfiles(type, seq, _lastProfileOsdSeq)) return;
+            _lastProfileOsdSeq = seq;
+            UniwillClient client = _client;
+            if (client == null) return;
+            if (ShouldExitBenchmark(type, _cache.BenchmarkEnabled))
+            {
+                WriteResult write = WriteRunner.Run("benchmarkMode", "false",
+                    delegate { PerformanceControls.Apply(client, "benchmarkMode", "false"); },
+                    delegate { return PerformanceControls.Read(client, "benchmarkMode", "false"); },
+                    ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs),
+                    PerformanceControls.ApplyGapMs("benchmarkMode"), "benchmarkMode",
+                    delegate(string requested, string observed)
+                    {
+                        return PerformanceControls.MatchesReadback("benchmarkMode", requested, observed);
+                    });
+                ApplyWriteOutcome(_cache, write);
+                _log.Write("performance hotkey exited benchmark confirmed=" + write.Confirmed);
+            }
+            try { client.ReadProfiles(); } catch { }
         }
 
         private void RunReplayItem(ReplayItem item)
