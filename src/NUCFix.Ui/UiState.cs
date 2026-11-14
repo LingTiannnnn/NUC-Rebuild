@@ -310,9 +310,11 @@ namespace NUCFix.Ui
                 case "whisperFps": return "Whisper 目标帧率";
                 case "batteryMode": return "充电上限";
                 case "batteryChargeLimit": return "自定义充电上限";
-                case "keyWinLock": return "Windows 键锁定";
+                case "keyWinLock": return "Windows 键";
                 case "keyFnLock": return "Fn 锁定";
+                case "keyOsd": return "屏显提示（OSD）";
                 case "displayMode": return "显示模式";
+                case "vendorConsole": return "厂商色彩组件";
                 case "keyboardLedsEnabled": return "键盘灯";
                 case "keyboardColor": return "单区颜色";
                 case "keyboardBrightnessAc": return "外接电源亮度";
@@ -341,11 +343,20 @@ namespace NUCFix.Ui
                 case "keyboardIdleTimerDc": return IdleTimerText(value);
                 case "benchmarkMode":
                 case "passiveCooling":
-                case "keyWinLock":
                 case "keyFnLock":
+                case "keyOsd":
                 case "keyboardLedsEnabled":
                     if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "开";
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
+                    return value;
+                case "keyWinLock":
+                    // The switch is a Windows-key enable switch: vendor lock=true means 关.
+                    if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "关";
+                    if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "开";
+                    return value;
+                case "vendorConsole":
+                    if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "启用";
+                    if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "屏蔽";
                     return value;
                 default: return value;
             }
@@ -387,6 +398,8 @@ namespace NUCFix.Ui
                 case "DisplayModeNotFoundException": return "设备未提供该显示模式";
                 case "display mode not found": return "设备未提供该显示模式";
                 case "KeyboardLightingNotFoundException": return "设备未提供键盘灯状态";
+                case "ConsoleProcessDidNotExitException": return "厂商色彩组件进程未结束";
+                case "VendorConsoleRenameException": return "厂商色彩组件改名被拒绝：名字或哈希不符";
                 case "TimeoutException": return "设备服务响应超时";
                 default: return error;
             }

@@ -48,12 +48,12 @@ namespace NUCFix.Ui
                 new string[] { "BestBattery", "Custom", "AcMode" }, UiState.BatteryModeText),
             new ControlSpec("batteryChargeLimit", "battery", "自定义充电上限",
                 new string[] { "70", "80", "90" }, PercentLabel),
-            new ControlSpec("keyWinLock", "shortcuts", "Windows 键锁定",
+            new ControlSpec("keyWinLock", "shortcuts", "Windows 键",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyFnLock", "shortcuts", "Fn 锁定",
                 new string[] { "false", "true" }, BoolLabel),
-            new ControlSpec("displayMode", "display", "显示模式",
-                DisplayModeNames, UiState.DisplayModeText),
+            new ControlSpec("keyOsd", "shortcuts", "屏显提示（OSD）",
+                new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyboardLedsEnabled", "lighting", "键盘灯",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyboardColor", "lighting", "单区颜色",
@@ -65,8 +65,22 @@ namespace NUCFix.Ui
             new ControlSpec("keyboardIdleTimerAc", "lighting", "外接电源空闲熄灭",
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
             new ControlSpec("keyboardIdleTimerDc", "lighting", "电池空闲熄灭",
+                new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
+            new ControlSpec("lightbarColorAc", "lighting", "光条外接电源颜色",
+                new string[0], LevelsLabel),
+            new ControlSpec("lightbarColorDc", "lighting", "光条电池颜色",
+                new string[0], LevelsLabel),
+            new ControlSpec("lightbarBreathing", "lighting", "光条呼吸效果",
+                new string[] { "false", "true" }, BoolLabel),
+            new ControlSpec("lightbarIdleTimerAc", "lighting", "光条外接电源空闲熄灭",
+                new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
+            new ControlSpec("lightbarIdleTimerDc", "lighting", "光条电池空闲熄灭",
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText)
         };
+
+        public static readonly ControlSpec FullscreenPreference =
+            new ControlSpec("osdFullscreen", "shortcuts", "全屏时显示吐司",
+                new string[] { "false", "true" }, BoolLabel);
 
         public static ControlSpec Find(string item)
         {
@@ -74,6 +88,7 @@ namespace NUCFix.Ui
             {
                 if (All[i].Item == item) return All[i];
             }
+            if (item == FullscreenPreference.Item) return FullscreenPreference;
             return null;
         }
 
@@ -92,11 +107,30 @@ namespace NUCFix.Ui
             if (item == null || value == null) return null;
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
 
+            // Display rows live on DisplayPage, but the write surface still canonicalizes them.
+            if (item == "displayMode" || item == "displayModeRecover")
+            {
+                for (int i = 0; i < DisplayModeNames.Length; i++)
+                {
+                    if (DisplayModeNames[i] == value) return value;
+                }
+                return null;
+            }
+            if (item == "displayModeManagement" || item == "vendorConsole")
+            {
+                if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
+                if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
+                return null;
+            }
+
             ControlSpec spec = Find(item);
             if (spec == null) return null;
 
             if (item == "benchmarkMode" || item == "passiveCooling"
-                || item == "keyWinLock" || item == "keyFnLock" || item == "keyboardLedsEnabled")
+                || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
+                || item == "osdFullscreen"
+                || item == "keyboardLedsEnabled"
+                || item == "lightbarBreathing")
             {
                 if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
                 if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
@@ -122,6 +156,18 @@ namespace NUCFix.Ui
                 return seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
 
+            if (item == "lightbarColorAc" || item == "lightbarColorDc")
+            {
+                return CanonicalLevels(value);
+            }
+
+            if (item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc")
+            {
+                int seconds;
+                if (!int.TryParse(value, out seconds) || seconds < 0 || seconds > 18000) return null;
+                return seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
             for (int i = 0; i < spec.Values.Length; i++)
             {
                 if (spec.Values[i] == value) return value;
@@ -134,6 +180,40 @@ namespace NUCFix.Ui
             if (value == "true") return "开";
             if (value == "false") return "关";
             return "—";
+        }
+
+        public static string ConsoleLabel(string value)
+        {
+            if (value == "true") return "启用";
+            if (value == "false") return "屏蔽";
+            return "—";
+        }
+
+        // The lightbar takes 0-100 EC levels per channel, not a hex color: the vendor's own
+        // hex round trip is lossy, so the console keeps the exact level triple.
+        public static string CanonicalLevels(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            string[] parts = value.Split('|');
+            if (parts.Length != 3) return null;
+            int[] levels = new int[3];
+            for (int i = 0; i < 3; i++)
+            {
+                int level;
+                if (!int.TryParse(parts[i], out level) || level < 0 || level > 100) return null;
+                levels[i] = level;
+            }
+            return levels[0].ToString(System.Globalization.CultureInfo.InvariantCulture) + "|"
+                + levels[1].ToString(System.Globalization.CultureInfo.InvariantCulture) + "|"
+                + levels[2].ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static string LevelsLabel(string value)
+        {
+            string canonical = CanonicalLevels(value);
+            if (canonical == null) return "—";
+            string[] parts = canonical.Split('|');
+            return "R" + parts[0] + " G" + parts[1] + " B" + parts[2];
         }
 
         public static string PercentLabel(string value)
@@ -219,6 +299,7 @@ namespace NUCFix.Ui
         private string _progressText = "";
         private string _lastWhisperFps = "60";
         private string _lastCustomLimit = "80";
+        private string _pendingFullscreen = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
@@ -405,15 +486,46 @@ namespace NUCFix.Ui
             }
             else if (CurrentGroup == "shortcuts")
             {
-                AddStaged(changes, "keyWinLock");
+                string win = StagedValue("keyWinLock");
+                if (win.Length > 0) changes.Add(Change("keyWinLock", win == "true" ? "false" : "true"));
                 AddStaged(changes, "keyFnLock");
-            }
-            else if (CurrentGroup == "display")
-            {
-                AddStaged(changes, "displayMode");
+                AddStaged(changes, "keyOsd");
             }
 
             return changes;
+        }
+
+        public string StagedFullscreenPreference()
+        {
+            return StagedValue("osdFullscreen");
+        }
+
+        public void ApplyFullscreenPreference()
+        {
+            string value = _pendingFullscreen;
+            _pendingFullscreen = "";
+            if (value.Length == 0) return;
+            WriteFullscreenFlag(value == "true");
+            RemoveStaged("osdFullscreen");
+            UpdateRows();
+        }
+
+        internal static bool ReadFullscreenFlag()
+        {
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                if (key == null) return false;
+                object raw = key.GetValue("OsdShowInFullscreen");
+                return raw is int && (int)raw == 1;
+            }
+        }
+
+        private static void WriteFullscreenFlag(bool show)
+        {
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+            {
+                key.SetValue("OsdShowInFullscreen", show ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+            }
         }
 
         public void SetApplyingProgress(int index, int total, string itemLabel)
@@ -542,47 +654,9 @@ namespace NUCFix.Ui
                 ControlSpec spec = ControlSpec.All[i];
                 if (spec.Group != CurrentGroup) continue;
                 if (FindCatalogItem(spec.Item) == null) continue;
-
-                RowView row = new RowView();
-                row.Spec = spec;
-
-                Grid rowGrid = new Grid();
-                rowGrid.Margin = new Thickness(0, 0, 0, 14);
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                StackPanel left = new StackPanel();
-                TextBlock label = new TextBlock();
-                label.Text = spec.Label;
-                label.FontSize = 13;
-                label.FontWeight = FontWeights.Bold;
-                label.Foreground = Theme.Ink;
-                left.Children.Add(label);
-
-                row.Current = new TextBlock();
-                row.Current.FontSize = 11;
-                row.Current.Foreground = Theme.Muted;
-                row.Current.Margin = new Thickness(0, 4, 0, 0);
-                left.Children.Add(row.Current);
-
-                row.Note = new TextBlock();
-                row.Note.FontSize = 10;
-                row.Note.Foreground = Theme.Muted;
-                row.Note.TextWrapping = TextWrapping.Wrap;
-                row.Note.Margin = new Thickness(0, 3, 0, 0);
-                left.Children.Add(row.Note);
-
-                Grid.SetColumn(left, 0);
-                rowGrid.Children.Add(left);
-
-                row.Options = new WrapPanel();
-                row.Options.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(row.Options, 1);
-                rowGrid.Children.Add(row.Options);
-
-                _rowsPanel.Children.Add(rowGrid);
-                _rows.Add(row);
+                AddRow(spec);
             }
+            if (CurrentGroup == "shortcuts") AddRow(ControlSpec.FullscreenPreference);
 
             int planned = 0;
             for (int i = 0; i < _catalogItems.Count; i++)
@@ -600,6 +674,50 @@ namespace NUCFix.Ui
             }
         }
 
+        private RowView AddRow(ControlSpec spec)
+        {
+            RowView row = new RowView();
+            row.Spec = spec;
+
+            Grid rowGrid = new Grid();
+            rowGrid.Margin = new Thickness(0, 0, 0, 14);
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            StackPanel left = new StackPanel();
+            TextBlock label = new TextBlock();
+            label.Text = spec.Label;
+            label.FontSize = 13;
+            label.FontWeight = FontWeights.Bold;
+            label.Foreground = Theme.Ink;
+            left.Children.Add(label);
+
+            row.Current = new TextBlock();
+            row.Current.FontSize = 11;
+            row.Current.Foreground = Theme.Muted;
+            row.Current.Margin = new Thickness(0, 4, 0, 0);
+            left.Children.Add(row.Current);
+
+            row.Note = new TextBlock();
+            row.Note.FontSize = 10;
+            row.Note.Foreground = Theme.Muted;
+            row.Note.TextWrapping = TextWrapping.Wrap;
+            row.Note.Margin = new Thickness(0, 3, 0, 0);
+            left.Children.Add(row.Note);
+
+            Grid.SetColumn(left, 0);
+            rowGrid.Children.Add(left);
+
+            row.Options = new WrapPanel();
+            row.Options.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(row.Options, 1);
+            rowGrid.Children.Add(row.Options);
+
+            _rowsPanel.Children.Add(rowGrid);
+            _rows.Add(row);
+            return row;
+        }
+
         private void UpdateRows()
         {
             for (int i = 0; i < _rows.Count; i++)
@@ -608,6 +726,7 @@ namespace NUCFix.Ui
                 CatalogItem catalogItem = FindCatalogItem(row.Spec.Item);
                 row.Supported = catalogItem != null && catalogItem.TakenOver &&
                     (string.IsNullOrEmpty(catalogItem.Feature) ? _connected : _features.Contains(catalogItem.Feature));
+                if (row.Spec.Item == "osdFullscreen") row.Supported = true;
 
                 string live;
                 row.Known = TryCurrent(row.Spec, _snapshot, out live);
@@ -668,11 +787,6 @@ namespace NUCFix.Ui
                 {
                     row.Enabled = false;
                 }
-                else if (row.Spec.Item == "displayMode" && AvailableDisplayModes().Length == 0)
-                {
-                    row.Enabled = false;
-                    row.LockNote = "本机未保存显示模式";
-                }
 
                 string currentPrefix = row.Spec.Item == "batteryChargeLimit" ? "存档：" : "当前：";
                 row.Current.Text = currentPrefix + (row.Known ? row.Spec.Labeler(row.Live) : "—");
@@ -718,7 +832,7 @@ namespace NUCFix.Ui
         {
             row.Options.Children.Clear();
             string selected = row.Staged.Length > 0 ? row.Staged : row.Live;
-            string[] values = row.Spec.Item == "displayMode" ? AvailableDisplayModes() : row.Spec.Values;
+            string[] values = row.Spec.Values;
             for (int i = 0; i < values.Length; i++)
             {
                 string value = values[i];
@@ -749,31 +863,6 @@ namespace NUCFix.Ui
             }
         }
 
-        // The saved modes are the only source of the buttons: without them the row stays read-only.
-        private string[] AvailableDisplayModes()
-        {
-            List<string> modes = new List<string>();
-            if (_snapshot != null)
-            {
-                object value;
-                if (_snapshot.TryGetValue("displayModes", out value))
-                {
-                    System.Collections.IList list = value as System.Collections.IList;
-                    if (list != null)
-                    {
-                        for (int i = 0; i < list.Count; i++)
-                        {
-                            Dictionary<string, object> mode = list[i] as Dictionary<string, object>;
-                            if (mode == null) continue;
-                            string type = UiState.GetString(mode, "type");
-                            if (ControlSpec.IsDisplayModeName(type)) modes.Add(type);
-                        }
-                    }
-                }
-            }
-            return modes.ToArray();
-        }
-
         private void UpdateStatus()
         {
             if (_applying)
@@ -783,7 +872,7 @@ namespace NUCFix.Ui
                 return;
             }
 
-            int pending = PendingChanges().Count;
+            int pending = PendingChanges().Count + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0);
             _applyButton.IsEnabled = pending > 0 && _connected;
             if (pending > 0)
             {
@@ -803,7 +892,8 @@ namespace NUCFix.Ui
             // A rejected send clears _staged below, so a disconnected apply would drop the batch.
             if (!_connected) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
-            if (changes.Count == 0) return;
+            _pendingFullscreen = StagedValue("osdFullscreen");
+            if (changes.Count == 0 && _pendingFullscreen.Length == 0) return;
 
             _applying = true;
             _progressText = "正在应用…";
@@ -911,13 +1001,24 @@ namespace NUCFix.Ui
             if (spec.Item == "keyWinLock")
             {
                 if (!UiState.GetBool(snapshot, "keyWinLockKnown")) return false;
-                value = UiState.GetBool(snapshot, "keyWinLock") ? "true" : "false";
+                value = UiState.GetBool(snapshot, "keyWinLock") ? "false" : "true";
+                return true;
+            }
+            if (spec.Item == "osdFullscreen")
+            {
+                value = ReadFullscreenFlag() ? "true" : "false";
                 return true;
             }
             if (spec.Item == "keyFnLock")
             {
                 if (!UiState.GetBool(snapshot, "keyFnLockKnown")) return false;
                 value = UiState.GetBool(snapshot, "keyFnLock") ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "keyOsd")
+            {
+                if (!UiState.GetBool(snapshot, "keyOsdKnown")) return false;
+                value = UiState.GetBool(snapshot, "keyOsd") ? "true" : "false";
                 return true;
             }
             if (spec.Item == "whisperFps")
@@ -933,12 +1034,6 @@ namespace NUCFix.Ui
                 if (level < 0) return false;
                 value = level.ToString();
                 return true;
-            }
-            if (spec.Item == "displayMode")
-            {
-                if (!UiState.GetBool(snapshot, "displayModeKnown")) return false;
-                value = UiState.GetString(snapshot, "displayMode");
-                return !string.IsNullOrEmpty(value) && spec.Labeler(value) != "—";
             }
             if (spec.Item == "profile") value = UiState.GetString(snapshot, "profile");
             else if (spec.Item == "whisperMode") value = UiState.GetString(snapshot, "whisperMode");

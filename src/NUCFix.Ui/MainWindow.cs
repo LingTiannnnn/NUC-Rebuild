@@ -26,6 +26,7 @@ namespace NUCFix.Ui
         private readonly ProfileConfigPage _profileConfigPage;
         private readonly LightingPage _lightingPage;
         private readonly FanPage _fanPage;
+        private readonly DisplayPage _displayPage;
         private readonly DefaultsDocument _defaults;
         private readonly List<KeyValuePair<string, string>> _setOnce;
         private IWriteClient _writeClient;
@@ -85,6 +86,17 @@ namespace NUCFix.Ui
         private IWriteProgress _writePage;
         private int _profileSettleMs = 3000;
 
+        private OsdAutostart _osdAutostart = new OsdAutostart();
+        private bool _osdSyncedKnown;
+        private bool _osdSynced;
+        private string _osdSyncError = "";
+
+        internal OsdAutostart OsdRuntime
+        {
+            get { return _osdAutostart; }
+            set { _osdAutostart = value; }
+        }
+
         public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce)
             : this(pipe, intervalMs, dumpPath, refreshOnce, "control", null, null)
         {
@@ -129,6 +141,7 @@ namespace NUCFix.Ui
             _profileConfigPage = new ProfileConfigPage();
             _lightingPage = new LightingPage();
             _fanPage = new FanPage();
+            _displayPage = new DisplayPage();
 
             _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
             _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
@@ -145,6 +158,9 @@ namespace NUCFix.Ui
             _lightingPage.BackRequested += delegate { BackToControl(); };
             _fanPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
             _fanPage.BackRequested += delegate { BackToControl(); };
+            _displayPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartDisplayApply(writes); };
+            _displayPage.BackRequested += delegate { BackToControl(); };
+            _displayPage.RecoverRequested += delegate { ConfirmDisplayRecover(); };
 
             BuildLayout();
 
@@ -270,6 +286,14 @@ namespace NUCFix.Ui
                 _groupState = "ready";
                 _subtitleText.Text = "控制台 · 风扇";
             }
+            else if (page == "display")
+            {
+                _host.Content = _displayPage.Root;
+                _page = "display";
+                _group = "display";
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · 显示设置";
+            }
             else if (page == "settings" && _settingsPage.CurrentGroup.Length > 0)
             {
                 ControlGroup group = ControlPage.FindGroup(_settingsPage.CurrentGroup);
@@ -318,7 +342,7 @@ namespace NUCFix.Ui
                 if (group.Key == "lighting")
                 {
                     _lightingPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
-                        LightingSupported());
+                        LightingSupported(), LightbarSupported());
                     NavigateTo("lighting");
                     return;
                 }
@@ -328,6 +352,13 @@ namespace NUCFix.Ui
                     _fanPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
                         BenchmarkOn());
                     NavigateTo("fan");
+                    return;
+                }
+
+                if (group.Key == "display")
+                {
+                    _displayPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"));
+                    NavigateTo("display");
                     return;
                 }
 
@@ -378,6 +409,19 @@ namespace NUCFix.Ui
         {
             return _snapshot != null && UiState.GetBool(_snapshot, "connected")
                 && _catalog != null && _catalog.GroupState("lighting", _features, true) == "ready";
+        }
+
+        // The lighting group is ready when either subsystem is supported, so the lightbar
+        // rows need their own catalog item check rather than the group state.
+        private bool LightbarSupported()
+        {
+            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected") || _catalog == null) return false;
+            List<CatalogItem> items = _catalog.Items("lighting");
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Id == "lightbarSingleColor") return _catalog.Supports(items[i], _features, true);
+            }
+            return false;
         }
 
         private void OnSnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
@@ -460,6 +504,27 @@ namespace NUCFix.Ui
             _lastPhaseLogged = "connecting";
         }
 
+        // The flag can flip without a UI write (startup replay, or the vendor's own console), so
+        // the Run value and the renderer follow the observed flag rather than the last click.
+        private void SyncOsdAutostart()
+        {
+            if (_snapshot == null) return;
+            if (!UiState.GetBool(_snapshot, "keyOsdKnown")) return;
+
+            bool enabled = UiState.GetBool(_snapshot, "keyOsd");
+            if (_osdSyncedKnown && _osdSynced == enabled) return;
+
+            string error;
+            bool ok = enabled ? _osdAutostart.Enable(out error) : _osdAutostart.Disable(out error);
+            _osdSyncedKnown = ok;
+            _osdSynced = enabled;
+            if (!ok && error != _osdSyncError)
+            {
+                AppendMessage(StatusLevel.Error, "屏显提示进程" + (enabled ? "启动" : "结束") + "失败：" + error);
+            }
+            _osdSyncError = ok ? "" : error;
+        }
+
         private void ApplySnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
         {
             _snapshot = snapshot;
@@ -490,6 +555,7 @@ namespace NUCFix.Ui
 
             _lastReadUtc = UiState.ParseUtc(snapshot, "lastReadUtc");
             _snapshots++;
+            SyncOsdAutostart();
 
             bool connected = UiState.GetBool(snapshot, "connected");
             _catalog = CatalogModel.Parse(snapshot);
@@ -499,9 +565,10 @@ namespace NUCFix.Ui
             {
                 _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
             }
-            _lightingPage.Update(snapshot, connected, LightingSupported());
+            _lightingPage.Update(snapshot, connected, LightingSupported(), LightbarSupported());
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
             _fanPage.Update(snapshot, connected, BenchmarkOn());
+            _displayPage.Update(snapshot, connected);
 
             _monitorPage.SetSnapshot(snapshot);
             _monitorPage.SetMetrics(UiState.MetricsText(snapshot));
@@ -717,9 +784,18 @@ namespace NUCFix.Ui
 
         private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
         {
+            if (writes.Count == 0 && _settingsPage.StagedFullscreenPreference().Length > 0)
+            {
+                _settingsPage.ApplyFullscreenPreference();
+                _settingsPage.ApplyCompleted(0, 0, false, "");
+                AppendMessage(StatusLevel.Ok, "全屏吐司偏好已应用");
+                Dump();
+                return;
+            }
             string error;
             if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
             {
+                _settingsPage.ApplyFullscreenPreference();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();
@@ -757,6 +833,29 @@ namespace NUCFix.Ui
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();
             }
+        }
+
+        private void StartDisplayApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _displayPage, out error))
+            {
+                _displayPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
+        private void ConfirmDisplayRecover()
+        {
+            string mode = _displayPage.EditMode;
+            if (mode.Length == 0) return;
+            bool confirmed = ConfirmDialog.Show(this, "恢复默认色彩",
+                "把「" + UiState.DisplayModeText(mode) + "」的亮度、对比度、色温与 RGB 恢复为出厂值？该操作会覆盖此模式的自定义编辑。",
+                "恢复默认", "取消");
+            if (!confirmed) return;
+            _displayPage.StageRecover();
+            Dump();
         }
 
         private bool StartWriteSequence(List<KeyValuePair<string, string>> writes, string source,
@@ -948,6 +1047,7 @@ namespace NUCFix.Ui
             if (_writePage != null)
             {
                 _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
+                if (_writePage == _settingsPage) _settingsPage.ApplyFullscreenPreference();
                 _writePage = null;
             }
 
@@ -1021,7 +1121,7 @@ namespace NUCFix.Ui
                     : new List<CatalogItem>();
                 _settingsPage.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
             }
-            _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported());
+            _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported(), LightbarSupported());
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
@@ -1184,8 +1284,20 @@ namespace NUCFix.Ui
                 state["keyWinLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLockKnown");
                 state["keyFnLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLock");
                 state["keyFnLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLockKnown");
+                state["keyOsd"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsd");
+                state["keyOsdKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsdKnown");
+                state["osdSeq"] = _snapshot != null ? UiState.GetInt(_snapshot, "osdSeq") : 0;
+                state["osdType"] = _snapshot != null ? UiState.GetString(_snapshot, "osdType") : "";
+                state["osdStatus"] = _snapshot != null ? UiState.GetInt(_snapshot, "osdStatus") : 0;
+                state["osdRunKeyPresent"] = _osdAutostart.RunKeyPresent;
+                state["osdProcessRunning"] = _osdAutostart.ProcessRunning;
+                state["osdShowInFullscreen"] = SettingsPage.ReadFullscreenFlag();
+                state["osdSyncError"] = _osdSyncError;
                 state["displayMode"] = _snapshot != null ? UiState.GetString(_snapshot, "displayMode") : "";
                 state["displayModeKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeKnown");
+                state["vendorConsoleEnabled"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleEnabled");
+                state["vendorConsoleKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleKnown");
+                state["vendorConsoleRunning"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleRunning");
                 object displayModesValue;
                 int displayModeCount = 0;
                 if (_snapshot != null && _snapshot.TryGetValue("displayModes", out displayModesValue))
@@ -1208,9 +1320,38 @@ namespace NUCFix.Ui
                 state["keyboardIdleTimerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardIdleTimerKnown");
                 state["keyboardEffect"] = _snapshot != null ? UiState.GetString(_snapshot, "keyboardEffect") : "";
                 state["keyboardEffectKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyboardEffectKnown");
+                state["lightbarColorAc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarColorAc") : "";
+                state["lightbarColorDc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarColorDc") : "";
+                state["lightbarEffectAc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarEffectAc") : "";
+                state["lightbarEffectDc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarEffectDc") : "";
+                state["lightbarBreathing"] = _snapshot != null && UiState.GetBool(_snapshot, "lightbarBreathing");
+                state["lightbarProfileKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "lightbarProfileKnown");
+                state["lightbarIdleTimerAc"] = _snapshot != null ? UiState.GetInt(_snapshot, "lightbarIdleTimerAc") : -1;
+                state["lightbarIdleTimerDc"] = _snapshot != null ? UiState.GetInt(_snapshot, "lightbarIdleTimerDc") : -1;
+                state["lightbarIdleTimerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "lightbarIdleTimerKnown");
+                state["lightbarLastColorAc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastColorAc") : "";
+                state["lightbarLastColorDc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastColorDc") : "";
                 state["powerPluggedIn"] = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
                 state["powerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
                 state["lightingRowCount"] = _lightingPage.RowCount;
+                state["shortcutRowCount"] = _settingsPage.CurrentGroup == "shortcuts" ? _settingsPage.RowCount : 0;
+                state["displayRowCount"] = _page == "display" ? _displayPage.RowCount : 0;
+                state["displayStaged"] = _displayPage.PendingChanges().Count;
+                state["displayLocked"] = _displayPage.Locked;
+                state["displayEditMode"] = _displayPage.EditMode;
+                state["displayManagement"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagement");
+                state["displayManagementKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagementKnown");
+                state["displayVendorConsole"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleEnabled");
+                state["displayVendorConsoleRunning"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleRunning");
+                List<Dictionary<string, object>> displayFields = new List<Dictionary<string, object>>();
+                foreach (KeyValuePair<string, string> change in _displayPage.PendingChanges())
+                {
+                    Dictionary<string, object> field = new Dictionary<string, object>();
+                    field["item"] = change.Key;
+                    field["value"] = change.Value;
+                    displayFields.Add(field);
+                }
+                state["displayStagedFields"] = displayFields;
                 state["lightingStaged"] = _lightingPage.PendingChanges().Count;
                 state["lightingStagedEnabled"] = _lightingPage.StagedEnabled;
                 state["lightingStagedColor"] = _lightingPage.StagedColor;
@@ -1218,6 +1359,13 @@ namespace NUCFix.Ui
                 state["lightingStagedBrightnessDc"] = _lightingPage.StagedBrightnessDc;
                 state["lightingStagedIdleTimerAc"] = _lightingPage.StagedIdleTimerAc;
                 state["lightingStagedIdleTimerDc"] = _lightingPage.StagedIdleTimerDc;
+                state["lightbarSwitchAc"] = _lightingPage.LightbarSwitchAc;
+                state["lightbarSwitchDc"] = _lightingPage.LightbarSwitchDc;
+                state["lightingStagedLightbarColorAc"] = _lightingPage.StagedLightbarColorAc;
+                state["lightingStagedLightbarColorDc"] = _lightingPage.StagedLightbarColorDc;
+                state["lightingStagedLightbarBreathing"] = _lightingPage.StagedLightbarBreathing;
+                state["lightingStagedLightbarIdleTimerAc"] = _lightingPage.StagedLightbarIdleTimerAc;
+                state["lightingStagedLightbarIdleTimerDc"] = _lightingPage.StagedLightbarIdleTimerDc;
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;

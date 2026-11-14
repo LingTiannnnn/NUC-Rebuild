@@ -1,0 +1,660 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace NUCFix.Ui
+{
+    internal sealed class DisplayPage : IWriteProgress
+    {
+        private sealed class SliderRow
+        {
+            public string Field;
+            public int Min;
+            public int Max;
+            public int Step;
+            public Slider Slider;
+            public TextBlock Value;
+        }
+
+        private TextBlock _title;
+        private TextBlock _summary;
+        private TextBlock _status;
+        private Button _applyButton;
+        private StackPanel _body;
+
+        private readonly List<string> _rowKeys = new List<string>();
+        private readonly Dictionary<string, Button> _consoleButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Button> _managementButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Button> _modeButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Button> _editButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private TextBlock _consoleNote;
+        private TextBlock _managementNote;
+        private TextBlock _modeNote;
+        private TextBlock _editNote;
+        private WrapPanel _modeOptions;
+        private WrapPanel _editOptions;
+        private readonly List<SliderRow> _sliders = new List<SliderRow>();
+        private Border _preview;
+        private TextBlock _previewText;
+        private Button _recoverButton;
+        private TextBlock _recoverNote;
+
+        private Dictionary<string, object> _snapshot;
+        private bool _connected;
+        private bool _applying;
+        private bool _syncing;
+        private string _progressText = "";
+        private string _renderKey = "";
+
+        private string _stagedConsole = "";
+        private string _stagedManagement = "";
+        private string _stagedMode = "";
+        private string _editMode = "";
+        private readonly Dictionary<string, int[]> _stagedFields = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        private readonly Dictionary<string, bool> _stagedRecover = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
+        public event Action BackRequested;
+        public event Action RecoverRequested;
+
+        public FrameworkElement Root { get; private set; }
+        public Button ApplyButton { get { return _applyButton; } }
+        public Button RecoverButton { get { return _recoverButton; } }
+        public int RowCount { get { return _rowKeys.Count; } }
+        public string EditMode { get { return _editMode; } }
+        public bool Locked { get { return !_connected; } }
+
+        public DisplayPage()
+        {
+            BuildLayout();
+        }
+
+        public void Show(Dictionary<string, object> snapshot, bool connected)
+        {
+            _snapshot = snapshot;
+            _connected = connected;
+            if (_editMode.Length == 0 || !SavedModes().Contains(_editMode))
+            {
+                _editMode = LiveMode();
+                if (_editMode.Length == 0 || !SavedModes().Contains(_editMode))
+                {
+                    List<string> modes = SavedModes();
+                    _editMode = modes.Count > 0 ? modes[0] : "";
+                }
+            }
+            Refresh();
+        }
+
+        public void Update(Dictionary<string, object> snapshot, bool connected)
+        {
+            Show(snapshot, connected);
+        }
+
+        public List<KeyValuePair<string, string>> PendingChanges()
+        {
+            List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
+            if (_stagedConsole.Length > 0) writes.Add(new KeyValuePair<string, string>("vendorConsole", _stagedConsole));
+            if (_stagedManagement.Length > 0) writes.Add(new KeyValuePair<string, string>("displayModeManagement", _stagedManagement));
+            if (_stagedMode.Length > 0) writes.Add(new KeyValuePair<string, string>("displayMode", _stagedMode));
+            foreach (string mode in ControlSpec.DisplayModeNames)
+            {
+                int[] fields;
+                if (!_stagedFields.TryGetValue(mode, out fields)) continue;
+                writes.Add(new KeyValuePair<string, string>("displayModeConfig", FormatConfig(mode, fields)));
+            }
+            foreach (string mode in ControlSpec.DisplayModeNames)
+            {
+                bool recover;
+                if (_stagedRecover.TryGetValue(mode, out recover) && recover)
+                    writes.Add(new KeyValuePair<string, string>("displayModeRecover", mode));
+            }
+            return writes;
+        }
+
+        public bool SelectConsole(string value)
+        {
+            if (!ConsoleEnabled() || (value != "true" && value != "false")) return false;
+            _stagedConsole = value == LiveConsole() ? "" : value;
+            Refresh();
+            return true;
+        }
+
+        public bool SelectManagement(string value)
+        {
+            if (!ManagementEnabled() || (value != "true" && value != "false")) return false;
+            _stagedManagement = value == LiveManagement() ? "" : value;
+            Refresh();
+            return true;
+        }
+
+        public bool SelectMode(string value)
+        {
+            if (!ModeEnabled() || !SavedModes().Contains(value)) return false;
+            _stagedMode = value == LiveMode() ? "" : value;
+            Refresh();
+            return true;
+        }
+
+        public bool SelectEditMode(string value)
+        {
+            if (!_connected || !SavedModes().Contains(value)) return false;
+            _editMode = value;
+            Refresh();
+            return true;
+        }
+
+        public bool SetField(string field, int value)
+        {
+            if (!_connected || _editMode.Length == 0) return false;
+            SliderRow row = FindSlider(field);
+            if (row == null || value < row.Min || value > row.Max) return false;
+            if ((value - row.Min) % row.Step != 0) return false;
+            int[] fields = CurrentFields();
+            int index = FieldIndex(field);
+            if (index < 0) return false;
+            fields[index] = value;
+            int[] live = LiveFields(_editMode);
+            bool same = live != null;
+            if (same)
+            {
+                for (int i = 0; i < 7; i++)
+                {
+                    if (fields[i] != live[i]) { same = false; break; }
+                }
+            }
+            if (same) _stagedFields.Remove(_editMode);
+            else _stagedFields[_editMode] = fields;
+            _stagedRecover.Remove(_editMode);
+            Refresh();
+            return true;
+        }
+
+        public void StageRecover()
+        {
+            if (!_connected || _editMode.Length == 0) return;
+            _stagedFields.Remove(_editMode);
+            _stagedRecover[_editMode] = true;
+            Refresh();
+        }
+
+        public void SetApplyingProgress(int index, int total, string itemLabel)
+        {
+            _applying = true;
+            _progressText = "正在应用 " + (index + 1) + "/" + total + "：" + itemLabel;
+            Refresh();
+        }
+
+        public void ApplyCompleted(int confirmed, int failed, bool stopped, string reason)
+        {
+            _applying = false;
+            _progressText = "";
+            if (stopped)
+            {
+                _progressText = reason.Length > 0 ? reason : "应用已停止";
+            }
+            else if (failed == 0)
+            {
+                _stagedConsole = "";
+                _stagedManagement = "";
+                _stagedMode = "";
+                _stagedFields.Clear();
+                _stagedRecover.Clear();
+                _progressText = "已应用 " + confirmed + " 项";
+            }
+            else
+            {
+                _progressText = confirmed + " 项确认，" + failed + " 项失败";
+            }
+            Refresh();
+        }
+
+        public string RowState(int index)
+        {
+            string key = _rowKeys[index];
+            if (key == "console") return ConsoleEnabled() ? (_stagedConsole.Length > 0 ? "staged" : "ready") : "locked";
+            if (key == "management") return ManagementEnabled() ? (_stagedManagement.Length > 0 ? "staged" : "ready") : "locked";
+            if (key == "mode") return ModeEnabled() ? (_stagedMode.Length > 0 ? "staged" : "ready") : "locked";
+            if (key == "edit") return _connected && SavedModes().Count > 0 ? "ready" : "locked";
+            if (key == "color") return _connected && _editMode.Length > 0 ? "ready" : "locked";
+            return _connected && _editMode.Length > 0 ? "ready" : "locked";
+        }
+
+        public string ConsoleNote { get { return _consoleNote.Text; } }
+        public string RecoverNote { get { return _recoverNote.Text; } }
+
+        private bool ConsoleEnabled()
+        {
+            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleKnown");
+        }
+
+        private bool ManagementEnabled()
+        {
+            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagementKnown");
+        }
+
+        private bool ModeEnabled()
+        {
+            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "displayModeKnown") && SavedModes().Count > 0;
+        }
+
+        private string LiveConsole()
+        {
+            return _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleEnabled") ? "true" : "false";
+        }
+
+        private string LiveManagement()
+        {
+            return _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagement") ? "true" : "false";
+        }
+
+        private string LiveMode()
+        {
+            return _snapshot != null ? UiState.GetString(_snapshot, "displayMode") : "";
+        }
+
+        private List<string> SavedModes()
+        {
+            List<string> modes = new List<string>();
+            if (_snapshot == null) return modes;
+            object value;
+            if (!_snapshot.TryGetValue("displayModes", out value)) return modes;
+            IList list = value as IList;
+            if (list == null) return modes;
+            foreach (object entry in list)
+            {
+                Dictionary<string, object> mode = entry as Dictionary<string, object>;
+                if (mode == null) continue;
+                object type;
+                if (mode.TryGetValue("type", out type) && type is string) modes.Add((string)type);
+            }
+            return modes;
+        }
+
+        private int[] LiveFields(string mode)
+        {
+            if (_snapshot == null || mode.Length == 0) return null;
+            object value;
+            if (!_snapshot.TryGetValue("displayModes", out value)) return null;
+            IList list = value as IList;
+            if (list == null) return null;
+            foreach (object entry in list)
+            {
+                Dictionary<string, object> item = entry as Dictionary<string, object>;
+                if (item == null) continue;
+                object type;
+                if (!item.TryGetValue("type", out type) || !(type is string) || (string)type != mode) continue;
+                return new int[]
+                {
+                    UiState.GetInt(item, "brightnessAc"), UiState.GetInt(item, "brightnessDc"),
+                    UiState.GetInt(item, "contrast"), UiState.GetInt(item, "colorTemp"),
+                    UiState.GetInt(item, "red"), UiState.GetInt(item, "green"), UiState.GetInt(item, "blue")
+                };
+            }
+            return null;
+        }
+
+        private int[] CurrentFields()
+        {
+            int[] staged;
+            if (_stagedFields.TryGetValue(_editMode, out staged)) return (int[])staged.Clone();
+            int[] live = LiveFields(_editMode);
+            if (live != null) return live;
+            return new int[] { 50, 50, 50, 6500, 128, 128, 128 };
+        }
+
+        private static string FormatConfig(string mode, int[] fields)
+        {
+            return mode + "|" + fields[0].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[1].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[2].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[3].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[4].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[5].ToString(CultureInfo.InvariantCulture)
+                + "|" + fields[6].ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static int FieldIndex(string field)
+        {
+            if (field == "BrightnessAc") return 0;
+            if (field == "BrightnessDc") return 1;
+            if (field == "Contrast") return 2;
+            if (field == "ColorTemp") return 3;
+            if (field == "R") return 4;
+            if (field == "G") return 5;
+            if (field == "B") return 6;
+            return -1;
+        }
+
+        private SliderRow FindSlider(string field)
+        {
+            foreach (SliderRow row in _sliders)
+            {
+                if (row.Field == field) return row;
+            }
+            return null;
+        }
+
+        private void Refresh()
+        {
+            List<string> modes = SavedModes();
+            string key = (_connected ? "1" : "0") + (_applying ? "1" : "0") + "|" + LiveConsole() + "|" + LiveManagement()
+                + "|" + LiveMode() + "|" + _editMode + "|" + string.Join(",", modes.ToArray())
+                + "|" + _stagedConsole + "|" + _stagedManagement + "|" + _stagedMode
+                + "|" + PendingChanges().Count;
+            if (key != _renderKey)
+            {
+                _renderKey = key;
+                RebuildOptions(_modeOptions, _modeButtons, modes, "Display.Mode.", LiveMode(), _stagedMode,
+                    delegate(string value) { SelectMode(value); });
+                RebuildOptions(_editOptions, _editButtons, modes, "Display.EditMode.", _editMode, "",
+                    delegate(string value) { SelectEditMode(value); });
+            }
+
+            SyncPair(_consoleButtons, _stagedConsole.Length > 0 ? _stagedConsole : LiveConsole(), ConsoleEnabled());
+            SyncPair(_managementButtons, _stagedManagement.Length > 0 ? _stagedManagement : LiveManagement(), ManagementEnabled());
+
+            if (_snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleKnown"))
+            {
+                if (LiveConsole() != "true") _consoleNote.Text = "已屏蔽，厂商色彩管理不生效";
+                else _consoleNote.Text = UiState.GetBool(_snapshot, "vendorConsoleRunning")
+                    ? "已启用并运行中" : "已启用，下次登录后才会生效";
+            }
+            else _consoleNote.Text = "状态未知，暂不可改";
+            _managementNote.Text = ManagementEnabled()
+                ? (LiveManagement() == "true" ? "套用已保存模式的色彩" : "关闭时套用厂商标准模式")
+                : "状态未知，暂不可改";
+            _modeNote.Text = ModeEnabled() ? "" : "本机未保存显示模式或状态未知";
+            _editNote.Text = _editMode.Length > 0 ? "编辑目标：" + UiState.DisplayModeText(_editMode) : "无可编辑模式";
+
+            _syncing = true;
+            int[] fields = CurrentFields();
+            for (int i = 0; i < _sliders.Count; i++)
+            {
+                SliderRow row = _sliders[i];
+                row.Slider.Value = fields[i];
+                row.Value.Text = fields[i].ToString(CultureInfo.InvariantCulture);
+                row.Slider.IsEnabled = _connected && _editMode.Length > 0 && !_applying;
+            }
+            _syncing = false;
+            _preview.Background = Theme.Brush((byte)fields[4], (byte)fields[5], (byte)fields[6]);
+            _previewText.Text = fields[4] + " / " + fields[5] + " / " + fields[6];
+
+            bool recoverStaged;
+            bool hasRecover = _stagedRecover.TryGetValue(_editMode, out recoverStaged) && recoverStaged;
+            _recoverButton.IsEnabled = _connected && _editMode.Length > 0 && !_applying;
+            _recoverNote.Text = hasRecover ? "待应用：恢复默认" : "";
+
+            _applyButton.IsEnabled = !_applying && _connected && PendingChanges().Count > 0;
+            _status.Text = _progressText.Length > 0 ? _progressText
+                : (!_connected ? "控制服务未连接" : (PendingChanges().Count > 0 ? "待应用 " + PendingChanges().Count + " 项" : "选择后点击应用更改"));
+        }
+
+        private static void SyncPair(Dictionary<string, Button> buttons, string selected, bool enabled)
+        {
+            foreach (KeyValuePair<string, Button> pair in buttons)
+            {
+                bool isSelected = pair.Key == selected;
+                pair.Value.IsEnabled = enabled;
+                pair.Value.Background = isSelected ? Theme.Ink : Theme.Paper;
+                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
+            }
+        }
+
+        private void RebuildOptions(WrapPanel panel, Dictionary<string, Button> buttons, List<string> values,
+            string idPrefix, string live, string staged, Action<string> onSelect)
+        {
+            panel.Children.Clear();
+            buttons.Clear();
+            foreach (string value in values)
+            {
+                string captured = value;
+                Button button = Theme.OutlinedButton(UiState.DisplayModeText(value), delegate { onSelect(captured); });
+                AutomationProperties.SetAutomationId(button, idPrefix + value);
+                buttons[value] = button;
+                panel.Children.Add(button);
+            }
+            SyncPair(buttons, staged.Length > 0 ? staged : live, true);
+        }
+
+        private void BuildLayout()
+        {
+            Grid root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            StackPanel header = new StackPanel();
+            header.Margin = new Thickness(18, 16, 18, 8);
+            _title = new TextBlock();
+            _title.Text = "显示设置";
+            _title.FontSize = 20;
+            _title.FontWeight = FontWeights.SemiBold;
+            _title.Foreground = Theme.Ink;
+            header.Children.Add(_title);
+            _summary = new TextBlock();
+            _summary.Text = "厂商色彩组件、色彩管理总开关、显示模式与逐模式色彩编辑；编辑只改厂商存档，物理效果要等下次登录。";
+            _summary.FontSize = 12;
+            _summary.Foreground = Theme.Muted;
+            _summary.Margin = new Thickness(0, 6, 0, 0);
+            _summary.TextWrapping = TextWrapping.Wrap;
+            header.Children.Add(_summary);
+            Grid.SetRow(header, 0);
+            root.Children.Add(header);
+
+            _body = new StackPanel();
+            _body.Margin = new Thickness(18, 4, 18, 8);
+            ScrollViewer scroll = new ScrollViewer();
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.Content = _body;
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
+
+            AddPairSection("console", "厂商色彩组件", _consoleButtons, "Display.VendorConsole.",
+                new string[] { "false", "true" }, ControlSpec.ConsoleLabel, out _consoleNote,
+                delegate(string value) { SelectConsole(value); });
+            AddPairSection("management", "显示色彩管理", _managementButtons, "Display.Management.",
+                new string[] { "false", "true" }, ControlSpec.BoolLabel, out _managementNote,
+                delegate(string value) { SelectManagement(value); });
+
+            _rowKeys.Add("mode");
+            StackPanel modeSection = Section("显示模式");
+            _modeOptions = new WrapPanel();
+            modeSection.Children.Add(_modeOptions);
+            _modeNote = Note();
+            modeSection.Children.Add(_modeNote);
+            _body.Children.Add(modeSection);
+
+            _rowKeys.Add("edit");
+            StackPanel editSection = Section("编辑目标模式");
+            _editOptions = new WrapPanel();
+            editSection.Children.Add(_editOptions);
+            _editNote = Note();
+            editSection.Children.Add(_editNote);
+            _body.Children.Add(editSection);
+
+            _rowKeys.Add("color");
+            StackPanel colorSection = Section("色彩参数");
+            AddSlider(colorSection, "BrightnessAc", "外接电源亮度", 0, 100, 1);
+            AddSlider(colorSection, "BrightnessDc", "电池亮度", 0, 100, 1);
+            AddSlider(colorSection, "Contrast", "对比度", 0, 100, 1);
+            AddSlider(colorSection, "ColorTemp", "色温（K）", 4000, 10000, 100);
+            AddSlider(colorSection, "R", "红", 0, 255, 1);
+            AddSlider(colorSection, "G", "绿", 0, 255, 1);
+            AddSlider(colorSection, "B", "蓝", 0, 255, 1);
+            StackPanel previewRow = new StackPanel();
+            previewRow.Orientation = Orientation.Horizontal;
+            previewRow.Margin = new Thickness(0, 6, 0, 0);
+            _preview = new Border();
+            _preview.Width = 46;
+            _preview.Height = 22;
+            _preview.BorderBrush = Theme.Line;
+            _preview.BorderThickness = new Thickness(1);
+            previewRow.Children.Add(_preview);
+            _previewText = new TextBlock();
+            _previewText.FontFamily = Theme.MonoFont;
+            _previewText.FontSize = 12;
+            _previewText.Foreground = Theme.Muted;
+            _previewText.VerticalAlignment = VerticalAlignment.Center;
+            _previewText.Margin = new Thickness(8, 0, 0, 0);
+            previewRow.Children.Add(_previewText);
+            colorSection.Children.Add(previewRow);
+            _body.Children.Add(colorSection);
+
+            _rowKeys.Add("recover");
+            StackPanel recoverSection = Section("恢复默认");
+            _recoverButton = Theme.OutlinedButton("恢复该模式出厂色彩", delegate { RequestRecover(); });
+            AutomationProperties.SetAutomationId(_recoverButton, "Display.Recover");
+            recoverSection.Children.Add(_recoverButton);
+            _recoverNote = Note();
+            recoverSection.Children.Add(_recoverNote);
+            _body.Children.Add(recoverSection);
+
+            Grid footer = new Grid();
+            footer.Margin = new Thickness(18, 10, 18, 14);
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Button back = Theme.OutlinedButton("返回控制台", delegate { RequestBack(); });
+            AutomationProperties.SetAutomationId(back, "SettingsBack");
+            Grid.SetColumn(back, 0);
+            footer.Children.Add(back);
+            _status = new TextBlock();
+            _status.FontSize = 11;
+            _status.Foreground = Theme.Muted;
+            _status.VerticalAlignment = VerticalAlignment.Center;
+            _status.Margin = new Thickness(12, 0, 12, 0);
+            AutomationProperties.SetAutomationId(_status, "SettingsStatus");
+            Grid.SetColumn(_status, 1);
+            footer.Children.Add(_status);
+            _applyButton = Theme.PrimaryButton("应用更改", delegate { RequestApply(); });
+            AutomationProperties.SetAutomationId(_applyButton, "SettingsApply");
+            Grid.SetColumn(_applyButton, 2);
+            footer.Children.Add(_applyButton);
+            Grid.SetRow(footer, 2);
+            root.Children.Add(footer);
+
+            Root = root;
+        }
+
+        private void AddPairSection(string key, string title, Dictionary<string, Button> buttons,
+            string idPrefix, string[] values, Func<string, string> labeler, out TextBlock note,
+            Action<string> onSelect)
+        {
+            _rowKeys.Add(key);
+            StackPanel section = Section(title);
+            WrapPanel options = new WrapPanel();
+            foreach (string value in values)
+            {
+                string captured = value;
+                Button button = Theme.OutlinedButton(labeler(value), delegate { onSelect(captured); });
+                AutomationProperties.SetAutomationId(button, idPrefix + value);
+                buttons[value] = button;
+                options.Children.Add(button);
+            }
+            section.Children.Add(options);
+            note = Note();
+            section.Children.Add(note);
+            _body.Children.Add(section);
+        }
+
+        private StackPanel Section(string title)
+        {
+            StackPanel section = new StackPanel();
+            section.Margin = new Thickness(0, 0, 0, 14);
+            TextBlock label = new TextBlock();
+            label.Text = title;
+            label.FontSize = 13;
+            label.FontWeight = FontWeights.SemiBold;
+            label.Foreground = Theme.Ink;
+            label.Margin = new Thickness(0, 0, 0, 6);
+            section.Children.Add(label);
+            return section;
+        }
+
+        private TextBlock Note()
+        {
+            TextBlock note = new TextBlock();
+            note.FontSize = 11;
+            note.Foreground = Theme.Muted;
+            note.Margin = new Thickness(0, 4, 0, 0);
+            note.TextWrapping = TextWrapping.Wrap;
+            return note;
+        }
+
+        private void AddSlider(StackPanel section, string field, string label, int min, int max, int step)
+        {
+            SliderRow row = new SliderRow();
+            row.Field = field;
+            row.Min = min;
+            row.Max = max;
+            row.Step = step;
+
+            StackPanel line = new StackPanel();
+            line.Orientation = Orientation.Horizontal;
+            line.Margin = new Thickness(0, 0, 0, 4);
+            TextBlock name = new TextBlock();
+            name.Text = label;
+            name.FontSize = 12;
+            name.Foreground = Theme.Muted;
+            name.Width = 110;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(name);
+
+            Slider slider = new Slider();
+            slider.Minimum = min;
+            slider.Maximum = max;
+            slider.SmallChange = step;
+            slider.LargeChange = step * 10;
+            slider.TickFrequency = step;
+            slider.IsSnapToTickEnabled = step > 1;
+            slider.Width = 220;
+            slider.VerticalAlignment = VerticalAlignment.Center;
+            string captured = field;
+            slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
+            {
+                if (_syncing) return;
+                SetField(captured, (int)Math.Round(e.NewValue));
+            };
+            string idPrefix = field == "R" || field == "G" || field == "B" ? "Display.Color." : "Display.";
+            AutomationProperties.SetAutomationId(slider, idPrefix + field);
+            row.Slider = slider;
+            line.Children.Add(slider);
+
+            TextBlock value = new TextBlock();
+            value.FontFamily = Theme.MonoFont;
+            value.FontSize = 12;
+            value.Foreground = Theme.Ink;
+            value.Width = 60;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            value.Margin = new Thickness(8, 0, 0, 0);
+            row.Value = value;
+            line.Children.Add(value);
+
+            section.Children.Add(line);
+            _sliders.Add(row);
+        }
+
+        private void RequestApply()
+        {
+            List<KeyValuePair<string, string>> writes = PendingChanges();
+            if (writes.Count == 0 || _applying) return;
+            if (ApplyRequested != null) ApplyRequested(writes);
+        }
+
+        private void RequestBack()
+        {
+            if (BackRequested != null) BackRequested();
+        }
+
+        private void RequestRecover()
+        {
+            if (!_connected || _editMode.Length == 0 || _applying) return;
+            if (RecoverRequested != null) RecoverRequested();
+        }
+    }
+}

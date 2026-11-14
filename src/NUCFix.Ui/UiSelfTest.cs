@@ -11,6 +11,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace NUCFix.Ui
 {
@@ -267,8 +268,12 @@ namespace NUCFix.Ui
             CatalogStateTest(report, ref failures);
             SettingsPageTest(report, ref failures);
             ShortcutsPageTest(report, ref failures);
+            OsdAutostartTest(report, ref failures);
+            OsdDumpTest(report, ref failures);
             DisplayPageTest(report, ref failures);
+            DisplayNavigationTest(report, ref failures);
             LightingPageTest(report, ref failures);
+            LightbarPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
             FanPageTest(report, ref failures);
             FanNavigationTest(report, ref failures);
@@ -822,9 +827,10 @@ namespace NUCFix.Ui
                 UiState.ItemText("whisperFps") == "Whisper 目标帧率" &&
                 UiState.ItemText("batteryMode") == "充电上限" &&
                 UiState.ItemText("batteryChargeLimit") == "自定义充电上限" &&
-                UiState.ItemText("keyWinLock") == "Windows 键锁定" &&
+                UiState.ItemText("keyWinLock") == "Windows 键" &&
                 UiState.ItemText("keyFnLock") == "Fn 锁定" &&
                 UiState.ItemText("displayMode") == "显示模式" &&
+                UiState.ItemText("vendorConsole") == "厂商色彩组件" &&
                 UiState.ItemText("fanTable") == "fanTable",
                 "messages: item names are stable");
             Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "均衡" &&
@@ -835,9 +841,11 @@ namespace NUCFix.Ui
                 UiState.ItemValueText("batteryMode", "AcMode") == "100%" &&
                 UiState.ItemValueText("batteryMode", "BestBattery") == "65%" &&
                 UiState.ItemValueText("batteryChargeLimit", "80") == "80%" &&
-                UiState.ItemValueText("keyWinLock", "true") == "开" &&
+                UiState.ItemValueText("keyWinLock", "true") == "关" &&
                 UiState.ItemValueText("keyFnLock", "false") == "关" &&
-                UiState.ItemValueText("displayMode", "Video") == "视频",
+                UiState.ItemValueText("displayMode", "Video") == "视频" &&
+                UiState.ItemValueText("vendorConsole", "true") == "启用" &&
+                UiState.ItemValueText("vendorConsole", "false") == "屏蔽",
                 "messages: item values reuse the display names");
             Check(report, ref failures, UiState.WriteErrorText("readback mismatch") == "回读不一致" &&
                 UiState.WriteErrorText("readback timeout") == "回读超时" &&
@@ -848,7 +856,9 @@ namespace NUCFix.Ui
                 UiState.WriteErrorText("invalid value: 9") == "无效值（9）" &&
                 UiState.WriteErrorText("KeyStateNotFoundException") == "设备未报告该按键状态" &&
                 UiState.WriteErrorText("DisplayModeNotFoundException") == "设备未提供该显示模式" &&
-                UiState.WriteErrorText("TimeoutException") == "设备服务响应超时",
+                UiState.WriteErrorText("TimeoutException") == "设备服务响应超时" &&
+                UiState.WriteErrorText("ConsoleProcessDidNotExitException") == "厂商色彩组件进程未结束" &&
+                UiState.WriteErrorText("VendorConsoleRenameException") == "厂商色彩组件改名被拒绝：名字或哈希不符",
                 "messages: write errors are localized");
         }
 
@@ -899,16 +909,17 @@ namespace NUCFix.Ui
         private static void CatalogStateTest(StringBuilder report, ref int failures)
         {
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
-            snapshot["features"] = "WhisperMode,KeyWinLock,KeyFnLock";
+            snapshot["features"] = "WhisperMode,KeyWinLock,KeyFnLock,KeyOSD";
             snapshot["catalog"] = FakeCatalog();
 
             CatalogModel catalog = CatalogModel.Parse(snapshot);
-            Check(report, ref failures, catalog.Present && catalog.ItemCount == 6 && catalog.TakenOverCount == 5,
+            Check(report, ref failures, catalog.Present && catalog.ItemCount == 7 && catalog.TakenOverCount == 6,
                 "catalog: groups and item counts parse");
 
             HashSet<string> features = CatalogModel.FeatureSet(snapshot);
-            Check(report, ref failures, features.Count == 3 && features.Contains("WhisperMode") &&
-                features.Contains("KeyWinLock") && features.Contains("KeyFnLock"),
+            Check(report, ref failures, features.Count == 4 && features.Contains("WhisperMode") &&
+                features.Contains("KeyWinLock") && features.Contains("KeyFnLock") &&
+                features.Contains("KeyOSD"),
                 "catalog: the feature string parses");
             Check(report, ref failures, catalog.GroupState("performance", features, true) == "ready" &&
                 catalog.GroupState("fan", features, true) == "unsupported" &&
@@ -934,7 +945,7 @@ namespace NUCFix.Ui
                 "catalog: the six tiles render the takeover, unsupported and pending states");
             Check(report, ref failures, page.ReadyTileCount == 2 && page.UnsupportedTileCount == 1 &&
                 page.PendingTileCount == 3 && page.UnknownTileCount == 0 &&
-                page.CatalogItems == 6 && page.CatalogTakenOver == 5,
+                page.CatalogItems == 7 && page.CatalogTakenOver == 6,
                 "catalog: tile and catalog counts are exposed");
 
             ControlPage bare = new ControlPage(new MessageLog());
@@ -967,7 +978,8 @@ namespace NUCFix.Ui
             groups.Add(FakeCatalogGroup("shortcuts", new object[]
             {
                 FakeCatalogItem("keyWinLock", "KeyWinLock", true),
-                FakeCatalogItem("keyFnLock", "KeyFnLock", true)
+                FakeCatalogItem("keyFnLock", "KeyFnLock", true),
+                FakeCatalogItem("keyOsd", "KeyOSD", true)
             }));
             groups.Add(FakeCatalogGroup("display", new object[0]));
             groups.Add(FakeCatalogGroup("battery", new object[0]));
@@ -982,7 +994,9 @@ namespace NUCFix.Ui
             List<object> groups = new List<object>();
             groups.Add(FakeCatalogGroup("lighting", new object[]
             {
-                FakeCatalogItem("keyboardLed", "KeyboardLedIndividualKeyControl", true)
+                FakeCatalogItem("keyboardLed", "KeyboardLedIndividualKeyControl", true),
+                FakeCatalogItem("lightbarSingleColor", "LightbarSingleColor", true),
+                FakeCatalogItem("lightbarMultiColor", "LightbarMultiColor", false)
             }));
             Dictionary<string, object> catalog = new Dictionary<string, object>();
             catalog["groups"] = groups;
@@ -1188,131 +1202,522 @@ namespace NUCFix.Ui
             List<CatalogItem> items = new List<CatalogItem>();
             items.Add(new CatalogItem("shortcuts", "keyWinLock", "KeyWinLock", true));
             items.Add(new CatalogItem("shortcuts", "keyFnLock", "KeyFnLock", true));
+            items.Add(new CatalogItem("shortcuts", "keyOsd", "KeyOSD", true));
 
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
             snapshot["keyWinLock"] = true;
             snapshot["keyWinLockKnown"] = true;
             snapshot["keyFnLock"] = false;
             snapshot["keyFnLockKnown"] = true;
+            snapshot["keyOsd"] = false;
+            snapshot["keyOsdKnown"] = true;
 
             HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
             features.Add("KeyWinLock");
             features.Add("KeyFnLock");
+            features.Add("KeyOSD");
 
             SettingsPage page = new SettingsPage();
-            page.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, snapshot, features, true);
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 2 &&
-                page.RowLabel(0) == "Windows 键锁定" && page.RowLabel(1) == "Fn 锁定" &&
-                page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
-                page.RowCurrent(0) == "当前：开" && page.RowCurrent(1) == "当前：关",
-                "shortcuts: the two key locks render their live state");
+            page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 4 &&
+                page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
+                page.RowLabel(2) == "屏显提示（OSD）" && page.RowLabel(3) == "全屏时显示吐司" &&
+                page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
+                page.RowState(3) == "ready" &&
+                page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
+                page.RowCurrent(2) == "当前：关",
+                "shortcuts: the enable-space key switch, locks, OSD and preference render live state");
 
-            Check(report, ref failures, page.SelectValue("keyWinLock", "false") &&
+            Check(report, ref failures, page.SelectValue("keyWinLock", "true") &&
                 page.SelectValue("keyFnLock", "true") &&
-                page.PendingChanges().Count == 2 &&
+                page.SelectValue("keyOsd", "true") &&
+                page.PendingChanges().Count == 3 &&
                 page.PendingChanges()[0].Key == "keyWinLock" &&
                 page.PendingChanges()[0].Value == "false" &&
                 page.PendingChanges()[1].Key == "keyFnLock" &&
                 page.PendingChanges()[1].Value == "true" &&
+                page.PendingChanges()[2].Key == "keyOsd" &&
+                page.PendingChanges()[2].Value == "true" &&
                 page.ApplyButton.IsEnabled,
-                "shortcuts: staged key locks keep the fixed order and enable apply");
+                "shortcuts: staged switches keep the fixed order and invert the Windows-key write");
+
+            Check(report, ref failures, page.SelectValue("osdFullscreen", "true") &&
+                page.StagedFullscreenPreference() == "true" &&
+                page.PendingChanges().Count == 3 &&
+                page.ApplyButton.IsEnabled,
+                "shortcuts: the fullscreen preference stages locally without a Core write");
 
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
-            unreadPage.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 2 &&
+            unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
+            Check(report, ref failures, unreadPage.RowCount == 4 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
-                !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) &&
+                unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "ready" &&
+                !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(2) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
+                !unreadPage.SelectValue("keyOsd", "true") &&
                 unreadPage.PendingChanges().Count == 0,
                 "shortcuts: an unread key state stays unknown and read-only");
 
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
-            unsupported.Show("shortcuts", "快捷开关", "Windows 键与 Fn 锁定", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 2 &&
+            unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
+            Check(report, ref failures, unsupported.RowCount == 4 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
-                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) &&
+                unsupported.RowState(2) == "unsupported" && unsupported.RowState(3) == "ready" &&
+                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(2) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
+                !unsupported.SelectValue("keyOsd", "true") &&
                 unsupported.PendingChanges().Count == 0,
                 "shortcuts: a missing key lock feature is unsupported and read-only");
 
+            SettingsPage disconnected = new SettingsPage();
+            disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
+            Check(report, ref failures, disconnected.RowCount == 4 &&
+                disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
+                disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
+                !disconnected.SelectValue("keyOsd", "true") &&
+                disconnected.PendingChanges().Count == 0,
+                "shortcuts: a disconnect locks the OSD switch and the preference");
+
+            try
+            {
+                typeof(SettingsPage).GetMethod("Apply",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    .Invoke(page, null);
+                page.ApplyFullscreenPreference();
+                page.ApplyCompleted(0, 0, false, "");
+                Check(report, ref failures, SettingsPage.ReadFullscreenFlag() &&
+                    page.RowCurrent(3) == "当前：开" &&
+                    page.StagedFullscreenPreference().Length == 0,
+                    "shortcuts: applying writes the fullscreen preference and clears its staging");
+            }
+            finally
+            {
+                using (Microsoft.Win32.RegistryKey key =
+                    Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix", true))
+                {
+                    if (key != null)
+                    {
+                        key.DeleteValue("OsdShowInFullscreen", false);
+                        if (key.ValueCount == 0)
+                            Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
+                    }
+                }
+            }
+
             Check(report, ref failures, ControlSpec.CanonicalValue("keyWinLock", "True") == "true" &&
                 ControlSpec.CanonicalValue("keyFnLock", "FALSE") == "false" &&
+                ControlSpec.CanonicalValue("keyOsd", "TRUE") == "true" &&
+                ControlSpec.CanonicalValue("keyOsd", "1") == null &&
                 ControlSpec.CanonicalValue("keyWinLock", "maybe") == null,
                 "shortcuts: key lock values canonicalize as booleans");
+
+            Check(report, ref failures, UiState.ItemText("keyOsd") == "屏显提示（OSD）" &&
+                UiState.ItemValueText("keyOsd", "true") == "开" &&
+                UiState.ItemValueText("keyOsd", "false") == "关",
+                "shortcuts: the OSD switch is labelled like the other booleans");
+        }
+
+        private static void OsdAutostartTest(StringBuilder report, ref int failures)
+        {
+            string runPath = @"Software\NUCFix.SelfTest." + Guid.NewGuid().ToString("N");
+            string exePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "NUCFix.Osd.exe");
+            OsdAutostart runtime = new OsdAutostart(runPath, exePath);
+
+            try
+            {
+                Check(report, ref failures, !runtime.RunKeyPresent && !runtime.ProcessRunning,
+                    "osd autostart: a fresh run key holds no value");
+
+                string error;
+                bool enabled = runtime.Enable(out error);
+                Check(report, ref failures, enabled && error.Length == 0 && runtime.RunKeyPresent,
+                    "osd autostart: enabling writes the conditional run value");
+
+                bool again = runtime.Enable(out error);
+                Check(report, ref failures, again && runtime.RunKeyPresent,
+                    "osd autostart: enabling twice does not start a second renderer");
+
+                bool disabled = runtime.Disable(out error);
+                Check(report, ref failures, disabled && error.Length == 0 &&
+                    !runtime.RunKeyPresent && !runtime.ProcessRunning,
+                    "osd autostart: disabling removes the value and ends the renderer");
+
+                bool twice = runtime.Disable(out error);
+                Check(report, ref failures, twice && !runtime.RunKeyPresent,
+                    "osd autostart: disabling an already-off feature is a no-op");
+
+                OsdAutostart missing = new OsdAutostart(runPath,
+                    Path.Combine(Path.GetTempPath(), "NUCFix.Osd.Absent.exe"));
+                string missingError;
+                Check(report, ref failures, !missing.Enable(out missingError) &&
+                    missingError == "osd executable not found" && !missing.RunKeyPresent,
+                    "osd autostart: a missing executable never creates a broken run value");
+            }
+            finally
+            {
+                try { Registry.CurrentUser.DeleteSubKeyTree(runPath, false); } catch { }
+                string cleanup;
+                runtime.Disable(out cleanup);
+            }
+        }
+
+        private static void OsdDumpTest(StringBuilder report, ref int failures)
+        {
+            string runPath = @"Software\NUCFix.SelfTest." + Guid.NewGuid().ToString("N");
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            OsdAutostart runtime = new OsdAutostart(runPath,
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "NUCFix.Osd.exe"));
+            MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+            window.OsdRuntime = runtime;
+
+            try
+            {
+                Dictionary<string, object> snapshot = Snapshot(true, true, "");
+                snapshot["features"] = "KeyWinLock,KeyFnLock,KeyOSD";
+                snapshot["catalog"] = FakeCatalog();
+                snapshot["keyWinLock"] = true;
+                snapshot["keyWinLockKnown"] = true;
+                snapshot["keyFnLock"] = false;
+                snapshot["keyFnLockKnown"] = true;
+                snapshot["keyOsd"] = false;
+                snapshot["keyOsdKnown"] = true;
+                snapshot["osdSeq"] = 0;
+
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                CallWindow(window, "OpenTile", "shortcuts");
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
+                    UiState.GetInt(dump, "shortcutRowCount") == 4,
+                    "osd dump: the shortcuts page renders four rows");
+                Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
+                    UiState.GetBool(dump, "keyOsdKnown") &&
+                    !UiState.GetBool(dump, "osdRunKeyPresent") &&
+                    !UiState.GetBool(dump, "osdProcessRunning") &&
+                    UiState.GetString(dump, "osdSyncError") == "",
+                    "osd dump: an off flag leaves no run value and no renderer");
+
+                snapshot["keyOsd"] = true;
+                snapshot["osdSeq"] = 4;
+                snapshot["osdType"] = "FnLock";
+                snapshot["osdStatus"] = 0;
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetBool(dump, "keyOsd") &&
+                    UiState.GetInt(dump, "osdSeq") == 4 &&
+                    UiState.GetString(dump, "osdType") == "FnLock" &&
+                    UiState.GetInt(dump, "osdStatus") == 0,
+                    "osd dump: the flag and the last code are dumped");
+                Check(report, ref failures, UiState.GetBool(dump, "osdRunKeyPresent") &&
+                    UiState.GetBool(dump, "osdProcessRunning") &&
+                    UiState.GetString(dump, "osdSyncError") == "",
+                    "osd dump: an on flag creates the run value and starts the renderer");
+
+                snapshot["keyOsd"] = false;
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, !UiState.GetBool(dump, "osdRunKeyPresent") &&
+                    !UiState.GetBool(dump, "osdProcessRunning"),
+                    "osd dump: turning the flag off removes the run value and ends the renderer");
+
+                Dictionary<string, object> unread = Snapshot(true, true, "");
+                unread["features"] = "KeyWinLock,KeyFnLock,KeyOSD";
+                unread["catalog"] = FakeCatalog();
+                CallWindow(window, "OnSnapshot", unread, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, !UiState.GetBool(dump, "keyOsdKnown") &&
+                    !UiState.GetBool(dump, "osdRunKeyPresent"),
+                    "osd dump: an unread flag never creates a run value");
+            }
+            finally
+            {
+                string error;
+                runtime.Disable(out error);
+                try { Registry.CurrentUser.DeleteSubKeyTree(runPath, false); } catch { }
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static Dictionary<string, object> DisplayModeFull(int index, string type,
+            int ac, int dc, int contrast, int temp, int r, int g, int b)
+        {
+            Dictionary<string, object> mode = new Dictionary<string, object>();
+            mode["index"] = index;
+            mode["type"] = type;
+            mode["brightnessAc"] = ac;
+            mode["brightnessDc"] = dc;
+            mode["contrast"] = contrast;
+            mode["colorTemp"] = temp;
+            mode["red"] = r;
+            mode["green"] = g;
+            mode["blue"] = b;
+            return mode;
+        }
+
+        private static Dictionary<string, object> DisplaySnapshot()
+        {
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["displayMode"] = "Video";
+            snapshot["displayModeKnown"] = true;
+            snapshot["vendorConsoleEnabled"] = false;
+            snapshot["vendorConsoleKnown"] = true;
+            snapshot["vendorConsoleRunning"] = false;
+            snapshot["displayModeManagement"] = true;
+            snapshot["displayModeManagementKnown"] = true;
+            List<object> modes = new List<object>();
+            modes.Add(DisplayModeFull(1, "Standard", 50, 50, 50, 6500, 128, 128, 128));
+            modes.Add(DisplayModeFull(2, "Gaming", 50, 50, 60, 6500, 100, 90, 110));
+            modes.Add(DisplayModeFull(3, "Video", 50, 50, 50, 6500, 111, 120, 115));
+            modes.Add(DisplayModeFull(4, "Reading", 50, 50, 50, 5000, 128, 128, 128));
+            modes.Add(DisplayModeFull(5, "Custom", 50, 50, 50, 6500, 128, 128, 128));
+            snapshot["displayModes"] = modes;
+            return snapshot;
         }
 
         private static void DisplayPageTest(StringBuilder report, ref int failures)
         {
-            List<CatalogItem> items = new List<CatalogItem>();
-            items.Add(new CatalogItem("display", "displayMode", "DisplaySettings", true));
-            items.Add(new CatalogItem("display", "displaySettings", "DisplaySettings", false));
+            Dictionary<string, object> snapshot = DisplaySnapshot();
+            DisplayPage page = new DisplayPage();
+            page.Show(snapshot, true);
+            Check(report, ref failures, page.RowCount == 6 && page.EditMode == "Video" && !page.Locked,
+                "display: six sections render and the edit target defaults to the active mode");
 
-            HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
-            features.Add("DisplaySettings");
-
-            Dictionary<string, object> snapshot = Snapshot(true, true, "");
-            snapshot["displayMode"] = "Video";
-            snapshot["displayModeKnown"] = true;
-            List<object> modes = new List<object>();
-            for (int i = 0; i < ControlSpec.DisplayModeNames.Length; i++)
+            System.Collections.IList sliderRows = (System.Collections.IList)typeof(DisplayPage)
+                .GetField("_sliders", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(page);
+            List<string> sliderIds = new List<string>();
+            foreach (object row in sliderRows)
             {
-                modes.Add(DisplayModeEntry(i + 1, ControlSpec.DisplayModeNames[i]));
+                System.Windows.Controls.Slider slider = (System.Windows.Controls.Slider)row.GetType()
+                    .GetField("Slider", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                sliderIds.Add(System.Windows.Automation.AutomationProperties.GetAutomationId(slider));
             }
-            snapshot["displayModes"] = modes;
+            Check(report, ref failures, string.Join(",", sliderIds.ToArray()) ==
+                "Display.BrightnessAc,Display.BrightnessDc,Display.Contrast,Display.ColorTemp,Display.Color.R,Display.Color.G,Display.Color.B",
+                "display: slider automation ids use Display.Color.* for the RGB channels");
 
-            Check(report, ref failures, items[0].Id == "displayMode" &&
-                items[0].Feature == "DisplaySettings" && items[0].TakenOver &&
-                items[1].Id == "displaySettings" && items[1].Feature == "DisplaySettings" &&
-                !items[1].TakenOver && features.Contains("DisplaySettings"),
-                "display: the directory takes over the mode item only");
+            Check(report, ref failures, page.ConsoleNote == "已屏蔽，厂商色彩管理不生效",
+                "display: a blocked component says the block takes effect now");
 
-            SettingsPage page = new SettingsPage();
-            page.Show("display", "显示设置", "五个已保存显示模式", items, snapshot, features, true);
-            Check(report, ref failures, page.CurrentGroup == "display" && page.RowCount == 1 &&
-                page.RowState(0) == "ready" && page.RowCurrent(0) == "当前：视频" &&
-                page.RowLabel(0) == "显示模式",
-                "display: the saved mode row renders its live value");
-
-            Check(report, ref failures, page.SelectValue("displayMode", "Standard") &&
-                page.PendingChanges().Count == 1 &&
-                page.PendingChanges()[0].Key == "displayMode" &&
-                page.PendingChanges()[0].Value == "Standard" &&
+            Check(report, ref failures, page.SelectConsole("true") && page.SelectManagement("false") &&
+                page.SelectMode("Standard") && page.SelectEditMode("Reading") &&
+                page.SetField("BrightnessAc", 40) &&
+                page.PendingChanges().Count == 4 &&
+                page.PendingChanges()[0].Key == "vendorConsole" && page.PendingChanges()[0].Value == "true" &&
+                page.PendingChanges()[1].Key == "displayModeManagement" && page.PendingChanges()[1].Value == "false" &&
+                page.PendingChanges()[2].Key == "displayMode" && page.PendingChanges()[2].Value == "Standard" &&
+                page.PendingChanges()[3].Key == "displayModeConfig" &&
+                page.PendingChanges()[3].Value == "Reading|40|50|50|5000|128|128|128" &&
                 page.ApplyButton.IsEnabled,
-                "display: a mode change is staged and enables apply");
+                "display: staging order is component, management, mode, then the edited config");
 
-            Dictionary<string, object> unread = Snapshot(true, true, "");
-            SettingsPage unreadPage = new SettingsPage();
-            unreadPage.Show("display", "显示设置", "", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 1 && unreadPage.RowState(0) == "unknown" &&
-                !unreadPage.RowEnabled(0) && !unreadPage.SelectValue("displayMode", "Standard") &&
-                unreadPage.PendingChanges().Count == 0,
-                "display: an unread mode stays unknown and read-only");
+            Check(report, ref failures, page.SetField("ColorTemp", 5050) == false &&
+                page.SetField("BrightnessAc", 101) == false &&
+                page.SetField("R", 256) == false,
+                "display: sliders reject off-step and out-of-range values");
 
-            HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
-            SettingsPage unsupported = new SettingsPage();
-            unsupported.Show("display", "显示设置", "", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 1 && unsupported.RowState(0) == "unsupported" &&
-                !unsupported.RowEnabled(0) && !unsupported.SelectValue("displayMode", "Standard") &&
-                unsupported.PendingChanges().Count == 0,
-                "display: a missing display feature is unsupported and read-only");
+            page.StageRecover();
+            Check(report, ref failures, page.PendingChanges().Count == 4 &&
+                page.PendingChanges()[3].Key == "displayModeRecover" && page.PendingChanges()[3].Value == "Reading" &&
+                page.RecoverNote == "待应用：恢复默认",
+                "display: recover replaces the edited fields for that mode");
 
-            Dictionary<string, object> noModes = Snapshot(true, true, "");
-            noModes["displayMode"] = "Video";
-            noModes["displayModeKnown"] = true;
-            SettingsPage noModesPage = new SettingsPage();
-            noModesPage.Show("display", "显示设置", "", items, noModes, features, true);
-            Check(report, ref failures, noModesPage.RowCount == 1 && noModesPage.RowState(0) == "locked" &&
-                !noModesPage.RowEnabled(0) && !noModesPage.SelectValue("displayMode", "Standard") &&
-                noModesPage.PendingChanges().Count == 0,
-                "display: a known mode without a saved list stays locked and read-only");
+            bool recoverRaised = false;
+            page.RecoverRequested += delegate { recoverRaised = true; };
+            page.SelectEditMode("Custom");
+            page.RecoverButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(report, ref failures, recoverRaised && page.PendingChanges().Count == 4,
+                "display: the recover button asks for confirmation before staging");
+            Check(report, ref failures, page.EditMode == "Custom" && page.PendingChanges().Count == 4,
+                "display: switching the edit target keeps the other mode's staged recover");
+
+            Dictionary<string, object> enabled = DisplaySnapshot();
+            enabled["vendorConsoleEnabled"] = true;
+            DisplayPage waiting = new DisplayPage();
+            waiting.Show(enabled, true);
+            Check(report, ref failures, waiting.ConsoleNote == "已启用，下次登录后才会生效",
+                "display: an enabled component without a process waits for the next logon");
+            enabled["vendorConsoleRunning"] = true;
+            DisplayPage running = new DisplayPage();
+            running.Show(enabled, true);
+            Check(report, ref failures, running.ConsoleNote == "已启用并运行中",
+                "display: an enabled component with a process reports it is running");
+
+            DisplayPage follow = new DisplayPage();
+            follow.Show(snapshot, true);
+            follow.Update(enabled, true);
+            Check(report, ref failures, follow.ConsoleNote == "已启用并运行中" && follow.PendingChanges().Count == 0,
+                "display: an un-staged component switch follows a later snapshot instead of latching");
+
+            DisplayPage offline = new DisplayPage();
+            offline.Show(snapshot, true);
+            offline.SelectConsole("true");
+            offline.Show(snapshot, false);
+            Check(report, ref failures, offline.Locked && offline.PendingChanges().Count == 1 &&
+                !offline.SelectConsole("false") && !offline.SelectManagement("false") &&
+                !offline.SelectMode("Standard") && !offline.SetField("BrightnessAc", 40) &&
+                !offline.ApplyButton.IsEnabled,
+                "display: disconnect locks the page but keeps the staged batch");
+
+            Dictionary<string, object> unknown = DisplaySnapshot();
+            unknown.Remove("displayModeManagementKnown");
+            DisplayPage unknownPage = new DisplayPage();
+            unknownPage.Show(unknown, true);
+            Check(report, ref failures, !unknownPage.SelectManagement("false") &&
+                unknownPage.RowState(1) == "locked",
+                "display: an unknown management flag stays read-only");
+
+            Dictionary<string, object> noModes = DisplaySnapshot();
+            noModes["displayModes"] = new List<object>();
+            DisplayPage noModesPage = new DisplayPage();
+            noModesPage.Show(noModes, true);
+            Check(report, ref failures, !noModesPage.SelectMode("Standard") &&
+                noModesPage.RowState(2) == "locked" && noModesPage.RowState(4) == "locked" &&
+                !noModesPage.SetField("BrightnessAc", 40),
+                "display: without saved modes the mode and color sections stay locked");
 
             Check(report, ref failures, ControlSpec.CanonicalValue("displayMode", "Reading") == "Reading" &&
                 ControlSpec.CanonicalValue("displayMode", "video") == null &&
-                ControlSpec.CanonicalValue("displayMode", "Standard ") == null &&
-                ControlSpec.CanonicalValue("displayMode", "Unknown") == null,
-                "display: mode values canonicalize as exact names");
+                ControlSpec.CanonicalValue("displayModeRecover", "Custom") == "Custom" &&
+                ControlSpec.CanonicalValue("vendorConsole", "true") == "true" &&
+                ControlSpec.CanonicalValue("vendorConsole", @"C:\Windows\System32\UniwillService\UniwillConsole.exe") == null &&
+                ControlSpec.CanonicalValue("displayModeManagement", "FALSE") == "false",
+                "display: the write surface canonicalizes names and bools, never paths");
+        }
+
+        private static Dictionary<string, object> LightbarSnapshot(string ac, string dc, string acEffect,
+            bool breathing, int idleAc, int idleDc, string lastAc, string lastDc)
+        {
+            Dictionary<string, object> snapshot = LedSnapshot(true, "FF0000", 40, 60, true);
+            snapshot["lightbarColorAc"] = ac;
+            snapshot["lightbarColorDc"] = dc;
+            snapshot["lightbarEffectAc"] = acEffect;
+            snapshot["lightbarEffectDc"] = "Monocolor";
+            snapshot["lightbarBreathing"] = breathing;
+            snapshot["lightbarProfileKnown"] = true;
+            snapshot["lightbarIdleTimerAc"] = idleAc;
+            snapshot["lightbarIdleTimerDc"] = idleDc;
+            snapshot["lightbarIdleTimerKnown"] = true;
+            snapshot["lightbarLastColorAc"] = lastAc;
+            snapshot["lightbarLastColorDc"] = lastDc;
+            return snapshot;
+        }
+
+        private static void LightbarPageTest(StringBuilder report, ref int failures)
+        {
+            Dictionary<string, object> snapshot = LightbarSnapshot("100|0|0", "0|0|100", "Monocolor",
+                false, 0, 30, "100|0|0", "0|0|100");
+            LightingPage page = new LightingPage();
+            page.Show(snapshot, true, true, true);
+
+            Check(report, ref failures, page.RowCount == 13 &&
+                page.RowLabel(6) == "外接电源光条" && page.RowLabel(7) == "外接电源颜色" &&
+                page.RowLabel(8) == "电池光条" && page.RowLabel(9) == "电池颜色" &&
+                page.RowLabel(10) == "呼吸效果" && page.RowLabel(11) == "光条外接电源空闲熄灭" &&
+                page.RowLabel(12) == "光条电池空闲熄灭" &&
+                page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
+                page.RowState(10) == "ready" && page.RowState(11) == "ready" && page.RowState(12) == "ready",
+                "lightbar: seven rows render after the keyboard rows");
+            Check(report, ref failures, page.RowCurrent(6) == "当前：开" &&
+                page.RowCurrent(8) == "当前：开" &&
+                page.RowCurrent(7).IndexOf("R100 G0 B0", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(7).IndexOf("Monocolor", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(7).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(9).IndexOf("R0 G0 B100", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(10) == "当前：关" &&
+                page.RowCurrent(11) == "当前：不超时 · 生效中" &&
+                page.RowCurrent(12) == "当前：30 秒" &&
+                page.LightbarSwitchAc == "true" && page.LightbarSwitchDc == "true",
+                "lightbar: levels, effect, breathing and timers show the live state");
+
+            Check(report, ref failures, page.SelectLightbarEnabled(true, "false") &&
+                page.StagedLightbarColorAc == "0|0|0" && page.RowState(6) == "staged" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "lightbarColorAc" &&
+                page.PendingChanges()[0].Value == "0|0|0",
+                "lightbar: switching off stages the extinguished color exactly once");
+            Check(report, ref failures, page.SelectLightbarEnabled(true, "true") &&
+                page.StagedLightbarColorAc == "" && page.PendingChanges().Count == 0,
+                "lightbar: switching back on to the live color leaves nothing pending");
+
+            page.Show(snapshot, true, true, true);
+            Check(report, ref failures, page.SetLightbarLevel(false, 1, 50) &&
+                page.StagedLightbarColorDc == "0|50|100" &&
+                page.SelectLightbarBreathing("true") && page.StagedLightbarBreathing == "true" &&
+                page.SelectLightbarIdleTimer(true, "300") && page.StagedLightbarIdleTimerAc == "300" &&
+                page.SelectLightbarIdleTimer(false, "60") && page.StagedLightbarIdleTimerDc == "60",
+                "lightbar: levels, breathing and both timers stage");
+            List<KeyValuePair<string, string>> changes = page.PendingChanges();
+            Check(report, ref failures, changes.Count == 4 &&
+                changes[0].Key == "lightbarColorDc" && changes[0].Value == "0|50|100" &&
+                changes[1].Key == "lightbarBreathing" && changes[1].Value == "true" &&
+                changes[2].Key == "lightbarIdleTimerAc" && changes[2].Value == "300" &&
+                changes[3].Key == "lightbarIdleTimerDc" && changes[3].Value == "60",
+                "lightbar: pending changes follow colors, breathing then timers");
+
+            Dictionary<string, object> remembered = LightbarSnapshot("0|0|0", "0|0|0", "Monocolor",
+                false, 0, 30, "100|0|0", "");
+            LightingPage offPage = new LightingPage();
+            offPage.Show(remembered, true, true, true);
+            Check(report, ref failures, offPage.LightbarSwitchAc == "false" &&
+                offPage.SelectLightbarEnabled(true, "true") && offPage.StagedLightbarColorAc == "100|0|0",
+                "lightbar: switching on restores the remembered color");
+
+            Dictionary<string, object> noMemory = LightbarSnapshot("0|0|0", "0|0|0", "Monocolor",
+                false, 0, 30, "", "");
+            LightingPage fresh = new LightingPage();
+            fresh.Show(noMemory, true, true, true);
+            Check(report, ref failures, fresh.SelectLightbarEnabled(true, "true") &&
+                fresh.StagedLightbarColorAc == "100|100|100" &&
+                fresh.SelectLightbarEnabled(false, "true") && fresh.StagedLightbarColorDc == "100|100|100",
+                "lightbar: without a remembered color switching on uses white on both sides");
+
+            Dictionary<string, object> rainbow = LightbarSnapshot("100|100|100", "0|0|0", "Rainbow",
+                false, 0, 30, "100|100|100", "");
+            LightingPage rainbowPage = new LightingPage();
+            rainbowPage.Show(rainbow, true, true, true);
+            Check(report, ref failures, rainbowPage.RowCurrent(7).IndexOf("Rainbow", StringComparison.Ordinal) >= 0 &&
+                rainbowPage.RowNote(7).IndexOf("彩虹", StringComparison.Ordinal) >= 0 &&
+                rainbowPage.SetLightbarLevel(true, 0, 50) && rainbowPage.StagedLightbarColorAc == "50|100|100",
+                "lightbar: a vendor rainbow effect is reported and a write takes that side to single color");
+
+            LightingPage unsupported = new LightingPage();
+            unsupported.Show(snapshot, true, true, false);
+            Check(report, ref failures, unsupported.RowState(0) == "ready" &&
+                unsupported.RowState(6) == "unsupported" && unsupported.RowState(7) == "unsupported" &&
+                unsupported.RowState(11) == "unsupported" &&
+                !unsupported.SelectLightbarEnabled(true, "false") &&
+                !unsupported.SetLightbarLevel(true, 0, 50) &&
+                !unsupported.SelectLightbarIdleTimer(true, "300"),
+                "lightbar: a missing lightbar feature locks only the lightbar rows");
+
+            Dictionary<string, object> unread = Snapshot(true, true, "");
+            LightingPage unreadPage = new LightingPage();
+            unreadPage.Show(unread, true, true, true);
+            Check(report, ref failures, unreadPage.RowState(6) == "unknown" &&
+                unreadPage.RowState(11) == "unknown" && !unreadPage.RowEnabled(7) &&
+                !unreadPage.SelectLightbarBreathing("true"),
+                "lightbar: an unread profile stays unknown and read-only");
+
+            LightingPage disconnected = new LightingPage();
+            disconnected.Show(snapshot, false, true, true);
+            Check(report, ref failures, disconnected.RowState(6) == "locked" &&
+                disconnected.RowNote(7).IndexOf("未连接", StringComparison.Ordinal) >= 0,
+                "lightbar: a disconnected control service locks the lightbar rows");
+
+            Check(report, ref failures,
+                ControlSpec.CanonicalValue("lightbarColorAc", "00|5|000") == "0|5|0" &&
+                ControlSpec.CanonicalValue("lightbarColorDc", "101|0|0") == null &&
+                ControlSpec.CanonicalValue("lightbarColorAc", "1|0") == null &&
+                ControlSpec.CanonicalValue("lightbarColorAc", "a|0|0") == null &&
+                ControlSpec.CanonicalValue("lightbarBreathing", "TRUE") == "true" &&
+                ControlSpec.CanonicalValue("lightbarIdleTimerAc", "18000") == "18000" &&
+                ControlSpec.CanonicalValue("lightbarIdleTimerDc", "18001") == null &&
+                ControlSpec.LevelsLabel("100|0|50") == "R100 G0 B50" &&
+                ControlSpec.Find("lightbarEnabledAc") == null,
+                "lightbar: level triples, breathing and the vendor timer ceiling canonicalize");
         }
 
         private static void LightingPageTest(StringBuilder report, ref int failures)
@@ -1321,16 +1726,16 @@ namespace NUCFix.Ui
             LightingPage page = new LightingPage();
             List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
-            page.Show(snapshot, true, true);
+            page.Show(snapshot, true, true, true);
 
-            Check(report, ref failures, page.RowCount == 6 &&
+            Check(report, ref failures, page.RowCount == 13 &&
                 page.RowLabel(0) == "键盘灯" && page.RowLabel(1) == "单区颜色" &&
                 page.RowLabel(2) == "外接电源亮度" && page.RowLabel(3) == "电池亮度" &&
                 page.RowLabel(4) == "外接电源空闲熄灭" && page.RowLabel(5) == "电池空闲熄灭" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
                 page.RowState(2) == "ready" && page.RowState(3) == "ready" &&
                 page.RowState(4) == "ready" && page.RowState(5) == "ready",
-                "lighting: six rows render with live state");
+                "lighting: six keyboard rows render with live state");
             Check(report, ref failures, page.RowCurrent(0) == "当前：开" &&
                 page.RowCurrent(1) == "当前：#FF0000" &&
                 page.RowCurrent(2).IndexOf("40%", StringComparison.Ordinal) >= 0 &&
@@ -1344,7 +1749,7 @@ namespace NUCFix.Ui
             Dictionary<string, object> warm = LedSnapshot(true, "FF7300", 40, 60, true);
             warm["desired"] = new Dictionary<string, string> { { "keyboardColor", "FFA500" } };
             LightingPage warmPage = new LightingPage();
-            warmPage.Show(warm, true, true);
+            warmPage.Show(warm, true, true, true);
             Check(report, ref failures, warmPage.SelectedColor == "FFA500" &&
                 warmPage.RowCurrent(1) == "当前：#FFA500" &&
                 warmPage.RowCurrent(1).IndexOf("FF7300", StringComparison.Ordinal) < 0,
@@ -1361,7 +1766,7 @@ namespace NUCFix.Ui
             restoreItems.Add(restoreColor);
             restored["restore"] = new Dictionary<string, object> { { "items", restoreItems } };
             LightingPage restoredPage = new LightingPage();
-            restoredPage.Show(restored, true, true);
+            restoredPage.Show(restored, true, true, true);
             Check(report, ref failures, restoredPage.SelectedColor == "FFA500" &&
                 restoredPage.RowCurrent(1) == "当前：#FFA500",
                 "lighting: after a Core restart the saved replay request is shown");
@@ -1393,7 +1798,7 @@ namespace NUCFix.Ui
 
             Dictionary<string, object> off = LedSnapshot(false, "FF0000", 40, 60, true);
             LightingPage offPage = new LightingPage();
-            offPage.Show(off, true, true);
+            offPage.Show(off, true, true, true);
             Check(report, ref failures, offPage.RowState(1) == "ready" &&
                 offPage.RowState(2) == "ready" && offPage.RowState(3) == "ready" &&
                 offPage.RowState(4) == "ready" && offPage.RowState(5) == "ready",
@@ -1415,7 +1820,7 @@ namespace NUCFix.Ui
 
             Dictionary<string, object> battery = LedSnapshot(true, "FF0000", 40, 60, false);
             LightingPage batteryPage = new LightingPage();
-            batteryPage.Show(battery, true, true);
+            batteryPage.Show(battery, true, true, true);
             Check(report, ref failures, batteryPage.PowerText.IndexOf("电池", StringComparison.Ordinal) >= 0 &&
                 batteryPage.RowCurrent(3).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
                 batteryPage.RowCurrent(2).IndexOf("生效中", StringComparison.Ordinal) < 0 &&
@@ -1425,8 +1830,8 @@ namespace NUCFix.Ui
 
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
-            unreadPage.Show(unread, true, true);
-            Check(report, ref failures, unreadPage.RowCount == 6 &&
+            unreadPage.Show(unread, true, true, true);
+            Check(report, ref failures, unreadPage.RowCount == 13 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "unknown" &&
@@ -1436,7 +1841,7 @@ namespace NUCFix.Ui
                 "lighting: an unread state stays unknown and read-only");
 
             LightingPage unsupported = new LightingPage();
-            unsupported.Show(snapshot, true, false);
+            unsupported.Show(snapshot, true, false, false);
             Check(report, ref failures, unsupported.RowState(0) == "unsupported" &&
                 unsupported.RowState(1) == "unsupported" && unsupported.RowState(4) == "unsupported" &&
                 unsupported.RowState(5) == "unsupported" && !unsupported.RowEnabled(1) &&
@@ -1444,7 +1849,7 @@ namespace NUCFix.Ui
                 "lighting: a missing keyboard feature is unsupported and read-only");
 
             LightingPage disconnected = new LightingPage();
-            disconnected.Show(snapshot, false, true);
+            disconnected.Show(snapshot, false, true, true);
             Check(report, ref failures, disconnected.RowState(0) == "locked" &&
                 disconnected.RowState(1) == "locked" && disconnected.RowState(4) == "locked" &&
                 !disconnected.RowEnabled(0) &&
@@ -1659,6 +2064,65 @@ namespace NUCFix.Ui
             }
         }
 
+        private static void DisplayNavigationTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelfTest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                Dictionary<string, object> snapshot = DisplaySnapshot();
+                List<object> groups = new List<object>();
+                groups.Add(FakeCatalogGroup("display", new object[]
+                {
+                    FakeCatalogItem("displayMode", "DisplaySettings", true),
+                    FakeCatalogItem("displaySettings", "DisplaySettings", true),
+                    FakeCatalogItem("vendorConsole", "", true)
+                }));
+                Dictionary<string, object> catalog = new Dictionary<string, object>();
+                catalog["groups"] = groups;
+                snapshot["catalog"] = catalog;
+                snapshot["features"] = new List<object> { "DisplaySettings" };
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                CallWindow(window, "OpenTile", "display");
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "display" &&
+                    UiState.GetString(dump, "group") == "display" &&
+                    UiState.GetInt(dump, "displayRowCount") == 6 &&
+                    UiState.GetString(dump, "displayEditMode") == "Video" &&
+                    UiState.GetBool(dump, "displayManagement") &&
+                    UiState.GetBool(dump, "displayManagementKnown") &&
+                    !UiState.GetBool(dump, "displayVendorConsole") &&
+                    !UiState.GetBool(dump, "displayLocked"),
+                    "display navigation: the display tile opens the display page and dumps its state");
+
+                FieldInfo displayField = typeof(MainWindow).GetField("_displayPage",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                DisplayPage displayPage = (DisplayPage)displayField.GetValue(window);
+                displayPage.SelectEditMode("Reading");
+                displayPage.SetField("BrightnessAc", 40);
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                IList stagedFields = dump["displayStagedFields"] as IList;
+                Dictionary<string, object> stagedField = stagedFields != null && stagedFields.Count == 1
+                    ? stagedFields[0] as Dictionary<string, object> : null;
+                Check(report, ref failures, UiState.GetInt(dump, "displayStaged") == 1 &&
+                    stagedField != null &&
+                    UiState.GetString(stagedField, "item") == "displayModeConfig" &&
+                    UiState.GetString(stagedField, "value") == "Reading|40|50|50|5000|128|128|128",
+                    "display navigation: the dump lists every staged field with its canonical value");
+
+                CallWindow(window, "BackToControl");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control" &&
+                    UiState.GetInt(dump, "displayRowCount") == 0,
+                    "display navigation: returning to control clears the display row count");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
         private static void SetOnceTest(StringBuilder report, ref int failures)
         {
             string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
@@ -1813,6 +2277,9 @@ namespace NUCFix.Ui
                 displayModes.Add(DisplayModeEntry(2, "Reading"));
                 displayModes.Add(DisplayModeEntry(3, "Standard"));
                 snapshot["displayModes"] = displayModes;
+                snapshot["vendorConsoleEnabled"] = true;
+                snapshot["vendorConsoleKnown"] = true;
+                snapshot["vendorConsoleRunning"] = false;
                 Dictionary<string, object> fan = new Dictionary<string, object>();
                 fan["ageMs"] = 1200;
                 fan["fields"] = new Dictionary<string, object> { { "fan0", "2400" } };
@@ -1833,6 +2300,10 @@ namespace NUCFix.Ui
                     UiState.GetBool(dump, "displayModeKnown") &&
                     UiState.GetInt(dump, "displayModeCount") == 3,
                     "navigation: display mode snapshot fields are dumped");
+                Check(report, ref failures, UiState.GetBool(dump, "vendorConsoleEnabled") &&
+                    UiState.GetBool(dump, "vendorConsoleKnown") &&
+                    !UiState.GetBool(dump, "vendorConsoleRunning"),
+                    "navigation: vendor component snapshot fields are dumped");
 
                 CallWindow(window, "BackToControl");
                 dump = ReadDump(dumpPath);
@@ -1873,14 +2344,25 @@ namespace NUCFix.Ui
                 CallWindow(window, "BackToControl");
                 Dictionary<string, object> lighting = LedSnapshot(true, "00FF00", 35, 55, true);
                 lighting["lastReadUtc"] = "2026-01-01T00:00:00Z";
-                lighting["features"] = "KeyboardLedIndividualKeyControl";
+                lighting["features"] = "KeyboardLedIndividualKeyControl,LightbarSingleColor";
                 lighting["catalog"] = FakeLightingCatalog();
+                lighting["lightbarColorAc"] = "100|0|0";
+                lighting["lightbarColorDc"] = "0|0|100";
+                lighting["lightbarEffectAc"] = "Monocolor";
+                lighting["lightbarEffectDc"] = "Monocolor";
+                lighting["lightbarBreathing"] = false;
+                lighting["lightbarProfileKnown"] = true;
+                lighting["lightbarIdleTimerAc"] = 0;
+                lighting["lightbarIdleTimerDc"] = 30;
+                lighting["lightbarIdleTimerKnown"] = true;
+                lighting["lightbarLastColorAc"] = "100|0|0";
+                lighting["lightbarLastColorDc"] = "0|0|100";
                 CallWindow(window, "OnSnapshot", lighting, false, false);
                 CallWindow(window, "OpenTile", "lighting");
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "lighting" &&
                     UiState.GetString(dump, "group") == "lighting" &&
-                    UiState.GetInt(dump, "lightingRowCount") == 6 &&
+                    UiState.GetInt(dump, "lightingRowCount") == 13 &&
                     UiState.GetBool(dump, "keyboardLedsEnabled") &&
                     UiState.GetBool(dump, "keyboardLedsEnabledKnown") &&
                     UiState.GetString(dump, "keyboardColor") == "00FF00" &&
@@ -1891,6 +2373,16 @@ namespace NUCFix.Ui
                     UiState.GetInt(dump, "keyboardIdleTimerAc") == 0 &&
                     UiState.GetInt(dump, "keyboardIdleTimerDc") == 30 &&
                     UiState.GetBool(dump, "keyboardIdleTimerKnown") &&
+                    UiState.GetString(dump, "lightbarColorAc") == "100|0|0" &&
+                    UiState.GetString(dump, "lightbarColorDc") == "0|0|100" &&
+                    UiState.GetString(dump, "lightbarEffectAc") == "Monocolor" &&
+                    UiState.GetBool(dump, "lightbarProfileKnown") &&
+                    UiState.GetInt(dump, "lightbarIdleTimerAc") == 0 &&
+                    UiState.GetInt(dump, "lightbarIdleTimerDc") == 30 &&
+                    UiState.GetBool(dump, "lightbarIdleTimerKnown") &&
+                    UiState.GetString(dump, "lightbarLastColorAc") == "100|0|0" &&
+                    UiState.GetString(dump, "lightbarSwitchAc") == "true" &&
+                    UiState.GetString(dump, "lightbarSwitchDc") == "true" &&
                     UiState.GetBool(dump, "powerPluggedIn"),
                     "navigation: the lighting tile opens the lighting page and dumps its fields");
                 CallWindow(window, "BackToControl");
