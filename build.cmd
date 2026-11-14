@@ -36,7 +36,7 @@ if not exist "tools\core-cli\bin" mkdir "tools\core-cli\bin"
   /out:"src\NUCFix.Core\bin\NUCFix.Core.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /r:System.ServiceModel.dll /r:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
-  src\NUCFix.Core\*.cs
+  src\Shared\*.cs src\NUCFix.Core\*.cs
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" "src\NUCFix.Core\bin\NUCFix.Contracts.dll" >nul
 if errorlevel 1 exit /b 1
@@ -60,6 +60,18 @@ if errorlevel 1 exit /b 1
 copy /y "config\console-defaults.json" "src\NUCFix.Ui\bin\console-defaults.json" >nul
 if errorlevel 1 exit /b 1
 
+if not exist "src\NUCFix.Osd\bin" mkdir "src\NUCFix.Osd\bin"
+
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Osd\bin\NUCFix.Osd.exe" ^
+  /lib:"%CSCDIR%WPF" ^
+  /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
+  /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
+  src\NUCFix.Osd\*.cs
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Osd\bin\NUCFix.Osd.exe" "src\NUCFix.Ui\bin\NUCFix.Osd.exe" >nul
+if errorlevel 1 exit /b 1
+
 if not exist "src\NUCFix.Installer\bin" mkdir "src\NUCFix.Installer\bin"
 
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
@@ -75,6 +87,8 @@ if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Ui\bin\NUCFix.Ui.exe" "src\NUCFix.Installer\bin\NUCFix.Ui.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Ui\bin\console-defaults.json" "src\NUCFix.Installer\bin\console-defaults.json" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Osd\bin\NUCFix.Osd.exe" "src\NUCFix.Installer\bin\NUCFix.Osd.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Patcher\bin\NUCFix.Patcher.exe" "src\NUCFix.Installer\bin\NUCFix.Patcher.exe" >nul
 if errorlevel 1 exit /b 1

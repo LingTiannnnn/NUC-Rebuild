@@ -5,6 +5,7 @@ $staging = Join-Path $root 'staging'
 $log = Join-Path $staging 'p3.log'
 $core = Join-Path $root 'src\NUCFix.Core\bin\NUCFix.Core.exe'
 $ui = Join-Path $root 'src\NUCFix.Ui\bin\NUCFix.Ui.exe'
+$osd = Join-Path $root 'src\NUCFix.Osd\bin\NUCFix.Osd.exe'
 $cli = Join-Path $root 'tools\core-cli\bin\CoreCli.exe'
 $inspector = Join-Path $root 'tools\inspect\Inspector.exe'
 $patcher = Join-Path $root 'src\NUCFix.Patcher\bin\NUCFix.Patcher.exe'
@@ -21,6 +22,10 @@ $dumpWrite = Join-Path $staging 'p3-ui-write.json'
 $selftestReport = Join-Path $staging 'p3-ui-selftest.txt'
 $shot = Join-Path $staging 'p3-ui.png'
 $shotLighting = Join-Path $staging 'p3-ui-lighting.png'
+$shotLightbar = Join-Path $staging 'p3-ui-lightbar.png'
+$shotShortcuts = Join-Path $staging 'p3-ui-shortcuts.png'
+$shotDisplay = Join-Path $staging 'p3-ui-display.png'
+$shotDisplayRecover = Join-Path $staging 'p3-ui-display-recover.png'
 $shotFan = Join-Path $staging 'p3-ui-fan.png'
 $stateMain = Join-Path $staging 'p3-state-main.json'
 $stateProbe = Join-Path $staging 'p3-state-probe.json'
@@ -132,9 +137,12 @@ function Normalize-Bool($value) {
 
 function Get-LiveValue($snapshot, [string]$item) {
     if ($item -eq 'benchmarkMode' -or $item -eq 'passiveCooling' -or $item -eq 'keyWinLock' -or
-        $item -eq 'keyFnLock' -or $item -eq 'keyboardLedsEnabled') {
+        $item -eq 'keyFnLock' -or $item -eq 'keyOsd' -or $item -eq 'keyboardLedsEnabled' -or
+        $item -eq 'displayModeManagement' -or
+        $item -eq 'lightbarBreathing') {
         return (Normalize-Bool $snapshot.$item)
     }
+    if ($item -eq 'vendorConsole') { return (Normalize-Bool $snapshot.vendorConsoleEnabled) }
     if ($item -eq 'batteryChargeLimit') { return [string]$snapshot.batteryCharge }
     if ($item -eq 'whisperFps') { return [string]$snapshot.whisperFps }
     if ($item -eq 'keyboardIdleTimerAc' -or $item -eq 'keyboardIdleTimerDc') {
@@ -175,6 +183,114 @@ function Get-VendorTimer([string]$name) {
     } catch {
         return $null
     }
+}
+
+function Get-VendorOsdEnable {
+    try {
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64).OpenSubKey('SOFTWARE\Uniwill\OSD', $false)
+        if ($key -eq $null) { return $null }
+        return $key.GetValue('Enable')
+    } catch {
+        return $null
+    }
+}
+
+function Get-OsdRunValue {
+    try {
+        $value = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NUCFixOsd' -ErrorAction SilentlyContinue
+        if ($value -eq $null) { return $null }
+        return [string]$value.NUCFixOsd
+    } catch {
+        return $null
+    }
+}
+
+function Get-OsdProcessRunning {
+    return (@(Get-Process -Name 'NUCFix.Osd' -ErrorAction SilentlyContinue).Count -gt 0)
+}
+
+function Get-ConsolePaths {
+    $dir = Join-Path $env:SystemRoot 'System32\UniwillService'
+    return [pscustomobject]@{
+        Enabled = (Join-Path $dir 'UniwillConsole.exe')
+        Blocked = (Join-Path $dir '1UniwillConsole.bak')
+    }
+}
+
+function Get-ConsoleOriginalSha {
+    $manifest = Get-Content (Join-Path $root 'baseline\manifest.json') -Raw | ConvertFrom-Json
+    $paths = Get-ConsolePaths
+    foreach ($entry in @($manifest.Files)) {
+        if ([string]$entry.Path -eq $paths.Blocked) { return ([string]$entry.Sha256).ToLowerInvariant() }
+    }
+    return $null
+}
+
+function Get-ConsoleState {
+    $paths = Get-ConsolePaths
+    $enabledPresent = Test-Path -LiteralPath $paths.Enabled
+    $blockedPresent = Test-Path -LiteralPath $paths.Blocked
+    $running = $false
+    foreach ($proc in @(Get-Process -Name 'UniwillConsole' -ErrorAction SilentlyContinue)) {
+        try { if ([string]$proc.MainModule.FileName -eq $paths.Enabled) { $running = $true } } catch { }
+    }
+    $hash = $null
+    $present = $null
+    if ($enabledPresent) { $present = $paths.Enabled }
+    elseif ($blockedPresent) { $present = $paths.Blocked }
+    if ($present -ne $null) { $hash = (Get-FileHash -LiteralPath $present -Algorithm SHA256).Hash.ToLowerInvariant() }
+    return [pscustomobject]@{
+        EnabledPresent = $enabledPresent
+        BlockedPresent = $blockedPresent
+        Running        = $running
+        Hash           = $hash
+    }
+}
+
+function Get-DisplayColorRegistry([int]$index) {
+    try {
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64).OpenSubKey(('SOFTWARE\Uniwill\Display\DisplayColor\Color' + $index), $false)
+        if ($key -eq $null) { return $null }
+        return @{
+            BrightnessAC = [int]$key.GetValue('BrightnessAC')
+            BrightnessDC = [int]$key.GetValue('BrightnessDC')
+            Contrast     = [int]$key.GetValue('Contrast')
+            Temperature  = [int]$key.GetValue('Temperature')
+            Red          = [int]$key.GetValue('Red')
+            Green        = [int]$key.GetValue('Green')
+            Blue         = [int]$key.GetValue('Blue')
+        }
+    } catch {
+        return $null
+    }
+}
+
+function Get-DisplayManagement {
+    try {
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64).OpenSubKey('SOFTWARE\Uniwill\Display\DisplayColor', $false)
+        if ($key -eq $null) { return $null }
+        return [int]$key.GetValue('ModeEnable')
+    } catch {
+        return $null
+    }
+}
+
+function Get-SavedMode($snapshot, [string]$type) {
+    foreach ($mode in @($snapshot.displayModes)) {
+        if ($mode -ne $null -and [string]$mode.type -eq $type) { return $mode }
+    }
+    return $null
+}
+
+function Format-DisplayConfig($mode) {
+    return ([string]$mode.type + '|' + [int]$mode.brightnessAc + '|' + [int]$mode.brightnessDc + '|' +
+        [int]$mode.contrast + '|' + [int]$mode.colorTemp + '|' + [int]$mode.red + '|' + [int]$mode.green + '|' + [int]$mode.blue)
 }
 
 function Get-WarmProjection([string]$color) {
@@ -308,7 +424,7 @@ function Ensure-ServiceRunning([int]$seconds = 30) {
 }
 
 function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
-    $arguments = '--console --pipe ' + $pipe + ' --no-service-start --state "' + $statePath + '"'
+    $arguments = '--console --pipe ' + $pipe + ' --osd-pipe ' + $pipe + '.Osd --no-service-start --state "' + $statePath + '"'
     $process = Start-Process -FilePath $core -ArgumentList $arguments -RedirectStandardOutput $logPath -WindowStyle Hidden -PassThru
     $snapshot = Wait-CoreConnectedPipe $pipe 30
     if ($snapshot -eq $null) {
@@ -320,15 +436,25 @@ function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
 
 function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
     if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps' -or
-        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'displayMode' -or
+        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'keyOsd' -or $key -eq 'displayMode' -or
+        $key -eq 'displayModeManagement' -or
         $key -eq 'keyboardLedsEnabled' -or $key -eq 'keyboardColor' -or
         $key -eq 'keyboardBrightnessAc' -or $key -eq 'keyboardBrightnessDc' -or
-        $key -eq 'keyboardIdleTimerAc' -or $key -eq 'keyboardIdleTimerDc') {
+        $key -eq 'keyboardIdleTimerAc' -or $key -eq 'keyboardIdleTimerDc' -or
+        $key -eq 'lightbarColorAc' -or $key -eq 'lightbarColorDc' -or
+        $key -eq 'lightbarBreathing' -or $key -eq 'lightbarIdleTimerAc' -or
+        $key -eq 'lightbarIdleTimerDc') {
         return ((Get-LiveValue $snapshot $key) -eq $value)
     }
     if ($key.StartsWith('profileConfig.')) {
         $index = $key.Substring('profileConfig.'.Length)
         return ((Get-ProfileValue $snapshot $index) -eq $value)
+    }
+    if ($key.StartsWith('displayModeConfig.')) {
+        $modeType = $key.Substring('displayModeConfig.'.Length)
+        $mode = Get-SavedMode $snapshot $modeType
+        if ($mode -eq $null) { return $false }
+        return ((Format-DisplayConfig $mode) -eq $value)
     }
     return $false
 }
@@ -336,8 +462,9 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
 function Test-PerfRestored($snapshot) {
     $mismatch = @()
     foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode',
-        'keyWinLock', 'keyFnLock', 'displayMode', 'keyboardLedsEnabled', 'keyboardColor',
-        'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc')) {
+        'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor',
+        'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc',
+        'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
         $expected = [string]$script:perfOriginals[$item]
         $live = Get-LiveValue $snapshot $item
         if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
@@ -421,7 +548,7 @@ function Restore-Perf([string]$pipe = '') {
         }
 
         $keyNow = (Get-Snap $pipe).snapshot
-        foreach ($keyItem in @('keyWinLock', 'keyFnLock')) {
+        foreach ($keyItem in @('keyWinLock', 'keyFnLock', 'keyOsd')) {
             $targetKey = [string]$script:perfOriginals[$keyItem]
             if ((Get-LiveValue $keyNow $keyItem) -ne $targetKey) {
                 $response = Invoke-PerfSet $keyItem $targetKey $pipe
@@ -429,10 +556,44 @@ function Restore-Perf([string]$pipe = '') {
             }
         }
 
+        # The renderer's Run value and process belong to the UI, not to Core: restoring the
+        # vendor flag alone would leave the gate's own conditional autostart entry behind.
+        $osdRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        $osdRunOriginal = $script:perfOriginals.osdRunValue
+        if ($osdRunOriginal -eq $null) {
+            Remove-ItemProperty -Path $osdRunPath -Name 'NUCFixOsd' -ErrorAction SilentlyContinue
+        }
+        else {
+            Set-ItemProperty -Path $osdRunPath -Name 'NUCFixOsd' -Value ([string]$osdRunOriginal)
+        }
+        if (-not $script:perfOriginals.osdProcessRunning) {
+            Get-Process -Name 'NUCFix.Osd' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host ('restored osd runValuePresent=' + [string]($osdRunOriginal -ne $null) +
+            ' processRunning=' + [string]$script:perfOriginals.osdProcessRunning)
+
         $targetDisplay = [string]$script:perfOriginals.displayMode
         if ((Get-LiveValue $keyNow 'displayMode') -ne $targetDisplay) {
             $response = Invoke-PerfSet displayMode $targetDisplay $pipe
             Write-Host ('restored displayMode=' + [string]$response.observed)
+        }
+
+        $targetManagement = [string]$script:perfOriginals.displayModeManagement
+        if ((Get-LiveValue $keyNow 'displayModeManagement') -ne $targetManagement) {
+            $response = Invoke-PerfSet displayModeManagement $targetManagement $pipe
+            Write-Host ('restored displayModeManagement=' + [string]$response.observed)
+        }
+
+        if ($script:colorOriginals -ne $null) {
+            $colorNow = (Get-Snap $pipe).snapshot
+            foreach ($typeName in @($script:colorOriginals.Keys)) {
+                $expectedColor = [string]$script:colorOriginals[$typeName]
+                $liveColor = Get-SavedMode $colorNow $typeName
+                if ($liveColor -eq $null -or (Format-DisplayConfig $liveColor) -ne $expectedColor) {
+                    $response = Invoke-PerfSet displayModeConfig $expectedColor $pipe
+                    Write-Host ('restored displayModeConfig=' + [string]$response.observed)
+                }
+            }
         }
 
         $lightNow = (Get-Snap $pipe).snapshot
@@ -474,6 +635,14 @@ function Restore-Perf([string]$pipe = '') {
             $response = Invoke-PerfSet keyboardLedsEnabled $targetLightEnabled $pipe
             Write-Host ('restored keyboardLedsEnabled=' + [string]$response.observed)
         }
+        foreach ($lbItem in @('lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
+            $lbTarget = [string]$script:perfOriginals[$lbItem]
+            if (-not [string]::IsNullOrEmpty($lbTarget) -and
+                (Get-LiveValue (Get-Snap $pipe).snapshot $lbItem) -ne $lbTarget) {
+                $response = Invoke-PerfSet $lbItem $lbTarget $pipe
+                Write-Host ('restored ' + $lbItem + '=' + [string]$response.observed)
+            }
+        }
     } catch {
         $ok = $false
         Fail ('restore failed: ' + $_.Exception.Message)
@@ -502,7 +671,7 @@ function Ensure-CoreForRestore {
         Write-Host 'core unavailable; starting a temporary core for restore'
         if (Test-Path $stateRestore) { Remove-Item $stateRestore -Force }
         $restoreLog = Join-Path $staging 'p3-restore-core.log'
-        $restoreArgs = '--console --exit-after-ms 30000 --state "' + $stateRestore + '"'
+        $restoreArgs = '--console --osd-pipe NUCFix.P3.Restore.Osd --exit-after-ms 30000 --state "' + $stateRestore + '"'
         $script:restoreCore = Start-Process -FilePath $core -ArgumentList $restoreArgs -RedirectStandardOutput $restoreLog -WindowStyle Hidden -PassThru
     }
     $snapshot = Wait-CoreConnected 20
@@ -542,6 +711,60 @@ function Invoke-UiElement([int]$processId, [string]$automationId) {
         return $true
     } catch {
         Write-Host ('ui automation failed: ' + $_.Exception.Message)
+        return $false
+    }
+}
+
+function Scroll-UiToBottom([int]$processId) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class P3ScrollWin32 {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+        $proc = Get-Process -Id $processId
+        $proc.Refresh()
+        if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
+        [P3ScrollWin32]::ShowWindow($proc.MainWindowHandle, 3) | Out-Null
+        Start-Sleep -Milliseconds 400
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+        $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($element in $all) {
+            $pattern = $null
+            try { $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern) } catch { continue }
+            if ($pattern -eq $null) { continue }
+            if ($pattern.Current.VerticallyScrollable) {
+                $pattern.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 100)
+                Start-Sleep -Milliseconds 400
+                return $true
+            }
+        }
+        return $false
+    } catch {
+        Write-Host ('ui scroll failed: ' + $_.Exception.Message)
+        return $false
+    }
+}
+
+function Test-UiElementVisible([int]$processId, [string]$automationId) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $proc = Get-Process -Id $processId
+        $proc.Refresh()
+        if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+        $condition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $automationId)
+        $element = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($element -eq $null) { return $false }
+        return -not $element.Current.IsOffscreen
+    } catch {
         return $false
     }
 }
@@ -615,6 +838,21 @@ try {
         throw ('core selftest failed: exit=' + $coreSelfExit + ', PASS count=' + $corePassCount + ' (required >= 50), output: ' + $coreSelfText)
     }
 
+    Step 'osd selftest'
+    # 屏显进程是 GUI 子系统，stdout 只有经 Start-Process 重定向才拿得到。
+    $osdReport = Join-Path $staging 'p3-osd-selftest.txt'
+    if (Test-Path $osdReport) { Remove-Item $osdReport -Force }
+    $osdSelf = Start-Process -FilePath $osd -ArgumentList '--selftest' -NoNewWindow -RedirectStandardOutput $osdReport -Wait -PassThru
+    $osdSelfText = ''
+    if (Test-Path $osdReport) { $osdSelfText = Get-Content $osdReport -Raw }
+    $osdPassCount = ([regex]::Matches($osdSelfText, '(?m)^PASS ')).Count
+    if ($osdSelf.ExitCode -eq 0 -and $osdSelfText -match 'osd selftest: PASS' -and $osdPassCount -ge 20) {
+        Pass ('osd selftest passed: ' + $osdPassCount + ' checks')
+    }
+    else {
+        throw ('osd selftest failed: exit=' + $osdSelf.ExitCode + ', PASS count=' + $osdPassCount + ' (required >= 20), output: ' + $osdSelfText)
+    }
+
     Step 'ui has no hardware write path'
     $refs = (& $inspector refs $ui) -join "`n"
     if ($refs -match 'NUCFix.Contracts' -or $refs -match 'System.ServiceModel') { Fail ('ui references a write-capable assembly: ' + $refs) }
@@ -674,7 +912,11 @@ try {
         batteryCharge = [string]$perfBefore.batteryCharge
         keyWinLock = Normalize-Bool $perfBefore.keyWinLock
         keyFnLock = Normalize-Bool $perfBefore.keyFnLock
+        keyOsd = Normalize-Bool $perfBefore.keyOsd
+        osdRunValue = Get-OsdRunValue
+        osdProcessRunning = Get-OsdProcessRunning
         displayMode = [string]$perfBefore.displayMode
+        displayModeManagement = Normalize-Bool $perfBefore.displayModeManagement
         keyboardLedsEnabled = Normalize-Bool $perfBefore.keyboardLedsEnabled
         keyboardColor = [string]$perfBefore.keyboardColor
         keyboardColorInput = Get-WarmPreimage ([string]$perfBefore.keyboardColor)
@@ -682,6 +924,11 @@ try {
         keyboardBrightnessDc = [string]$perfBefore.keyboardBrightnessDc
         keyboardIdleTimerAc = [string]$perfBefore.keyboardIdleTimerAc
         keyboardIdleTimerDc = [string]$perfBefore.keyboardIdleTimerDc
+        lightbarColorAc = [string]$perfBefore.lightbarColorAc
+        lightbarColorDc = [string]$perfBefore.lightbarColorDc
+        lightbarBreathing = Normalize-Bool $perfBefore.lightbarBreathing
+        lightbarIdleTimerAc = [string]$perfBefore.lightbarIdleTimerAc
+        lightbarIdleTimerDc = [string]$perfBefore.lightbarIdleTimerDc
         profiles = $profileOriginals
     }
 
@@ -698,6 +945,7 @@ try {
         -not $perfBefore.passiveCoolingKnown -or
         -not $perfBefore.keyWinLockKnown -or
         -not $perfBefore.keyFnLockKnown -or
+        -not $perfBefore.keyOsdKnown -or
         -not $perfBefore.displayModeKnown -or
         [string]::IsNullOrEmpty([string]$perfBefore.displayMode) -or
         -not $perfBefore.keyboardLedsEnabledKnown -or
@@ -709,7 +957,13 @@ try {
         [int]$perfBefore.keyboardBrightnessAc -lt 0 -or [int]$perfBefore.keyboardBrightnessAc -gt 100 -or
         [int]$perfBefore.keyboardBrightnessDc -lt 0 -or [int]$perfBefore.keyboardBrightnessDc -gt 100 -or
         [int]$perfBefore.keyboardIdleTimerAc -lt 0 -or [int]$perfBefore.keyboardIdleTimerAc -gt 86400 -or
-        [int]$perfBefore.keyboardIdleTimerDc -lt 0 -or [int]$perfBefore.keyboardIdleTimerDc -gt 86400) {
+        [int]$perfBefore.keyboardIdleTimerDc -lt 0 -or [int]$perfBefore.keyboardIdleTimerDc -gt 86400 -or
+        -not $perfBefore.lightbarProfileKnown -or
+        -not $perfBefore.lightbarIdleTimerKnown -or
+        ([string]$perfBefore.lightbarColorAc) -notmatch '^\d{1,3}\|\d{1,3}\|\d{1,3}$' -or
+        ([string]$perfBefore.lightbarColorDc) -notmatch '^\d{1,3}\|\d{1,3}\|\d{1,3}$' -or
+        [int]$perfBefore.lightbarIdleTimerAc -lt 0 -or [int]$perfBefore.lightbarIdleTimerAc -gt 18000 -or
+        [int]$perfBefore.lightbarIdleTimerDc -lt 0 -or [int]$perfBefore.lightbarIdleTimerDc -gt 18000) {
         $colorInputCheck = [string]$script:perfOriginals.keyboardColorInput
         $script:perfOriginals = $null
         throw ('performance originals are unknown or the warm color has no preimage: color=' +
@@ -721,11 +975,15 @@ try {
         ' whisper=' + $script:perfOriginals.whisperMode + '/' + $script:perfOriginals.whisperFps +
         ' battery=' + $script:perfOriginals.batteryMode + '/' + $script:perfOriginals.batteryCharge +
         ' keys=' + $script:perfOriginals.keyWinLock + '/' + $script:perfOriginals.keyFnLock +
+        ' osd=' + $script:perfOriginals.keyOsd +
         ' display=' + $script:perfOriginals.displayMode +
         ' lighting=' + $script:perfOriginals.keyboardLedsEnabled + '/' + $script:perfOriginals.keyboardColor +
         '/' + $script:perfOriginals.keyboardBrightnessAc + '/' + $script:perfOriginals.keyboardBrightnessDc +
         ' idle=' + $script:perfOriginals.keyboardIdleTimerAc + '/' + $script:perfOriginals.keyboardIdleTimerDc +
-        ' colorInput=' + $script:perfOriginals.keyboardColorInput)
+        ' colorInput=' + $script:perfOriginals.keyboardColorInput +
+        ' lightbar=' + $script:perfOriginals.lightbarColorAc + '/' + $script:perfOriginals.lightbarColorDc +
+        '/' + $script:perfOriginals.lightbarBreathing +
+        ' lbIdle=' + $script:perfOriginals.lightbarIdleTimerAc + '/' + $script:perfOriginals.lightbarIdleTimerDc)
 
     $profileIndex = [Array]::IndexOf($profileTargets, $script:perfOriginals.profile)
     $nextProfile = $profileTargets[($profileIndex + 1) % $profileTargets.Count]
@@ -740,6 +998,8 @@ try {
     if ([string]$script:perfOriginals.keyWinLock -eq 'true') { $keyWinTarget = 'false' }
     $keyFnTarget = 'true'
     if ([string]$script:perfOriginals.keyFnLock -eq 'true') { $keyFnTarget = 'false' }
+    $keyOsdTarget = 'true'
+    if ([string]$script:perfOriginals.keyOsd -eq 'true') { $keyOsdTarget = 'false' }
 
     $lightColorTarget = '00FF00'
     if ([string]$script:perfOriginals.keyboardColor -eq '00FF00') { $lightColorTarget = '0000FF' }
@@ -755,6 +1015,17 @@ try {
     if ([string]$script:perfOriginals.keyboardColor -eq 'FFA500') { $warmColorTarget = 'FFA600' }
     $warmColorExpected = Get-WarmProjection $warmColorTarget
     if ($warmColorExpected -eq $null) { throw 'warm color projection helper failed' }
+
+    $lbAcTarget = '100|0|0'
+    if ([string]$script:perfOriginals.lightbarColorAc -eq '100|0|0') { $lbAcTarget = '0|100|0' }
+    $lbDcTarget = '0|0|100'
+    if ([string]$script:perfOriginals.lightbarColorDc -eq '0|0|100') { $lbDcTarget = '0|100|0' }
+    $lbBreathingTarget = 'true'
+    if ([string]$script:perfOriginals.lightbarBreathing -eq 'true') { $lbBreathingTarget = 'false' }
+    $lbIdleAcTarget = 300
+    if ([int]$script:perfOriginals.lightbarIdleTimerAc -eq 300) { $lbIdleAcTarget = 1800 }
+    $lbIdleDcTarget = 60
+    if ([int]$script:perfOriginals.lightbarIdleTimerDc -eq 60) { $lbIdleDcTarget = 30 }
 
     try {
         Step 'core writes new items and enforces benchmark exclusion'
@@ -903,6 +1174,145 @@ try {
         }
         Pass ('keyWinLock writeback completed ' + $keyWinIntervalMs + ' ms after the first write (write call ' + $keyWinWriteBackMs + ' ms); keyFnLock restored')
 
+        # OSD is an event-source switch: on means the vendor reports codes, off means it stays
+        # silent. The flag has no WCF getter, so the registry is the only independent readback.
+        $null = Invoke-PerfSet keyOsd 'true'
+        if ((Get-LiveValue (Get-Snap).snapshot 'keyOsd') -ne 'true') { throw 'keyOsd write did not reach true' }
+        $osdReg = Get-VendorOsdEnable
+        if ($osdReg -eq $null -or [int]$osdReg -ne 1) {
+            throw ('vendor OSD Enable did not persist 1: ' + [string]$osdReg)
+        }
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $osdPersisted = $false
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null -and [string]$stateEntry.key -eq 'keyOsd' -and [string]$stateEntry.value -eq 'true') { $osdPersisted = $true }
+        }
+        if (-not $osdPersisted) { throw 'desired state file is missing the confirmed keyOsd' }
+
+        $osdSeqBefore = [int](Get-Snap).snapshot.osdSeq
+        $fnNow = Get-LiveValue (Get-Snap).snapshot 'keyFnLock'
+        $fnFlip = 'true'
+        if ($fnNow -eq 'true') { $fnFlip = 'false' }
+        $null = Invoke-PerfSet keyFnLock $fnFlip
+        $osdAfterOn = (Get-Snap).snapshot
+        if ([int]$osdAfterOn.osdSeq -le $osdSeqBefore -or [string]$osdAfterOn.osdType -ne 'FnLock') {
+            throw ('an enabled OSD did not report the FnLock code: seq=' + [string]$osdAfterOn.osdSeq +
+                ' before=' + $osdSeqBefore + ' type=' + [string]$osdAfterOn.osdType)
+        }
+        $null = Invoke-PerfSet keyFnLock $fnNow
+        Pass ('keyOsd on persists Enable=1, lands in the state file and reports codes: seq=' +
+            [string]$osdAfterOn.osdSeq + ' type=' + [string]$osdAfterOn.osdType +
+            ' status=' + [string]$osdAfterOn.osdStatus)
+
+        $null = Invoke-PerfSet keyOsd 'false'
+        if ((Get-LiveValue (Get-Snap).snapshot 'keyOsd') -ne 'false') { throw 'keyOsd write did not reach false' }
+        $osdReg = Get-VendorOsdEnable
+        if ($osdReg -eq $null -or [int]$osdReg -ne 0) {
+            throw ('vendor OSD Enable did not persist 0: ' + [string]$osdReg)
+        }
+        $osdSeqOff = [int](Get-Snap).snapshot.osdSeq
+        $null = Invoke-PerfSet keyFnLock $fnFlip
+        $osdAfterOff = (Get-Snap).snapshot
+        if ([int]$osdAfterOff.osdSeq -ne $osdSeqOff) {
+            throw ('a disabled OSD still reported a code: seq=' + [string]$osdAfterOff.osdSeq + ' before=' + $osdSeqOff)
+        }
+        $null = Invoke-PerfSet keyFnLock $fnNow
+        Pass 'keyOsd off persists Enable=0 and suppresses codes'
+
+        $null = Invoke-PerfSet keyOsd ([string]$script:perfOriginals.keyOsd)
+        if ((Get-LiveValue (Get-Snap).snapshot 'keyOsd') -ne [string]$script:perfOriginals.keyOsd) {
+            throw 'keyOsd writeback did not restore the original value'
+        }
+        $osdExpected = 0
+        if ([string]$script:perfOriginals.keyOsd -eq 'true') { $osdExpected = 1 }
+        $osdReg = Get-VendorOsdEnable
+        if ($osdReg -eq $null -or [int]$osdReg -ne $osdExpected) {
+            throw ('keyOsd restore left Enable=' + [string]$osdReg + ' expected=' + $osdExpected)
+        }
+        Pass ('keyOsd restored to ' + [string]$script:perfOriginals.keyOsd)
+
+        # The vendor color component is a managed rename pair. Blocking renames it and ends the
+        # process; enabling only renames it back, because the service launches it at the next
+        # start or session change. An enabled component must NOT have a process in this session.
+        $consoleOriginal = Get-ConsoleState
+        $consoleSha = Get-ConsoleOriginalSha
+        if ($consoleSha -eq $null) { throw 'baseline manifest has no console rename pair entry' }
+        if ($consoleOriginal.Hash -ne $consoleSha) {
+            throw ('console bytes are not the vendor original before the gate: ' + [string]$consoleOriginal.Hash)
+        }
+        if ($consoleOriginal.EnabledPresent -eq $consoleOriginal.BlockedPresent) {
+            throw 'console component is not in a definite rename state before the gate'
+        }
+
+        $null = Invoke-PerfSet vendorConsole 'false'
+        if ((Get-LiveValue (Get-Snap).snapshot 'vendorConsole') -ne 'false') { throw 'vendorConsole write did not reach false' }
+        $consoleBlocked = Get-ConsoleState
+        if (-not $consoleBlocked.BlockedPresent -or $consoleBlocked.EnabledPresent) {
+            throw 'blocking did not leave only the blocked name in place'
+        }
+        if ($consoleBlocked.Running) { throw 'blocking left the console process running' }
+        if ($consoleBlocked.Hash -ne $consoleSha) { throw 'blocking changed the component bytes' }
+        Pass 'vendorConsole blocked: only the blocked name in place, original bytes, no process'
+
+        $null = Invoke-PerfSet vendorConsole 'true'
+        if ((Get-LiveValue (Get-Snap).snapshot 'vendorConsole') -ne 'true') { throw 'vendorConsole write did not reach true' }
+        $consoleEnabled = Get-ConsoleState
+        if (-not $consoleEnabled.EnabledPresent -or $consoleEnabled.BlockedPresent) {
+            throw 'enabling did not swap the rename pair'
+        }
+        if ($consoleEnabled.Hash -ne $consoleSha) { throw 'enabling changed the component bytes' }
+        if ($consoleEnabled.Running) {
+            throw 'enabling produced a process in this session; the service must wait for the next logon'
+        }
+        $consoleSnap = (Get-Snap).snapshot
+        if ((Normalize-Bool $consoleSnap.vendorConsoleKnown) -ne 'true') { throw 'vendorConsole is not known after enabling' }
+        if ((Normalize-Bool $consoleSnap.vendorConsoleRunning) -ne 'false') {
+            throw 'snapshot claims a console process that does not exist'
+        }
+        $consoleStateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        if ($consoleStateText -match 'vendorConsole') {
+            throw 'vendorConsole must not enter the desired state file: the file name is already persistent'
+        }
+        Pass 'vendorConsole enabled: names swapped, original bytes, still no process this session'
+
+        $null = Invoke-PerfSet vendorConsole 'false'
+        $consoleRestored = Get-ConsoleState
+        if (-not $consoleRestored.BlockedPresent -or $consoleRestored.EnabledPresent -or $consoleRestored.Running) {
+            throw 'the gate did not leave the console component blocked'
+        }
+        if ($consoleRestored.Hash -ne $consoleSha) { throw 'the gate left the console component with foreign bytes' }
+        if ($consoleRestored.EnabledPresent -ne $consoleOriginal.EnabledPresent -or
+            $consoleRestored.BlockedPresent -ne $consoleOriginal.BlockedPresent) {
+            throw 'vendorConsole restore did not return to the starting rename state'
+        }
+        Pass 'vendorConsole restored to the starting blocked state'
+
+        # The names can move behind Core's back (vendor relaunch at session change, an
+        # external rename). The snapshot must follow with watch frames only, no set and no
+        # refresh request; rename here and back, bytes never change.
+        $consolePaths = Get-ConsolePaths
+        Move-Item -LiteralPath $consolePaths.Blocked -Destination $consolePaths.Enabled
+        $followed = $false
+        $deadline = (Get-Date).AddSeconds(12)
+        while ((Get-Date) -lt $deadline) {
+            if ((Normalize-Bool (Get-Snap).snapshot.vendorConsoleEnabled) -eq 'true') { $followed = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
+        Move-Item -LiteralPath $consolePaths.Enabled -Destination $consolePaths.Blocked
+        $returned = $false
+        $deadline = (Get-Date).AddSeconds(12)
+        while ((Get-Date) -lt $deadline) {
+            if ((Normalize-Bool (Get-Snap).snapshot.vendorConsoleEnabled) -eq 'false') { $returned = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($followed -and $returned) {
+            Pass 'vendorConsole state follows an external rename without a refresh request'
+        }
+        else {
+            Fail ('vendorConsole stale after external rename: followed=' + $followed + ' returned=' + $returned)
+        }
+
         # The vendor service persists the display mode; change it and restore it before the pid check.
         # Keep this after the key lock writeback: the display write would otherwise eat the
         # remaining margin of the 700 ms same-key gap assertion above.
@@ -941,6 +1351,108 @@ try {
             throw ('displayMode writeback did not restore ' + $displayOriginal)
         }
         Pass ('display mode confirmed and restored: ' + $displayTarget + ' -> ' + $displayOriginal)
+
+        # Display color editing is a read-modify-write on the vendor's saved table. Confirm
+        # against both GetSavedDisplayModes and the vendor registry, and prove untouched modes
+        # and the active mode are not disturbed.
+        $colorOriginals = @{}
+        foreach ($mode in @($perfBefore.displayModes)) {
+            if ($mode -eq $null) { continue }
+            $colorOriginals[[string]$mode.type] = (Format-DisplayConfig $mode)
+        }
+        if ($colorOriginals.Count -lt 1) { throw 'no saved display modes to edit' }
+        $script:colorOriginals = $colorOriginals
+        $managementOriginal = Get-DisplayManagement
+        $activeMode = [string]$script:perfOriginals.displayMode
+
+        # The isolation baseline advances with each confirmed edit: a mode written earlier in
+        # this loop is expected to hold its new tuple, not the pre-loop original.
+        $colorExpected = @{}
+        foreach ($key in @($colorOriginals.Keys)) { $colorExpected[$key] = $colorOriginals[$key] }
+
+        foreach ($typeName in @($colorOriginals.Keys)) {
+            $target = $typeName + '|40|55|60|6000|120|130|140'
+            $response = Invoke-PerfSet displayModeConfig $target
+            if ([string]$response.observed -ne $target) {
+                throw ('displayModeConfig write did not confirm for ' + $typeName + ': ' + [string]$response.observed)
+            }
+            $afterSnap = (Get-Snap).snapshot
+            $after = Get-SavedMode $afterSnap $typeName
+            if ($after -eq $null -or (Format-DisplayConfig $after) -ne $target) {
+                throw ('saved table did not take the edit for ' + $typeName)
+            }
+            $reg = Get-DisplayColorRegistry ([int]$after.index)
+            if ($reg -eq $null -or $reg.BrightnessAC -ne 40 -or $reg.BrightnessDC -ne 55 -or $reg.Contrast -ne 60 -or
+                $reg.Temperature -ne 6000 -or $reg.Red -ne 120 -or $reg.Green -ne 130 -or $reg.Blue -ne 140) {
+                throw ('vendor registry did not take the edit for ' + $typeName)
+            }
+            foreach ($otherName in @($colorExpected.Keys)) {
+                if ($otherName -eq $typeName) { continue }
+                $other = Get-SavedMode $afterSnap $otherName
+                if ($other -eq $null -or (Format-DisplayConfig $other) -ne $colorExpected[$otherName]) {
+                    throw ('editing ' + $typeName + ' disturbed ' + $otherName)
+                }
+            }
+            if ($typeName -ne $activeMode -and [string]$afterSnap.displayMode -ne $activeMode) {
+                throw ('editing a non-active mode changed the active mode: ' + [string]$afterSnap.displayMode)
+            }
+            $colorExpected[$typeName] = $target
+            Pass ('displayModeConfig confirmed for ' + $typeName + ' in table and registry; other modes untouched')
+        }
+
+        # Recover must return every mode to the factory tuple recorded during recon.
+        $factory = @{
+            Standard = 'Standard|50|50|50|6500|128|128|128'
+            Gaming   = 'Gaming|50|50|60|6500|100|90|110'
+            Video    = 'Video|50|50|50|6500|111|120|115'
+            Reading  = 'Reading|50|50|50|5000|128|128|128'
+            Custom   = 'Custom|50|50|50|6500|128|128|128'
+        }
+        foreach ($typeName in @($colorOriginals.Keys)) {
+            $response = Invoke-PerfSet displayModeRecover $typeName
+            if ([string]$response.observed -ne $typeName) {
+                throw ('displayModeRecover did not confirm for ' + $typeName)
+            }
+            $recovered = Get-SavedMode (Get-Snap).snapshot $typeName
+            if ($recovered -eq $null -or (Format-DisplayConfig $recovered) -ne $factory[$typeName]) {
+                throw ('recover did not return the factory tuple for ' + $typeName)
+            }
+        }
+        Pass 'displayModeRecover returned every edited mode to its factory tuple'
+
+        $managementTarget = 0
+        if ($managementOriginal -eq 0) { $managementTarget = 1 }
+        $mgmtValue = 'false'
+        if ($managementTarget -eq 1) { $mgmtValue = 'true' }
+        $null = Invoke-PerfSet displayModeManagement $mgmtValue
+        $mgmtNow = Get-DisplayManagement
+        if ($mgmtNow -eq $null -or $mgmtNow -ne $managementTarget) {
+            throw ('ModeEnable did not follow the write: ' + [string]$mgmtNow)
+        }
+        if ((Get-LiveValue (Get-Snap).snapshot 'displayModeManagement') -ne $mgmtValue) {
+            throw 'displayModeManagement live did not follow the write'
+        }
+        Pass ('displayModeManagement persists ModeEnable=' + $managementTarget)
+
+        # An unknown mode name is rejected during canonicalization, before any vendor call;
+        # "display mode not found" is the later guard for a known name missing from the saved
+        # table. Either way the service must survive untouched.
+        $null = Invoke-PerfSetExpectError displayModeConfig 'NoSuchMode|40|55|60|6000|120|130|140' 'invalid value: NoSuchMode|40|55|60|6000|120|130|140'
+        $null = Invoke-PerfSetExpectError displayModeRecover 'NoSuchMode' 'invalid value: NoSuchMode'
+        Pass 'unknown display mode names are rejected without touching the service'
+
+        foreach ($typeName in @($colorOriginals.Keys)) {
+            $null = Invoke-PerfSet displayModeConfig $colorOriginals[$typeName]
+            $restoredMode = Get-SavedMode (Get-Snap).snapshot $typeName
+            if ($restoredMode -eq $null -or (Format-DisplayConfig $restoredMode) -ne $colorOriginals[$typeName]) {
+                throw ('display color restore failed for ' + $typeName)
+            }
+        }
+        $mgmtRestore = 'false'
+        if ($managementOriginal -eq 1) { $mgmtRestore = 'true' }
+        $null = Invoke-PerfSet displayModeManagement $mgmtRestore
+        if ((Get-DisplayManagement) -ne $managementOriginal) { throw 'ModeEnable restore failed' }
+        Pass 'display colors and management restored to pre-test values'
 
         # Keyboard lighting: the switch, one color and both AC/DC brightness sides through
         # Core. The critical regression is the off state: writing profile values while the
@@ -1060,6 +1572,107 @@ try {
         }
         Pass ('warm color respected the vendor scale: ' + $warmColorTarget + ' -> ' + $warmColorExpected)
 
+        # Lightbar: the main endpoint has no power operation, so "off" is the color 0|0|0.
+        # A single-side write must leave the other side and its effect untouched, and the
+        # switch memory must survive an extinguish write.
+        $lbAcOriginal = [string]$script:perfOriginals.lightbarColorAc
+        $lbDcOriginal = [string]$script:perfOriginals.lightbarColorDc
+        $lbBreathingOriginal = [string]$script:perfOriginals.lightbarBreathing
+        $lbIdleAcOriginal = [string]$script:perfOriginals.lightbarIdleTimerAc
+        $lbIdleDcOriginal = [string]$script:perfOriginals.lightbarIdleTimerDc
+
+        $response = Invoke-PerfSet lightbarColorAc $lbAcTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $lbAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            -not $lbSnap.lightbarProfileKnown -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Monocolor' -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcOriginal) {
+            throw ('lightbar AC color did not reach ' + $lbAcTarget + ' or disturbed the DC side: ' + [string]$response.observed)
+        }
+        if ([string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget) {
+            throw ('lightbar switch memory did not record ' + $lbAcTarget + ': ' + [string]$lbSnap.lightbarLastColorAc)
+        }
+        Pass ('lightbar AC color confirmed; the untouched DC side kept ' + $lbDcOriginal)
+
+        $response = Invoke-PerfSet lightbarColorDc $lbDcTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $lbDcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget) {
+            throw ('lightbar DC color did not reach ' + $lbDcTarget + ' or disturbed the AC side')
+        }
+        Pass 'lightbar DC color confirmed without disturbing the AC side'
+
+        $response = Invoke-PerfSet lightbarBreathing $lbBreathingTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $lbBreathingTarget -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne $lbBreathingTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcTarget) {
+            throw ('lightbar breathing did not reach ' + $lbBreathingTarget + ' or disturbed a color')
+        }
+        Pass 'lightbar breathing confirmed without disturbing either color'
+
+        $response = Invoke-PerfSet lightbarIdleTimerAc ([string]$lbIdleAcTarget)
+        if ([string]$response.observed -ne [string]$lbIdleAcTarget) {
+            throw ('lightbar AC idle timer did not reach ' + [string]$lbIdleAcTarget)
+        }
+        $response = Invoke-PerfSet lightbarIdleTimerDc ([string]$lbIdleDcTarget)
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne [string]$lbIdleDcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerAc') -ne [string]$lbIdleAcTarget -or
+            -not $lbSnap.lightbarIdleTimerKnown) {
+            throw 'lightbar idle timers did not reach both sides'
+        }
+        Pass ('lightbar idle timers confirmed: ' + [string]$lbIdleAcTarget + '/' + [string]$lbIdleDcTarget)
+
+        $null = Invoke-PerfSet lightbarColorAc '0|0|0'
+        $lbSnap = (Get-Snap).snapshot
+        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget) {
+            throw ('extinguishing lost the switch memory: live=' + (Get-LiveValue $lbSnap 'lightbarColorAc') +
+                ' memory=' + [string]$lbSnap.lightbarLastColorAc)
+        }
+        $null = Invoke-PerfSet lightbarColorAc $lbAcTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget) {
+            throw 'lightbar did not relight to the remembered color'
+        }
+        Pass 'lightbar extinguish keeps the switch memory and relights to it'
+
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if (-not $stateItems.ContainsKey('lightbarColorAc') -or $stateItems['lightbarColorAc'] -ne $lbAcTarget -or
+            -not $stateItems.ContainsKey('lightbarColorDc') -or $stateItems['lightbarColorDc'] -ne $lbDcTarget -or
+            -not $stateItems.ContainsKey('lightbarBreathing') -or $stateItems['lightbarBreathing'] -ne $lbBreathingTarget -or
+            -not $stateItems.ContainsKey('lightbarIdleTimerAc') -or $stateItems['lightbarIdleTimerAc'] -ne [string]$lbIdleAcTarget -or
+            -not $stateItems.ContainsKey('lightbarIdleTimerDc') -or $stateItems['lightbarIdleTimerDc'] -ne [string]$lbIdleDcTarget) {
+            throw ('desired state file is missing confirmed lightbar values: ' + ($stateItems.Keys -join ','))
+        }
+        if ($stateItems.ContainsKey('lightbarLastColorAc')) {
+            throw 'the non-replayable switch memory must not enter the desired state file'
+        }
+        Pass 'confirmed lightbar values are persisted; the switch memory is not'
+
+        $null = Invoke-PerfSet lightbarColorAc $lbAcOriginal
+        $null = Invoke-PerfSet lightbarColorDc $lbDcOriginal
+        $null = Invoke-PerfSet lightbarBreathing $lbBreathingOriginal
+        $null = Invoke-PerfSet lightbarIdleTimerAc $lbIdleAcOriginal
+        $null = Invoke-PerfSet lightbarIdleTimerDc $lbIdleDcOriginal
+        $lbSnap = (Get-Snap).snapshot
+        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcOriginal -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcOriginal -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne $lbBreathingOriginal -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerAc') -ne $lbIdleAcOriginal -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerDc') -ne $lbIdleDcOriginal) {
+            throw 'lightbar originals were not restored'
+        }
+        Pass 'lightbar restored to its original profile and timers'
+
         $null = Invoke-PerfSet keyboardColor $lightColorInputOriginal
         $null = Invoke-PerfSet keyboardBrightnessAc $lightAcOriginal
         $null = Invoke-PerfSet keyboardBrightnessDc $lightDcOriginal
@@ -1108,15 +1721,22 @@ try {
         batteryChargeLimit = '90'
         keyWinLock = $keyWinTarget
         keyFnLock = $keyFnTarget
+        keyOsd = 'true'
         displayMode = $displayTarget
+        displayModeManagement = $(if ([string]$script:perfOriginals.displayModeManagement -eq 'true') { 'false' } else { 'true' })
         keyboardLedsEnabled = 'true'
         keyboardColor = $lightColorTarget
         keyboardBrightnessAc = [string]$lightAcTarget
         keyboardBrightnessDc = [string]$lightDcTarget
         keyboardIdleTimerAc = [string]$idleAcTarget
         keyboardIdleTimerDc = [string]$idleDcTarget
+        lightbarColorAc = $lbAcTarget
+        lightbarColorDc = $lbDcTarget
+        lightbarBreathing = $lbBreathingTarget
+        lightbarIdleTimerAc = [string]$lbIdleAcTarget
+        lightbarIdleTimerDc = [string]$lbIdleDcTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'displayMode', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc')
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -1147,13 +1767,24 @@ try {
             }
             if ([string]$dw.keyboardColorRequested -eq [string]$uiTargets.keyboardColor -and
                 [string]$dw.lightingSelectedColor -eq [string]$uiTargets.keyboardColor -and
-                [int]$dw.lightingRowCount -eq 6) {
-                Pass 'ui shows the requested color and six lighting rows'
+                [int]$dw.lightingRowCount -eq 13) {
+                Pass 'ui shows the requested color and thirteen lighting rows'
             }
             else {
                 Fail ('ui lighting page: requested=' + [string]$dw.keyboardColorRequested +
                     ' selected=' + [string]$dw.lightingSelectedColor + ' expected=' + [string]$uiTargets.keyboardColor +
                     ' rows=' + [string]$dw.lightingRowCount)
+            }
+            if ((Normalize-Bool $dw.osdRunKeyPresent) -eq 'true' -and
+                (Normalize-Bool $dw.osdProcessRunning) -eq 'true' -and
+                [string]$dw.osdSyncError -eq '' -and
+                (Get-OsdRunValue) -ne $null -and (Get-OsdProcessRunning)) {
+                Pass 'ui turns the OSD flag into a run value and a live renderer'
+            }
+            else {
+                Fail ('ui osd autostart: runKey=' + [string]$dw.osdRunKeyPresent +
+                    ' process=' + [string]$dw.osdProcessRunning + ' error=' + [string]$dw.osdSyncError +
+                    ' liveRunValue=' + [string](Get-OsdRunValue) + ' liveProcess=' + [string](Get-OsdProcessRunning))
             }
         }
     }
@@ -1186,13 +1817,20 @@ try {
     if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyWinLock') -ne [string]$uiTargets.keyWinLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyFnLock') -ne [string]$uiTargets.keyFnLock) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'keyOsd') -ne [string]$uiTargets.keyOsd) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'displayMode') -ne [string]$uiTargets.displayMode) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'displayModeManagement') -ne [string]$uiTargets.displayModeManagement) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardLedsEnabled') -ne [string]$uiTargets.keyboardLedsEnabled) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardColor') -ne [string]$uiTargets.keyboardColor) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardBrightnessAc') -ne [string]$uiTargets.keyboardBrightnessAc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardBrightnessDc') -ne [string]$uiTargets.keyboardBrightnessDc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardIdleTimerAc') -ne [string]$uiTargets.keyboardIdleTimerAc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyboardIdleTimerDc') -ne [string]$uiTargets.keyboardIdleTimerDc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'lightbarColorAc') -ne [string]$uiTargets.lightbarColorAc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'lightbarColorDc') -ne [string]$uiTargets.lightbarColorDc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'lightbarBreathing') -ne [string]$uiTargets.lightbarBreathing) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'lightbarIdleTimerAc') -ne [string]$uiTargets.lightbarIdleTimerAc) { $liveOk = $false }
+    if ((Get-LiveValue $uiSnap 'lightbarIdleTimerDc') -ne [string]$uiTargets.lightbarIdleTimerDc) { $liveOk = $false }
     $uiPower = Get-VendorPower
     if ($uiPower -eq $null -or [int]$uiPower -ne 1) { $liveOk = $false }
     if ($desiredOk -and $liveOk) {
@@ -1222,21 +1860,34 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 13 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 6 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 17 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
             Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver + ' lightingRows=' + [string]$d1.lightingRowCount + ' fanRows=' + [string]$d1.fanRowCount)
         }
         if ((Normalize-Bool $d1.keyWinLockKnown) -eq 'true' -and (Normalize-Bool $d1.keyFnLockKnown) -eq 'true' -and
+            (Normalize-Bool $d1.keyOsdKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
             (Normalize-Bool $d1.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock -and
+            (Normalize-Bool $d1.keyOsd) -eq [string]$script:perfOriginals.keyOsd -and
             (Normalize-Bool $d1.displayModeKnown) -eq 'true' -and
             [string]$d1.displayMode -eq [string]$script:perfOriginals.displayMode) {
-            Pass ('ui reports shortcut keys and display mode known and restored: keyWinLock=' + (Normalize-Bool $d1.keyWinLock) + ' keyFnLock=' + (Normalize-Bool $d1.keyFnLock) + ' display=' + [string]$d1.displayMode)
+            Pass ('ui reports shortcut keys, OSD and display mode known and restored: keyWinLock=' + (Normalize-Bool $d1.keyWinLock) + ' keyFnLock=' + (Normalize-Bool $d1.keyFnLock) + ' keyOsd=' + (Normalize-Bool $d1.keyOsd) + ' display=' + [string]$d1.displayMode)
         }
         else {
-            Fail ('ui shortcut key and display state: keyWinLock=' + [string]$d1.keyWinLock + '/' + [string]$d1.keyWinLockKnown + ' keyFnLock=' + [string]$d1.keyFnLock + '/' + [string]$d1.keyFnLockKnown + ' display=' + [string]$d1.displayMode + '/' + [string]$d1.displayModeKnown + ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' + [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.displayMode)
+            Fail ('ui shortcut key and display state: keyWinLock=' + [string]$d1.keyWinLock + '/' + [string]$d1.keyWinLockKnown + ' keyFnLock=' + [string]$d1.keyFnLock + '/' + [string]$d1.keyFnLockKnown + ' keyOsd=' + [string]$d1.keyOsd + '/' + [string]$d1.keyOsdKnown + ' display=' + [string]$d1.displayMode + '/' + [string]$d1.displayModeKnown + ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' + [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.keyOsd + '/' + [string]$script:perfOriginals.displayMode)
+        }
+        $osdRunNow = Get-OsdRunValue
+        $osdRunExpected = $script:perfOriginals.osdRunValue
+        $osdRunMatches = ($osdRunNow -eq $null -and $osdRunExpected -eq $null) -or
+            ($osdRunNow -ne $null -and $osdRunExpected -ne $null -and [string]$osdRunNow -eq [string]$osdRunExpected)
+        if ($osdRunMatches -and (Get-OsdProcessRunning) -eq [bool]$script:perfOriginals.osdProcessRunning) {
+            Pass 'ui left the OSD run value and renderer exactly as it found them'
+        }
+        else {
+            Fail ('osd autostart restore: runValue=' + [string]$osdRunNow + ' expected=' + [string]$osdRunExpected +
+                ' process=' + [string](Get-OsdProcessRunning) + ' expected=' + [string]$script:perfOriginals.osdProcessRunning)
         }
         if ((Normalize-Bool $d1.keyboardLedsEnabledKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyboardColorKnown) -eq 'true' -and
@@ -1302,7 +1953,7 @@ try {
             Fail 'could not invoke the lighting tile'
         }
         else {
-            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 6 } 10
+            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 13 } 10
             if ($dl -eq $null) {
                 $dlLast = Read-Dump $dump1
                 Fail ('lighting page did not open: page=' + [string]$dlLast.page + ' group=' + [string]$dlLast.group + ' rows=' + [string]$dlLast.lightingRowCount)
@@ -1337,6 +1988,116 @@ try {
                         '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc)
                 }
                 if (Capture-Ui $ui1.Id $shotLighting) { Pass ('screenshot saved (lighting page): ' + $shotLighting) } else { Fail 'lighting page screenshot failed' }
+                if (Scroll-UiToBottom $ui1.Id) {
+                    if (Capture-Ui $ui1.Id $shotLightbar) { Pass ('screenshot saved (lightbar section): ' + $shotLightbar) } else { Fail 'lightbar section screenshot failed' }
+                }
+                else { Fail 'could not scroll the lighting page to the lightbar section' }
+                $null = Invoke-UiElement $ui1.Id 'SettingsBack'
+                $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
+            }
+        }
+    }
+
+    Step 'ui opens the shortcuts page from the control grid'
+    if ($ui1 -eq $null) {
+        Fail 'shortcuts page navigation skipped: no ui'
+    }
+    else {
+        if (-not (Invoke-UiElement $ui1.Id 'Tile.shortcuts')) {
+            Fail 'could not invoke the shortcuts tile'
+        }
+        else {
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 4 } 10
+            if ($ds -eq $null) {
+                $dsLast = Read-Dump $dump1
+                Fail ('shortcuts page did not open with four rows: page=' + [string]$dsLast.page +
+                    ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
+            }
+            else {
+                if ((Normalize-Bool $ds.keyWinLockKnown) -eq 'true' -and
+                    (Normalize-Bool $ds.keyFnLockKnown) -eq 'true' -and
+                    (Normalize-Bool $ds.keyOsdKnown) -eq 'true' -and
+                    (Normalize-Bool $ds.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
+                    (Normalize-Bool $ds.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock -and
+                    (Normalize-Bool $ds.keyOsd) -eq [string]$script:perfOriginals.keyOsd) {
+                    Pass ('shortcuts page shows three restored switches: ' +
+                        (Normalize-Bool $ds.keyWinLock) + '/' + (Normalize-Bool $ds.keyFnLock) +
+                        '/' + (Normalize-Bool $ds.keyOsd))
+                }
+                else {
+                    Fail ('shortcuts page state: keys=' + [string]$ds.keyWinLock + '/' + [string]$ds.keyFnLock +
+                        ' osd=' + [string]$ds.keyOsd + '/' + [string]$ds.keyOsdKnown +
+                        ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' +
+                        [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.keyOsd)
+                }
+                $null = Invoke-UiElement $ui1.Id 'Setting.osdFullscreen.true'
+                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $pfOn = Wait-Dump $dump1 { param($d) $d.osdShowInFullscreen -eq $true } 10
+                $regOn = Get-ItemProperty -Path 'HKCU:\Software\NUCFix' -Name 'OsdShowInFullscreen' -ErrorAction SilentlyContinue
+                if ($pfOn -ne $null -and $regOn -ne $null -and [int]$regOn.OsdShowInFullscreen -eq 1) {
+                    Pass 'fullscreen preference applies to HKCU and the dump follows'
+                } else {
+                    Fail 'fullscreen preference did not reach HKCU or the dump'
+                }
+                $null = Invoke-UiElement $ui1.Id 'Setting.osdFullscreen.false'
+                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $pfOff = Wait-Dump $dump1 { param($d) $d.osdShowInFullscreen -eq $false } 10
+                $regOff = Get-ItemProperty -Path 'HKCU:\Software\NUCFix' -Name 'OsdShowInFullscreen' -ErrorAction SilentlyContinue
+                if ($pfOff -ne $null -and $regOff -ne $null -and [int]$regOff.OsdShowInFullscreen -eq 0) {
+                    Pass 'fullscreen preference off writes dword 0'
+                } else {
+                    Fail 'fullscreen preference off did not reach HKCU or the dump'
+                }
+                if (Capture-Ui $ui1.Id $shotShortcuts) { Pass ('screenshot saved (shortcuts page): ' + $shotShortcuts) } else { Fail 'shortcuts page screenshot failed' }
+                $null = Invoke-UiElement $ui1.Id 'SettingsBack'
+                $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
+            }
+        }
+    }
+
+    Step 'ui opens the display page from the control grid'
+    if ($ui1 -eq $null) {
+        Fail 'display page navigation skipped: no ui'
+    }
+    else {
+        if (-not (Invoke-UiElement $ui1.Id 'Tile.display')) {
+            Fail 'could not invoke the display tile'
+        }
+        else {
+            $dd = Wait-Dump $dump1 { param($d) $d.page -eq 'display' -and $d.group -eq 'display' -and [int]$d.displayRowCount -eq 6 } 10
+            if ($dd -eq $null) {
+                $ddLast = Read-Dump $dump1
+                Fail ('display page did not open with six sections: page=' + [string]$ddLast.page +
+                    ' group=' + [string]$ddLast.group + ' rows=' + [string]$ddLast.displayRowCount)
+            }
+            else {
+                $consoleNow = Get-ConsoleState
+                $consoleExpected = 'false'
+                if ($consoleNow.EnabledPresent) { $consoleExpected = 'true' }
+                if ((Normalize-Bool $dd.vendorConsoleKnown) -eq 'true' -and
+                    (Normalize-Bool $dd.displayVendorConsole) -eq $consoleExpected -and
+                    (Normalize-Bool $dd.displayVendorConsoleRunning) -eq (Normalize-Bool $consoleNow.Running) -and
+                    (Normalize-Bool $dd.displayManagementKnown) -eq 'true' -and
+                    (Normalize-Bool $dd.displayModeKnown) -eq 'true' -and
+                    [string]$dd.displayEditMode -ne '') {
+                    Pass ('display page shows component, management, mode and editor: console=' +
+                        (Normalize-Bool $dd.displayVendorConsole) + ' running=' + (Normalize-Bool $dd.displayVendorConsoleRunning) +
+                        ' edit=' + [string]$dd.displayEditMode)
+                }
+                else {
+                    Fail ('display page state: console=' + [string]$dd.displayVendorConsole + '/' + [string]$dd.vendorConsoleKnown +
+                        ' running=' + [string]$dd.displayVendorConsoleRunning + ' expected=' + $consoleExpected +
+                        '/' + [string]$consoleNow.Running + ' managementKnown=' + [string]$dd.displayManagementKnown +
+                        ' edit=' + [string]$dd.displayEditMode)
+                }
+                if (Capture-Ui $ui1.Id $shotDisplay) { Pass ('screenshot saved (display page): ' + $shotDisplay) } else { Fail 'display page screenshot failed' }
+                if (Scroll-UiToBottom $ui1.Id) {
+                    if ((Test-UiElementVisible $ui1.Id 'Display.Recover') -and (Capture-Ui $ui1.Id $shotDisplayRecover)) {
+                        Pass ('screenshot saved (display recover section): ' + $shotDisplayRecover)
+                    }
+                    else { Fail 'display recover button is not on screen after scrolling' }
+                }
+                else { Fail 'could not scroll the display page to the recover section' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
                 $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
             }
@@ -1409,7 +2170,7 @@ try {
     Step 'first screen: probe core with an unreachable backend'
     if (Test-Path $dump3) { Remove-Item $dump3 -Force }
     if (Test-Path $stateProbe) { Remove-Item $stateProbe -Force }
-    $probeArgs = '--console --pipe ' + $probePipe + ' --address ws://127.0.0.1:59999 --no-service-start --state "' + $stateProbe + '"'
+    $probeArgs = '--console --pipe ' + $probePipe + ' --osd-pipe ' + $probePipe + '.Osd --address ws://127.0.0.1:59999 --no-service-start --state "' + $stateProbe + '"'
     $probeCore = Start-Process -FilePath $core -ArgumentList $probeArgs -RedirectStandardOutput $probeLog -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 1
     $ui3 = Start-Process -FilePath $ui -ArgumentList ('--pipe ' + $probePipe + ' --refresh-once --dump-state "' + $dump3 + '"') -PassThru
@@ -1642,7 +2403,10 @@ try {
             @{ key = 'whisperFps'; value = '45' }
             @{ key = 'keyWinLock'; value = $keyWinTarget }
             @{ key = 'keyFnLock'; value = $keyFnTarget }
+            @{ key = 'keyOsd'; value = $keyOsdTarget }
             @{ key = 'displayMode'; value = $displayTarget }
+            @{ key = 'displayModeManagement'; value = $(if ([string]$script:perfOriginals.displayModeManagement -eq 'true') { 'false' } else { 'true' }) }
+            @{ key = ('displayModeConfig.' + $displayTarget); value = ($displayTarget + '|40|55|60|6000|120|130|140') }
             @{ key = 'keyboardLedsEnabled'; value = 'true' }
             @{ key = 'keyboardColor'; value = $lightColorTarget }
             @{ key = 'keyboardBrightnessAc'; value = [string]$lightAcTarget }
@@ -1903,7 +2667,7 @@ try {
     $finalLog = Join-Path $staging 'p3-final-restore-core.log'
     $svcBeforeFinal = @(Get-Process -Name 'UniwillService' -ErrorAction SilentlyContinue)
     if (Test-Path $stateFinal) { Remove-Item $stateFinal -Force }
-    $finalArgs = '--console --pipe ' + $finalPipe + ' --no-service-start --exit-after-ms 30000 --state "' + $stateFinal + '"'
+    $finalArgs = '--console --pipe ' + $finalPipe + ' --osd-pipe ' + $finalPipe + '.Osd --no-service-start --exit-after-ms 30000 --state "' + $stateFinal + '"'
     $script:restoreCore = Start-Process -FilePath $core -ArgumentList $finalArgs -RedirectStandardOutput $finalLog -WindowStyle Hidden -PassThru
     $finalSnap = Wait-CoreConnectedPipe $finalPipe 20
     if ($finalSnap -eq $null) {
@@ -1985,6 +2749,12 @@ finally {
     Stop-Proc $ui3
     Stop-Proc $probeCore
     Stop-Proc $coreProc
+
+    Remove-ItemProperty -Path 'HKCU:\Software\NUCFix' -Name 'OsdShowInFullscreen' -ErrorAction SilentlyContinue
+    if (Test-Path 'HKCU:\Software\NUCFix') {
+        $prefKey = Get-Item 'HKCU:\Software\NUCFix'
+        if ($prefKey.ValueCount -eq 0) { Remove-Item 'HKCU:\Software\NUCFix' -Force }
+    }
 
     if (-not $patched) {
         $svcNow = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue

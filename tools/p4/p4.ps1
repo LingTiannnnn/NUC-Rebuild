@@ -77,6 +77,29 @@ function Remove-ManagedBak {
     }
 }
 
+function Get-ConsolePair {
+    $dir = Join-Path $env:SystemRoot 'System32\UniwillService'
+    return [pscustomobject]@{
+        Enabled = (Join-Path $dir 'UniwillConsole.exe')
+        Blocked = (Join-Path $dir '1UniwillConsole.bak')
+    }
+}
+
+# 门禁自己布置启用态：Core 的写路径由 p3 覆盖，这里只关心 restore 能否在任意开关态下归一。
+function Set-ConsoleEnabled([bool]$enabled) {
+    $pair = Get-ConsolePair
+    $from = $pair.Blocked
+    $to = $pair.Enabled
+    if (-not $enabled) { $from = $pair.Enabled; $to = $pair.Blocked }
+    if (-not (Test-Path -LiteralPath $from)) { throw ('console rename source missing: ' + $from) }
+    if (Test-Path -LiteralPath $to) { throw ('console rename target already exists: ' + $to) }
+    $before = (Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash
+    Move-Item -LiteralPath $from -Destination $to
+    $after = (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash
+    if ($before -ne $after) { throw 'console rename changed the bytes' }
+    return $after
+}
+
 function Get-InstallerStatus {
     $text = @(& $installer status 2>&1)
     $code = $LASTEXITCODE
@@ -475,7 +498,7 @@ function Test-Installed {
     }
 
     $uiState = Test-Ui (Join-Path $installDir 'NUCFix.Ui.exe') $installDir
-    if ($uiState -ne $null -and $uiState.page -eq 'control' -and [int]$uiState.tiles -eq 6 -and [int]$uiState.catalogItems -eq 24) {
+    if ($uiState -ne $null -and $uiState.page -eq 'control' -and [int]$uiState.tiles -eq 6 -and [int]$uiState.catalogItems -eq 23) {
         Pass 'installed ui reads the live console state'
     } else {
         Fail 'installed ui did not report a healthy control page'
@@ -727,10 +750,63 @@ try {
         Pass 'prune keeps 1UniwillConsole.bak'
     }
 
+    Step 'console component enabled before uninstall'
+    $consolePair = Get-ConsolePair
+    $consoleSha = $null
+    try { $consoleSha = Set-ConsoleEnabled $true } catch { Fail ('could not enable the console component: ' + $_.Exception.Message) }
+    if ($consoleSha -ne $null) {
+        Pass 'console component renamed to the enabled name with unchanged bytes'
+        $pruneEnabled = @(& $patcher restore --manifest $gateManifest --dry-run --prune --stop-service 2>&1)
+        $pruneEnabledCode = $LASTEXITCODE
+        $pruneEnabled | ForEach-Object { Write-Host $_ }
+        $pruneEnabledText = $pruneEnabled -join "`n"
+        if ($pruneEnabledCode -eq 0) { Pass 'prune dry-run succeeds with the console enabled' } else { Fail ('prune dry-run exit ' + $pruneEnabledCode) }
+        if ($pruneEnabledText -match 'would normalize:.*UniwillConsole\.exe') {
+            Pass 'restore would normalize the enabled console name'
+        } else {
+            Fail 'restore did not report it would normalize the console pair'
+        }
+        if ($pruneEnabledText -match 'would prune:.*UniwillConsole\.exe') {
+            Fail 'prune would delete the enabled console name'
+        } else {
+            Pass 'prune keeps the enabled console name'
+        }
+    }
+
+    Step 'osd autostart value and process before uninstall'
+    $osdRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $osdExe = Join-Path $root 'src\NUCFix.Osd\bin\NUCFix.Osd.exe'
+    Set-ItemProperty -LiteralPath $osdRunPath -Name 'NUCFixOsd' -Value ('"' + $osdExe + '"')
+    # Point the planted process at an absent pipe so it stays in its reconnect backoff
+    # instead of exiting on the live Core's enabled=false frame; uninstall must kill it.
+    $osdProc = Start-Process -FilePath $osdExe -ArgumentList '--pipe','NUCFix.Osd.p4absent' -PassThru
+    Start-Sleep -Milliseconds 500
+    if ((Get-ItemProperty -LiteralPath $osdRunPath -Name 'NUCFixOsd' -ErrorAction SilentlyContinue) -ne $null -and
+        -not $osdProc.HasExited) {
+        Pass 'osd run value and process planted before uninstall'
+    } else {
+        Fail 'could not plant the osd run value and process'
+    }
+
     Step 'uninstall'
     $code = Run-Installer @('uninstall')
     if ($code -eq 0) {
         if (Test-GateBaseline -Report) { Pass 'uninstall restored the gate baseline files and service' } else { Fail 'uninstall baseline verify failed' }
+        if ((Test-Path -LiteralPath $consolePair.Blocked) -and -not (Test-Path -LiteralPath $consolePair.Enabled)) {
+            Pass 'uninstall normalized the console pair back to the blocked name'
+        } else {
+            Fail 'uninstall did not normalize the console rename pair'
+        }
+        if ((Get-ItemProperty -LiteralPath $osdRunPath -Name 'NUCFixOsd' -ErrorAction SilentlyContinue) -eq $null) {
+            Pass 'uninstall removed the NUCFixOsd run value'
+        } else {
+            Fail 'NUCFixOsd run value survived uninstall'
+        }
+        if (@(Get-Process -Name 'NUCFix.Osd' -ErrorAction SilentlyContinue).Count -eq 0) {
+            Pass 'uninstall stopped the osd process'
+        } else {
+            Fail 'osd process survived uninstall'
+        }
         if (Test-Clean -Report) { Pass 'uninstall left no NUCFix service, files, startup changes or processes' } else { Fail 'uninstall left residue' }
         if ((Get-FileHash $live -Algorithm SHA256).Hash.ToUpperInvariant() -eq (Get-OriginalHash)) {
             Pass 'uninstall restored the original vendor binary'
@@ -741,6 +817,8 @@ try {
     } else {
         Fail ('uninstall returned ' + $code)
     }
+    Remove-ItemProperty -LiteralPath $osdRunPath -Name 'NUCFixOsd' -ErrorAction SilentlyContinue
+    Stop-Process -Name 'NUCFix.Osd' -Force -ErrorAction SilentlyContinue
 
     Step 'degraded uninstall with a corrupt T0'
     $code = Run-Installer @('install', '--no-start-ui')
@@ -826,6 +904,31 @@ try {
     }
     if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the fault injection' } else { Fail 'gate baseline is still corrupt after the fault injection' }
     if (Test-Clean -Report) { Pass 'environment is clean after the degraded uninstall' } else { Fail 'degraded uninstall left residue' }
+
+    Step 'rollback with the console component enabled'
+    $code = Run-Installer @('install', '--no-start-ui')
+    if ($code -ne 0) {
+        Fail ('install for the enabled-console rollback failed: exit ' + $code)
+        Recover-Baseline
+    }
+    else {
+        try { $null = Set-ConsoleEnabled $true } catch { Fail ('could not enable the console component before rollback: ' + $_.Exception.Message) }
+        $code = Run-Installer @('rollback')
+        if ($code -eq 0) {
+            Pass 'rollback succeeded with the console component enabled'
+        } else {
+            Fail ('rollback returned ' + $code)
+            Recover-Baseline
+        }
+        if (Test-GateBaseline -Report) { Pass 'rollback normalized the console pair and verify matches' } else { Fail 'rollback baseline verify failed' }
+        $rollbackPair = Get-ConsolePair
+        if ((Test-Path -LiteralPath $rollbackPair.Blocked) -and -not (Test-Path -LiteralPath $rollbackPair.Enabled)) {
+            Pass 'rollback left only the blocked console name'
+        } else {
+            Fail 'rollback did not normalize the console rename pair'
+        }
+        if (Test-Clean -Report) { Pass 'environment is clean after the enabled-console rollback' } else { Fail 'enabled-console rollback left residue' }
+    }
 
     Step 'event log'
     $crashes = 0
