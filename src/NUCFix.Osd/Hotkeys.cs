@@ -1,0 +1,298 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+
+namespace NUCFix.Osd
+{
+    internal struct HotkeyBinding
+    {
+        public uint Modifiers;
+        public uint Key;
+    }
+
+    // Binding text is a product surface, so parsing is a pure function the selftest can drive
+    // without a window handle. At least one modifier is required: a bare letter would steal
+    // ordinary typing.
+    internal static class HotkeySpec
+    {
+        public const uint ModAlt = 0x1;
+        public const uint ModControl = 0x2;
+        public const uint ModShift = 0x4;
+        public const uint ModWin = 0x8;
+
+        public const string DefaultProfileNext = "Ctrl+Shift+Alt+K";
+        public const string DefaultBenchmark = "Ctrl+Shift+Alt+L";
+
+        public static bool TryParse(string text, out HotkeyBinding binding)
+        {
+            binding = new HotkeyBinding();
+            if (string.IsNullOrEmpty(text)) return false;
+            string[] parts = text.Split('+');
+            uint modifiers = 0;
+            uint key = 0;
+            int keys = 0;
+            foreach (string raw in parts)
+            {
+                string part = raw.Trim();
+                if (part.Length == 0) return false;
+                if (part.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)
+                    || part.Equals("Control", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((modifiers & ModControl) != 0) return false;
+                    modifiers |= ModControl;
+                    continue;
+                }
+                if (part.Equals("Shift", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((modifiers & ModShift) != 0) return false;
+                    modifiers |= ModShift;
+                    continue;
+                }
+                if (part.Equals("Alt", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((modifiers & ModAlt) != 0) return false;
+                    modifiers |= ModAlt;
+                    continue;
+                }
+                if (part.Equals("Win", StringComparison.OrdinalIgnoreCase))
+                {
+                    if ((modifiers & ModWin) != 0) return false;
+                    modifiers |= ModWin;
+                    continue;
+                }
+                uint vk;
+                if (!TryKey(part, out vk)) return false;
+                key = vk;
+                keys++;
+            }
+            if (keys != 1 || modifiers == 0) return false;
+            binding.Modifiers = modifiers;
+            binding.Key = key;
+            return true;
+        }
+
+        private static bool TryKey(string part, out uint vk)
+        {
+            vk = 0;
+            if (part.Length == 1)
+            {
+                char c = char.ToUpperInvariant(part[0]);
+                if (c >= 'A' && c <= 'Z') { vk = c; return true; }
+                if (c >= '0' && c <= '9') { vk = c; return true; }
+                return false;
+            }
+            if (part.Length >= 2 && (part[0] == 'F' || part[0] == 'f'))
+            {
+                int n;
+                if (int.TryParse(part.Substring(1), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out n) && n >= 1 && n <= 24)
+                {
+                    vk = (uint)(0x70 + n - 1);
+                    return true;
+                }
+                return false;
+            }
+            switch (part.ToLowerInvariant())
+            {
+                case "space": vk = 0x20; return true;
+                case "enter": vk = 0x0D; return true;
+                case "tab": vk = 0x09; return true;
+                case "escape": vk = 0x1B; return true;
+                case "backspace": vk = 0x08; return true;
+                case "delete": vk = 0x2E; return true;
+                case "insert": vk = 0x2D; return true;
+                case "home": vk = 0x24; return true;
+                case "end": vk = 0x23; return true;
+                case "pageup": vk = 0x21; return true;
+                case "pagedown": vk = 0x22; return true;
+                case "up": vk = 0x26; return true;
+                case "down": vk = 0x28; return true;
+                case "left": vk = 0x25; return true;
+                case "right": vk = 0x27; return true;
+                default: return false;
+            }
+        }
+    }
+
+    // A message-only window carries the hotkeys: it never appears, never takes focus and is not
+    // the toast window, so registering or losing a hotkey cannot disturb the overlay.
+    internal sealed class Hotkeys : IDisposable
+    {
+        private const int WmHotkey = 0x0312;
+        private const int ProfileNextId = 1;
+        private const int BenchmarkId = 2;
+        private static readonly IntPtr HwndMessage = new IntPtr(-3);
+
+        private HwndSource _source;
+        private HotkeyBinding _profileNext;
+        private HotkeyBinding _benchmark;
+        private bool _profileNextRegistered;
+        private bool _benchmarkRegistered;
+
+        public event Action<string> Pressed;
+
+        public bool ProfileNextRegistered { get { return _profileNextRegistered; } }
+        public bool BenchmarkRegistered { get { return _benchmarkRegistered; } }
+
+        public void Apply(HotkeyBinding profileNext, HotkeyBinding benchmark)
+        {
+            EnsureWindow();
+            if (_source == null) return;
+            _profileNext = profileNext;
+            _benchmark = benchmark;
+            _profileNextRegistered = Register(ProfileNextId, profileNext);
+            _benchmarkRegistered = Register(BenchmarkId, benchmark);
+        }
+
+        private void EnsureWindow()
+        {
+            if (_source != null) return;
+            HwndSourceParameters parameters = new HwndSourceParameters("NUCFixHotkeys");
+            parameters.ParentWindow = HwndMessage;
+            parameters.WindowStyle = 0;
+            _source = new HwndSource(parameters);
+            _source.AddHook(WndProc);
+        }
+
+        private bool Register(int id, HotkeyBinding binding)
+        {
+            UnregisterHotKey(_source.Handle, id);
+            if (binding.Key == 0) return false;
+            return RegisterHotKey(_source.Handle, id, binding.Modifiers, binding.Key);
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WmHotkey)
+            {
+                int id = wParam.ToInt32();
+                string item = id == ProfileNextId ? "profileNext"
+                    : id == BenchmarkId ? "benchmarkToggle" : null;
+                if (item != null)
+                {
+                    handled = true;
+                    Action<string> handler = Pressed;
+                    if (handler != null) handler(item);
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        public void Dispose()
+        {
+            if (_source == null) return;
+            UnregisterHotKey(_source.Handle, ProfileNextId);
+            UnregisterHotKey(_source.Handle, BenchmarkId);
+            _source.RemoveHook(WndProc);
+            _source.Dispose();
+            _source = null;
+            _profileNextRegistered = false;
+            _benchmarkRegistered = false;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    }
+
+    // Bindings are a UI-local preference in the same hive as the fullscreen toast flag, so they
+    // never enter Core's write queue. The renderer polls them: a change re-registers in place.
+    internal static class HotkeyPrefs
+    {
+        public static void Read(out bool enabled, out string profileNext, out string benchmark)
+        {
+            enabled = true;
+            profileNext = HotkeySpec.DefaultProfileNext;
+            benchmark = HotkeySpec.DefaultBenchmark;
+            Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix");
+            if (key == null) return;
+            using (key)
+            {
+                object flag = key.GetValue("HotkeyEnabled");
+                if (flag is int) enabled = (int)flag != 0;
+                string a = key.GetValue("HotkeyProfileNext") as string;
+                string b = key.GetValue("HotkeyBenchmark") as string;
+                if (!string.IsNullOrEmpty(a)) profileNext = a;
+                if (!string.IsNullOrEmpty(b)) benchmark = b;
+            }
+        }
+    }
+
+    internal sealed class HotkeyHost
+    {
+        private readonly Hotkeys _hotkeys = new Hotkeys();
+        private string _appliedProfile;
+        private string _appliedBenchmark;
+        private bool _registered;
+
+        public bool Enabled { get; private set; }
+
+        public HotkeyHost()
+        {
+            Enabled = true;
+        }
+
+        public event Action<string> Pressed
+        {
+            add { _hotkeys.Pressed += value; }
+            remove { _hotkeys.Pressed -= value; }
+        }
+
+        public void Tick()
+        {
+            bool enabled;
+            string profileText, benchmarkText;
+            HotkeyPrefs.Read(out enabled, out profileText, out benchmarkText);
+            Enabled = enabled;
+
+            if (!enabled)
+            {
+                if (_registered) { _hotkeys.Dispose(); _registered = false; }
+                _appliedProfile = null;
+                _appliedBenchmark = null;
+                return;
+            }
+
+            if (_registered && profileText == _appliedProfile && benchmarkText == _appliedBenchmark) return;
+
+            HotkeyBinding profileNext, benchmark;
+            if (!HotkeySpec.TryParse(profileText, out profileNext))
+                HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out profileNext);
+            if (!HotkeySpec.TryParse(benchmarkText, out benchmark))
+                HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out benchmark);
+            _hotkeys.Apply(profileNext, benchmark);
+            _registered = true;
+            _appliedProfile = profileText;
+            _appliedBenchmark = benchmarkText;
+            Log("profileNext=" + profileText + " ok=" + _hotkeys.ProfileNextRegistered
+                + " | benchmark=" + benchmarkText + " ok=" + _hotkeys.BenchmarkRegistered);
+        }
+
+        // Registration failures are otherwise invisible: the process has no window and the
+        // user only notices that one of the two keys does nothing.
+        private static void Log(string text)
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NUCFix");
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "hotkeys.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + text + "\r\n");
+            }
+            catch
+            {
+            }
+        }
+
+        public void Stop()
+        {
+            _hotkeys.Dispose();
+            _registered = false;
+        }
+    }
+}

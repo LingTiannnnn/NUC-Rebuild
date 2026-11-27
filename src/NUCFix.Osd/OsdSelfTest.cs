@@ -6,6 +6,9 @@ using System.IO.Pipes;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
 
 namespace NUCFix.Osd
 {
@@ -20,7 +23,9 @@ namespace NUCFix.Osd
             CodeMapping();
             IgnoredTypes();
             FrameDecisions();
+            HotkeyParsing();
             TimingConstants();
+            TextSegments();
             FullscreenGeometry();
             OverlayBehaviour();
             PipeRead();
@@ -83,6 +88,12 @@ namespace NUCFix.Osd
                 && OsdCodes.Describe("PerformanceMode", 2) == "均衡"
                 && OsdCodes.Describe("PerformanceMode", 3) == "省电",
                 "osd codes: performance status is a ProfileIndex");
+            Check(OsdCodes.Describe("BenchmarkMode", 1) == "狂暴模式"
+                && OsdCodes.Describe("BenchmarkMode", 0) == "狂暴模式 关",
+                "osd codes: benchmark wording covers the synthesized core frame");
+            string benchmark;
+            Check(!OsdCodes.TryDescribe("BenchmarkMode", 2, out benchmark),
+                "osd codes: an out-of-range benchmark status is ignored");
         }
 
         private static void IgnoredTypes()
@@ -112,21 +123,58 @@ namespace NUCFix.Osd
 
         private static void FrameDecisions()
         {
-            Check(Program.DecideFrame(Frame(true, true)) == OsdFrameAction.Render,
+            Check(Program.DecideFrame(Frame(true, true), false) == OsdFrameAction.Render,
                 "osd frame: a settled enabled frame renders");
-            Check(Program.DecideFrame(Frame(true, false)) == OsdFrameAction.Stop,
+            Check(Program.DecideFrame(Frame(true, false), false) == OsdFrameAction.Stop,
                 "osd frame: a settled disabled frame stops the renderer");
-            Check(Program.DecideFrame(Frame(false, false)) == OsdFrameAction.Ignore,
+            Check(Program.DecideFrame(Frame(false, false), false) == OsdFrameAction.Ignore,
                 "osd frame: an unknown flag never stops the renderer");
-            Check(Program.DecideFrame(Frame(false, true)) == OsdFrameAction.Ignore,
+            Check(Program.DecideFrame(Frame(false, true), false) == OsdFrameAction.Ignore,
                 "osd frame: an unknown flag is ignored even when enabled is set");
 
             Dictionary<string, object> legacy = new Dictionary<string, object>();
             legacy["enabled"] = false;
-            Check(Program.DecideFrame(legacy) == OsdFrameAction.Ignore,
+            Check(Program.DecideFrame(legacy, false) == OsdFrameAction.Ignore,
                 "osd frame: a frame without known degrades to unknown, not to off");
-            Check(Program.DecideFrame(null) == OsdFrameAction.Ignore,
+            Check(Program.DecideFrame(null, false) == OsdFrameAction.Ignore,
                 "osd frame: a null frame is ignored");
+
+            Check(Program.DecideFrame(Frame(true, false), true) == OsdFrameAction.Ignore,
+                "osd frame: toasts off with hotkeys on keeps the process alive without rendering");
+            Check(Program.DecideFrame(Frame(true, true), true) == OsdFrameAction.Render,
+                "osd frame: hotkeys on does not suppress rendering");
+            Check(Program.DecideFrame(Frame(false, false), true) == OsdFrameAction.Ignore,
+                "osd frame: an unknown flag still never stops the renderer with hotkeys on");
+        }
+
+        private static void HotkeyParsing()
+        {
+            HotkeyBinding binding;
+            Check(HotkeySpec.TryParse("Ctrl+Shift+Alt+K", out binding)
+                && binding.Modifiers == (HotkeySpec.ModControl | HotkeySpec.ModShift | HotkeySpec.ModAlt)
+                && binding.Key == 'K',
+                "osd hotkey: the default profile binding parses to modifiers plus a virtual key");
+            Check(HotkeySpec.TryParse("ctrl+shift+alt+l", out binding) && binding.Key == 'L',
+                "osd hotkey: modifier names are case insensitive");
+            Check(HotkeySpec.TryParse("Win+F5", out binding)
+                && binding.Modifiers == HotkeySpec.ModWin && binding.Key == 0x74,
+                "osd hotkey: function keys map to the F1-F24 virtual key range");
+            Check(HotkeySpec.TryParse("Alt+Space", out binding) && binding.Key == 0x20,
+                "osd hotkey: named keys map to their virtual key");
+
+            Check(!HotkeySpec.TryParse("K", out binding),
+                "osd hotkey: a bare key without a modifier is refused");
+            Check(!HotkeySpec.TryParse("Ctrl+K+L", out binding),
+                "osd hotkey: two main keys are refused");
+            Check(!HotkeySpec.TryParse("Ctrl+Ctrl+K", out binding),
+                "osd hotkey: a repeated modifier is refused");
+            Check(!HotkeySpec.TryParse("Ctrl+", out binding) && !HotkeySpec.TryParse("", out binding)
+                && !HotkeySpec.TryParse(null, out binding) && !HotkeySpec.TryParse("Ctrl+F25", out binding)
+                && !HotkeySpec.TryParse("Ctrl+Nope", out binding),
+                "osd hotkey: malformed or unknown bindings are refused");
+            Check(HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out binding)
+                && HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out binding),
+                "osd hotkey: both shipped defaults parse");
         }
 
         private static Dictionary<string, object> Frame(bool known, bool enabled)
@@ -148,6 +196,76 @@ namespace NUCFix.Osd
                 && OsdClient.RetryDelaysMs[0] == 1000
                 && OsdClient.RetryDelaysMs[4] == 10000,
                 "osd client: reconnect backoff matches the console UI");
+        }
+
+        private static void TextSegments()
+        {
+            Check(Whole("高性能", OsdText.On) && Whole("均衡", OsdText.Plain) && Whole("省电", OsdText.Eco),
+                "osd text: the three profiles are one bold segment in their own colour");
+
+            Check(Split("Win 键已锁定", "Win 键", "已锁定", OsdText.Off)
+                && Split("Win 键已解锁", "Win 键", "已解锁", OsdText.On)
+                && Split("Fn 键已锁定", "Fn 键", "已锁定", OsdText.Off)
+                && Split("Fn 键已解锁", "Fn 键", "已解锁", OsdText.On),
+                "osd text: lock toasts colour only the state word");
+            Check(Split("触摸板 开", "触摸板 ", "开", OsdText.On)
+                && Split("触摸板 关", "触摸板 ", "关", OsdText.Off)
+                && Split("飞行模式 开", "飞行模式 ", "开", OsdText.On)
+                && Split("飞行模式 关", "飞行模式 ", "关", OsdText.Off)
+                && Split("麦克风静音 开", "麦克风静音 ", "开", OsdText.On)
+                && Split("麦克风静音 关", "麦克风静音 ", "关", OsdText.Off)
+                && Split("大写锁定 开", "大写锁定 ", "开", OsdText.On)
+                && Split("大写锁定 关", "大写锁定 ", "关", OsdText.Off),
+                "osd text: on/off toasts colour only the trailing state word");
+            Check(Split("电源已连接", "电源", "已连接", OsdText.On)
+                && Split("电源已断开", "电源", "已断开", OsdText.Off),
+                "osd text: adapter toasts follow the same on/off colours");
+
+            Check(Plain("键盘亮度 0%") && Plain("键盘亮度 50%") && Plain("键盘亮度 100%"),
+                "osd text: brightness levels carry no state word and stay white");
+            Check(Whole("狂暴模式", OsdText.Off),
+                "osd text: the benchmark wording is one bold red segment");
+            Check(Split("狂暴模式 关", "狂暴模式 ", "关", OsdText.Off),
+                "osd text: the benchmark-off fallback colours only the state word");
+            Check(Plain(" something new "), "osd text: an unknown wording stays one white segment");
+            Check(OsdText.Segment("").Length == 0 && OsdText.Segment(null).Length == 0,
+                "osd text: an empty wording produces no segment");
+
+            string[] all = { "高性能", "均衡", "省电", "Win 键已锁定", "Win 键已解锁",
+                "Fn 键已锁定", "Fn 键已解锁", "触摸板 开", "触摸板 关", "飞行模式 开", "飞行模式 关",
+                "麦克风静音 开", "麦克风静音 关", "大写锁定 开", "大写锁定 关",
+                "电源已连接", "电源已断开", "键盘亮度 0%", "键盘亮度 50%", "键盘亮度 100%",
+                "狂暴模式", "狂暴模式 关" };
+            bool roundTrip = true;
+            foreach (string text in all)
+                if (OsdText.Join(OsdText.Segment(text)) != text) roundTrip = false;
+            Check(roundTrip, "osd text: joining the segments reproduces the wording exactly");
+
+            OsdSeg[] locked = OsdText.Segment("Win 键已锁定");
+            Check(locked.Length == 2 && locked[1].Text == "已锁定",
+                "osd text: the longest state suffix wins over a shorter one");
+        }
+
+        private static bool Whole(string text, string color)
+        {
+            OsdSeg[] segments = OsdText.Segment(text);
+            return segments.Length == 1 && segments[0].Text == text
+                && segments[0].Color == color && segments[0].Bold;
+        }
+
+        private static bool Plain(string text)
+        {
+            OsdSeg[] segments = OsdText.Segment(text);
+            return segments.Length == 1 && segments[0].Text == text
+                && segments[0].Color == OsdText.Plain && !segments[0].Bold;
+        }
+
+        private static bool Split(string text, string head, string word, string color)
+        {
+            OsdSeg[] segments = OsdText.Segment(text);
+            return segments.Length == 2
+                && segments[0].Text == head && segments[0].Color == OsdText.Plain && !segments[0].Bold
+                && segments[1].Text == word && segments[1].Color == color && !segments[1].Bold;
         }
 
         private static void FullscreenGeometry()
@@ -197,13 +315,29 @@ namespace NUCFix.Osd
                     Check(!overlay.PanelVisible, "osd overlay: starts hidden");
 
                     overlay.Present("Fn 键已锁定");
-                    Check(overlay.PanelVisible && overlay.Label == "Fn 键已锁定",
-                        "osd overlay: presenting shows the label");
+                    Check(overlay.Label == "Fn 键已锁定",
+                        "osd overlay: presenting sets the label");
+                    Check(overlay.PanelVisible,
+                        "osd overlay: presenting shows the panel");
                     overlay.Present("大写锁定 开");
                     Check(overlay.Label == "大写锁定 开" && overlay.PanelVisible,
                         "osd overlay: a new code replaces the label");
+                    Check(overlay.Label == OsdText.Join(OsdText.Segment("大写锁定 开")),
+                        "osd overlay: the label reads back the joined inlines");
+
+                    TextBlock label = (TextBlock)((Border)overlay.Content).Child;
+                    Run head = (Run)label.Inlines.FirstInline;
+                    Check(label.Inlines.Count == 2
+                        && ((SolidColorBrush)head.Foreground).Color == Colors.White,
+                        "osd overlay: a state toast keeps a white prefix run");
+                    overlay.Present("省电");
+                    Run eco = (Run)label.Inlines.FirstInline;
+                    Check(overlay.Label == "省电" && label.Inlines.Count == 1
+                        && eco.FontWeight == FontWeights.Bold
+                        && ((SolidColorBrush)eco.Foreground).Color == Color.FromRgb(0x00, 0xB2, 0x60),
+                        "osd overlay: a profile toast is one bold coloured run");
                     overlay.Present("");
-                    Check(overlay.Label == "大写锁定 开",
+                    Check(overlay.Label == "省电",
                         "osd overlay: an empty label does not clear the toast");
                     overlay.HidePanel();
                     Check(!overlay.PanelVisible, "osd overlay: hiding keeps the window reusable");
@@ -224,7 +358,7 @@ namespace NUCFix.Osd
         {
             string name = "NUCFix.Osd.SelfTest." + Process.GetCurrentProcess().Id;
             using (NamedPipeServerStream server = new NamedPipeServerStream(
-                name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+                name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
             {
                 OsdClient client = new OsdClient(name);
                 List<Dictionary<string, object>> frames = new List<Dictionary<string, object>>();
@@ -256,6 +390,19 @@ namespace NUCFix.Osd
                 Check(second != null && Convert.ToInt64(second["seq"]) == 2
                     && (string)second["type"] == "CapsLock",
                     "osd client: a second frame in the same read is not lost");
+
+                Check(client.SendIntent("profileNext"),
+                    "osd client: a hotkey intent sends over the same duplex session (" + client.SendError + ")");
+                byte[] intentBuffer = new byte[256];
+                IAsyncResult intentRead = server.BeginRead(intentBuffer, 0, intentBuffer.Length, null, null);
+                Check(intentRead.AsyncWaitHandle.WaitOne(3000),
+                    "osd client: the intent reaches the core side of the pipe");
+                int intentCount = server.EndRead(intentRead);
+                Check(Encoding.UTF8.GetString(intentBuffer, 0, intentCount).Trim()
+                    == "{\"event\":\"intent\",\"item\":\"profileNext\"}",
+                    "osd client: the intent payload is the shape core parses");
+                Check(!client.SendIntent("profile") && !client.SendIntent(""),
+                    "osd client: an item that is not a hotkey command is refused locally");
 
                 Stopwatch timer = Stopwatch.StartNew();
                 client.Stop();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -46,8 +47,29 @@ namespace NUCFix.Osd
             Application app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+            // The pipe is single-client and the hotkeys are per-binding, so a second renderer can
+            // win the hotkey registration while losing the pipe and then silently drop intents.
+            // One renderer per pipe name, first one wins.
+            Mutex instance = new Mutex(false, "Local\\NUCFix.Osd.instance." + pipe);
+            bool ownsInstance;
+            try { ownsInstance = instance.WaitOne(0); }
+            catch (AbandonedMutexException) { ownsInstance = true; }
+            if (!ownsInstance)
+            {
+                Console.WriteLine("another renderer already owns " + pipe + "; exiting");
+                return 0;
+            }
+
             OsdOverlay overlay = new OsdOverlay();
             OsdClient client = new OsdClient(pipe);
+            HotkeyHost hotkeys = new HotkeyHost();
+            hotkeys.Pressed += delegate(string item) { client.SendIntent(item); };
+            hotkeys.Tick();
+
+            DispatcherTimer hotkeyPoll = new DispatcherTimer();
+            hotkeyPoll.Interval = TimeSpan.FromSeconds(1);
+            hotkeyPoll.Tick += delegate { hotkeys.Tick(); };
+            hotkeyPoll.Start();
 
             long lastSeq = -1;
             bool primed = false;
@@ -56,7 +78,7 @@ namespace NUCFix.Osd
             {
                 app.Dispatcher.BeginInvoke((Action)delegate
                 {
-                    OsdFrameAction action = DecideFrame(frame);
+                    OsdFrameAction action = DecideFrame(frame, hotkeys.Enabled);
                     if (action == OsdFrameAction.Stop)
                     {
                         Stop(app, client, overlay);
@@ -96,7 +118,7 @@ namespace NUCFix.Osd
                 app.Dispatcher.BeginInvoke((Action)delegate { Stop(app, client, overlay); });
             };
 
-            app.Exit += delegate { client.Stop(); };
+            app.Exit += delegate { hotkeyPoll.Stop(); hotkeys.Stop(); client.Stop(); };
             client.Start();
             app.Run();
             return 0;
@@ -126,9 +148,11 @@ namespace NUCFix.Osd
             }
         }
 
-        // Only a settled "off" ends the process. A Core that has not read the flag yet pushes
-        // enabled=false too, and exiting on that frame would leave nothing to relaunch us.
-        internal static OsdFrameAction DecideFrame(Dictionary<string, object> frame)
+        // Only a settled "off" ends the process, and only when hotkeys are off too: the renderer
+        // also hosts the global hotkeys, so turning toasts off must not kill them. A Core that has
+        // not read the flag yet pushes enabled=false too, and exiting on that frame would leave
+        // nothing to relaunch us.
+        internal static OsdFrameAction DecideFrame(Dictionary<string, object> frame, bool hotkeyEnabled)
         {
             if (frame == null) return OsdFrameAction.Ignore;
             object rawKnown;
@@ -136,7 +160,8 @@ namespace NUCFix.Osd
                 return OsdFrameAction.Ignore;
             object rawEnabled;
             bool enabled = frame.TryGetValue("enabled", out rawEnabled) && rawEnabled is bool && (bool)rawEnabled;
-            return enabled ? OsdFrameAction.Render : OsdFrameAction.Stop;
+            if (enabled) return OsdFrameAction.Render;
+            return hotkeyEnabled ? OsdFrameAction.Ignore : OsdFrameAction.Stop;
         }
 
         private static long ReadSeq(Dictionary<string, object> frame)

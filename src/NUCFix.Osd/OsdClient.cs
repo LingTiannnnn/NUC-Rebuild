@@ -52,13 +52,51 @@ namespace NUCFix.Osd
             }
         }
 
+        // Hotkey intents go back over the same duplex session. The item is one of two literals,
+        // so the payload needs no escaping. A failed send is not retried here: the next keypress
+        // sends again, and the reconnect loop restores the session.
+        public bool SendIntent(string item)
+        {
+            if (item != "profileNext" && item != "benchmarkToggle") return false;
+            NamedPipeClientStream stream;
+            lock (_gate) { stream = _current; }
+            if (stream == null || !stream.IsConnected) return false;
+            byte[] bytes = Encoding.UTF8.GetBytes("{\"event\":\"intent\",\"item\":\"" + item + "\"}\n");
+            try
+            {
+                // The reader is blocked in Read on this same stream, so the write must be
+                // overlapped. Completion is not waited on: the pipe's async callback can lag
+                // well past the byte landing, and a hotkey is fire-and-forget — delivery is
+                // observed as the resulting toast, and a broken session is caught by reconnect.
+                lock (_gate)
+                {
+                    stream.BeginWrite(bytes, 0, bytes.Length, delegate(IAsyncResult ar)
+                    {
+                        try { stream.EndWrite(ar); } catch { }
+                    }, null);
+                }
+                SendError = "";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SendError = ex.GetType().Name;
+                return false;
+            }
+        }
+
+        internal string SendError = "";
+
         private void Run()
         {
             int attempt = 0;
             while (_running)
             {
                 bool healthy = false;
-                NamedPipeClientStream client = new NamedPipeClientStream(".", _name, PipeDirection.In);
+                // Asynchronous is required: the reader blocks in Read while a hotkey intent is
+                // written from the UI thread, and a synchronous stream serializes the two.
+                NamedPipeClientStream client = new NamedPipeClientStream(".", _name,
+                    PipeDirection.InOut, PipeOptions.Asynchronous);
                 lock (_gate)
                 {
                     if (!_running) { try { client.Dispose(); } catch { } break; }
