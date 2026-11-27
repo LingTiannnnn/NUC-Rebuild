@@ -19,6 +19,7 @@ namespace NUCFix.Osd
 
             CodeMapping();
             IgnoredTypes();
+            FrameDecisions();
             TimingConstants();
             FullscreenGeometry();
             OverlayBehaviour();
@@ -107,6 +108,33 @@ namespace NUCFix.Osd
             Check(OsdCodes.ParseStatus(null) == 0 && OsdCodes.ParseStatus("x") == 0
                 && OsdCodes.ParseStatus(7) == 7,
                 "osd codes: a malformed status degrades to zero");
+        }
+
+        private static void FrameDecisions()
+        {
+            Check(Program.DecideFrame(Frame(true, true)) == OsdFrameAction.Render,
+                "osd frame: a settled enabled frame renders");
+            Check(Program.DecideFrame(Frame(true, false)) == OsdFrameAction.Stop,
+                "osd frame: a settled disabled frame stops the renderer");
+            Check(Program.DecideFrame(Frame(false, false)) == OsdFrameAction.Ignore,
+                "osd frame: an unknown flag never stops the renderer");
+            Check(Program.DecideFrame(Frame(false, true)) == OsdFrameAction.Ignore,
+                "osd frame: an unknown flag is ignored even when enabled is set");
+
+            Dictionary<string, object> legacy = new Dictionary<string, object>();
+            legacy["enabled"] = false;
+            Check(Program.DecideFrame(legacy) == OsdFrameAction.Ignore,
+                "osd frame: a frame without known degrades to unknown, not to off");
+            Check(Program.DecideFrame(null) == OsdFrameAction.Ignore,
+                "osd frame: a null frame is ignored");
+        }
+
+        private static Dictionary<string, object> Frame(bool known, bool enabled)
+        {
+            Dictionary<string, object> frame = new Dictionary<string, object>();
+            frame["known"] = known;
+            frame["enabled"] = enabled;
+            return frame;
         }
 
         private static void TimingConstants()

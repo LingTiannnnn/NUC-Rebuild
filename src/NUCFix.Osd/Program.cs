@@ -18,6 +18,13 @@ namespace NUCFix.Osd
         }
     }
 
+    internal enum OsdFrameAction
+    {
+        Ignore,
+        Stop,
+        Render
+    }
+
     internal static class Program
     {
         [STAThread]
@@ -49,11 +56,13 @@ namespace NUCFix.Osd
             {
                 app.Dispatcher.BeginInvoke((Action)delegate
                 {
-                    if (!IsEnabled(frame))
+                    OsdFrameAction action = DecideFrame(frame);
+                    if (action == OsdFrameAction.Stop)
                     {
                         Stop(app, client, overlay);
                         return;
                     }
+                    if (action == OsdFrameAction.Ignore) return;
 
                     long seq = ReadSeq(frame);
                     // The first frame after a connect is current state, not a new key press:
@@ -117,11 +126,17 @@ namespace NUCFix.Osd
             }
         }
 
-        private static bool IsEnabled(Dictionary<string, object> frame)
+        // Only a settled "off" ends the process. A Core that has not read the flag yet pushes
+        // enabled=false too, and exiting on that frame would leave nothing to relaunch us.
+        internal static OsdFrameAction DecideFrame(Dictionary<string, object> frame)
         {
-            object raw;
-            if (!frame.TryGetValue("enabled", out raw)) return false;
-            return raw is bool && (bool)raw;
+            if (frame == null) return OsdFrameAction.Ignore;
+            object rawKnown;
+            if (!frame.TryGetValue("known", out rawKnown) || !(rawKnown is bool) || !(bool)rawKnown)
+                return OsdFrameAction.Ignore;
+            object rawEnabled;
+            bool enabled = frame.TryGetValue("enabled", out rawEnabled) && rawEnabled is bool && (bool)rawEnabled;
+            return enabled ? OsdFrameAction.Render : OsdFrameAction.Stop;
         }
 
         private static long ReadSeq(Dictionary<string, object> frame)
