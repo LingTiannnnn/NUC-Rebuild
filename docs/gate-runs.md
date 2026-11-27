@@ -56,3 +56,8 @@
 | P5.11 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p4 |
 | P5.11 | p3 | d0460f1 | RESULT: PASS | 131 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p3 |
 | P5.11 | p4 | d0460f1 | RESULT: PASS | 85 | 0 | - | tools/gate/launch.ps1 -Phase P5.11 -Gate p4 |
+| P5.12 | p2 | 6d1af73 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.12 -Gate p2 |
+| P5.12 | p3 | 6d1af73 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.12 -Gate p3 |
+| P5.13 | p2 | 6d1af73 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.13 -Gate p2 |
+| P5.13 | p4 | 6d1af73 | RESULT: FAIL (2) | 98 | 2 | verify drifted under an enabled-state T0: exit 1; verify drifted under an enabled-state T0: exit 1 | tools/gate/launch.ps1 -Phase P5.13 -Gate p4 |
+| P5.13 | p4 | 6d1af73 | RESULT: PASS | 103 | 0 | - | tools/gate/launch.ps1 -Phase P5.13 -Gate p4 |

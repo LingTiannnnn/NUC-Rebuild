@@ -16,7 +16,7 @@ Core 是 `UniwillService` 与前端之间的常驻适配层：维持唯一一条
 | `OsdPipeServer` | 屏显事件只推管道，单客户端准入 |
 | `CoreService` | SCM 宿主，服务名 `NUCFixCore` |
 
-线程：工作线程独占所有 WCF 调用；WCF 回调在 IO/线程池线程上只写缓存；管道连接由读取线程处理请求，`watch` 在单独的写线程上推快照。硬件写命令（P3 起）也走同一个工作线程，因此不存在并发写。
+线程：工作线程独占所有 WCF 调用；WCF 回调在 IO/线程池线程上只写缓存；管道连接由读取线程处理请求，`watch` 在单独的写线程上推快照。硬件写命令（P3 起）也走同一个工作线程，因此不存在并发写。工作线程的整个循环体有顶层护栏：任何逃逸异常只记日志并退避 250 ms 后继续，不吞 `item.Body()` 的业务失败，也不自行停线程——后台线程上的未捕获异常会终止整个进程，而连接发布路径要枚举可能中途退出的进程。`ServicePid` 枚举失败返回 0，`TickVendorConsole` 的枚举失败只记日志，console 模式的 stdout 写入失败不带崩调用方。
 
 ## 启动方式
 
@@ -70,7 +70,7 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 
 `watch` 在独立写线程上推快照，读取线程继续处理请求，因此同一连接可以在订阅期间发 `cancel`、`status`。`seconds` 到期时服务端发送 `{"event":"stopped","reason":"elapsed"}` 后停止推送，连接保持可用，由客户端决定何时关闭；关闭连接即释放唯一客户端名额。
 
-写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额在写线程收尾（最多等 500 ms 取写锁）后释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞只影响它自己的会话。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。`set` 会占用管道读线程最多约 5 秒；watch 帧继续推送，但同一连接的 `status`/`cancel` 排在它后面。
+写策略：快照帧最多等 200 ms 取写锁，取不到就丢帧（监控数据可丢弃）；请求应答等 3 秒，仍取不到或写失败才结束会话，日志带写入在途毫秒数（在途为 0 时说明写锁刚被释放）。`watch` 线程卡在写里超过 1.5 秒时，`cancel` 与新的 `watch` 直接结束会话，不会出现两个写者互相等锁；会话结束时唯一客户端名额在写线程收尾（最多等 500 ms 取写锁）后释放，不需要等卡住的写返回。写仍在途时不释放 `StreamWriter`（并发释放会让写线程抛出未捕获异常），留给进程回收；写线程整体兜底，任何异常都不会带崩进程。客户端不读管道导致的写阻塞由会话看门狗收口：每 500 ms 检查一次，单次帧写在途达到 3 秒即强制结束该会话——置 `_closed` 并由检查线程 Dispose 该会话的管道，让阻塞的 `WriteLine` 与 `ReadLine` 都失败，名额仍由读线程的收尾释放；不从检查线程 Dispose 正在写的 `StreamWriter`。连接后 10 秒内没收到任何请求同样结束会话，因此「连上但不读、也不发请求」的客户端不会永久占住唯一名额。健康的慢读者只要在预算内排空就不受影响。旧会话卡在 `refresh`（最多 5 秒）或应答写（最多 3 秒）时，新客户端会连续收到 `busy`，最坏约 8–10 秒才释放名额；客户端应把 `busy` 当作可重试错误，退避不少于 10 秒。`set` 会占用管道读线程最多约 5 秒；watch 帧继续推送，但同一连接的 `status`/`cancel` 排在它后面。
 
 写命令有二十七个白名单 item：`profile`（`Performance`/`Balanced`/`BatterySaver`）、`benchmarkMode`（`true`/`false`）、`passiveCooling`（`true`/`false`，快照与 `desired` 都是「启用」语义）、`whisperMode`（`Off`/`Quieter`/`Quiet`/`Balanced`）、`whisperFps`（`60`/`45`/`30`）、`profileConfig`（`<档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>`，档位为 `Performance`/`Balanced`/`BatterySaver`，模式为 1–3）、`keyWinLock`（`true`/`false`，Windows 键锁定启用语义；厂商 `EnableWinKey` 的入参是启用标志——true＝Win 键可用——Core 在写入边界取反，回读与 `KeyStateNotification` 入缓存时同样取反，对外接口与 UI 保持锁定语义）、`keyFnLock`（`true`/`false`，Fn 锁定启用语义）、`keyOsd`（`true`/`false`，屏显提示启用语义）、`displayMode`（`Standard`/`Gaming`/`Video`/`Reading`/`Custom`）、`vendorConsole`（`true`/`false`，`true`＝厂商色彩组件在位/启用，`false`＝改名屏蔽；入参只有布尔，不接受任何路径）、`displayModeConfig`（`<模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp>|<R>|<G>|<B>`，亮度/对比度 0–100、色温 4000–10000 步长 100、RGB 各 0–255）、`displayModeRecover`（模式名，瞬时项）、`displayModeManagement`（`true`/`false`，色彩管理总开关）、`batteryMode`（`AcMode`/`Custom`/`BestBattery`）、`batteryChargeLimit`（`50`–`100`，步长 10）、`keyboardLedsEnabled`（`true`/`false`，整灯开关）、`keyboardColor`（`RRGGBB`，可带 `#`，规范为大写六位十六进制）、`keyboardBrightnessAc` 与 `keyboardBrightnessDc`（`0`–`100`）、`keyboardIdleTimerAc` 与 `keyboardIdleTimerDc`（`0`–`86400` 秒；UI 只提供不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟六档）、`lightbarColorAc` 与 `lightbarColorDc`（`R|G|B` 三段整数，各 `0`–`100`，规范串去前导零）、`lightbarBreathing`（`true`/`false`）、`lightbarIdleTimerAc` 与 `lightbarIdleTimerDc`（`0`–`18000` 秒，上限是厂商 NSS 的 `IDLE_MAX_INT`＝5 小时；UI 提供与键盘相同的六档）。白名单外返回 `unknown item`；枚举名精确匹配，布尔项接受 JSON bool 或 `"true"`/`"false"`，数值项接受字符串或 JSON 整数。
 
@@ -97,10 +97,10 @@ NUCFix.Core.exe                      服务模式，由 SCM 启动
 第二条管道 `\\.\pipe\NUCFix.Osd.v1` 只推不读，行分隔 JSON（UTF-8），单客户端独占，供独立屏显进程 `NUCFix.Osd.exe` 消费。不复用主管道：那条是单客户端独占且被控制台 UI 占着，而 Core 仍是唯一 WCF 客户端，屏显进程不连厂商服务。连接即推一帧当前状态，之后每个事件推一帧：
 
 ```json
-{"event":"osd","seq":4,"type":"FnLock","status":0,"atUtc":"2026-01-01T00:00:00.0000000Z","enabled":true}
+{"event":"osd","seq":4,"type":"FnLock","status":0,"atUtc":"2026-01-01T00:00:00.0000000Z","enabled":true,"known":true}
 ```
 
-`seq` 是事件序号，渲染器靠它区分「新按键」与「同一事件的重复帧」；开关态变化也会推一帧，此时 `seq` 不变。写等待上限 1.5 秒，超时即丢弃该会话（渲染器不读管道只影响它自己）；空闲轮询 1 秒，只用于发现开关态变化，事件本身到达即推。第二个连接直接被丢弃。这条管道绑定失败只记警告、不影响启动：主管道才是启动判据，屏显是可选消费者。
+`seq` 是事件序号，渲染器靠它区分「新按键」与「同一事件的重复帧」；开关态或 `known` 变化也会推一帧，此时 `seq` 不变。`known` 表示 `keyOsd` 是否已读到：`enabled` 是 `known && keyOsd`，所以首次刷新前的 Core 也会推 `enabled=false`，渲染器必须靠 `known` 区分「未知」与「确定关闭」——只在 `known=true && enabled=false` 时退出，`known` 为 false 或缺键时忽略该帧并保持运行。推帧判据同时比较 `seq`、`enabled` 与 `known`，否则 `known` 翻转而 `enabled` 恒 false 时渲染器会停在未知态。写等待上限 1.5 秒，超时即丢弃该会话（渲染器不读管道只影响它自己）；空闲轮询 1 秒，只用于发现开关态变化，事件本身到达即推。第二个连接直接被丢弃。这条管道绑定失败只记警告、不影响启动：主管道才是启动判据，屏显是可选消费者。
 
 ## 启动恢复
 
@@ -177,7 +177,7 @@ tools\p2\launch.ps1                        提权全流程：装补丁 → Core 
 
 `build.cmd` 的每段编译与副本写入失败都会非零退出。
 
-`p2.ps1` 验收项：进程内自检（含 Engine 层）、缓存与指标可读、`everConnected` 在连接后为真、无 UI 时通知持续、第二客户端被拒、`refresh` 快速返回、CLI 秒数非法时落默认、`watch` 有界结束、同连接 `cancel` 后仍可请求、强杀 watch 客户端后 Core 存活、卡死客户端会话被服务端关闭且不占名额、同管道第二个 Core 退出 4、管道名被占或实例占满时退出 5、`--pipe log` 可启动并回答 `status`、清停服务后 Core 自行拉起、强杀 `UniwillService` 后重连并恢复订阅、不可达端点只报错且 `everConnected` 保持为假、SCM 服务模式可注册并在 10 秒内停止、结束窗口内无涉及 `NUCFix` 的 `.NET Runtime` 事件、还原原文件且无新增 `UniwillService` 的 1026 事件。
+`p2.ps1` 验收项：进程内自检（含 Engine 层）、缓存与指标可读、`everConnected` 在连接后为真、无 UI 时通知持续、第二客户端被拒、`refresh` 快速返回、CLI 秒数非法时落默认、`watch` 有界结束、同连接 `cancel` 后仍可请求、强杀 watch 客户端后 Core 存活、卡死客户端会话被服务端关闭且不占名额、卡死客户端仍连着且未发 `cancel` 时新客户端即可用、连上后不发任何请求的客户端在握手预算内被结束、同管道第二个 Core 退出 4、管道名被占或实例占满时退出 5、`--pipe log` 可启动并回答 `status`、清停服务后 Core 自行拉起、强杀 `UniwillService` 后重连并恢复订阅、不可达端点只报错且 `everConnected` 保持为假、SCM 服务模式可注册并在 10 秒内停止、结束窗口内无涉及 `NUCFix` 的 `.NET Runtime` 事件、还原原文件且无新增 `UniwillService` 的 1026 事件。
 
 ## 当前边界
 

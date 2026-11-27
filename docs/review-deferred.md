@@ -219,3 +219,7 @@ p3 断言的是应答、快照 live、注册表与期望状态文件，以及「
 ## P5.5：停机不取消在途 WCF 调用
 
 `Engine.Stop` 用 `Join(5000)` 封顶，worker 是后台线程，超时后照常走完收尾；连接阶段另有 `OpenTimeout` 5 秒上限。实测 `channel.Abort()` 0 ms 返回但打不断在途 `Open`（仍跑满 5 秒超时），因此「先 Abort 再 Join」换不来可测收益，当前不采用。若要更快停机，方向是收紧 Join 预算或把连接尝试移出 worker。
+
+## P5.12：Core 服务没有 SCM 失败恢复
+
+安装器创建 `NUCFixCore` 时只设置描述，没有配置 failure actions，进程级崩溃后 SCM 不会自动拉起。候选方案是 `ChangeServiceConfig2` 设 restart 5/10/30 秒、reset 86400 秒，只对 Core 服务、不动厂商服务，干净停止不被拉起。暂不实施：它与安装器「先按名强杀 Core 再删服务」的顺序有交互，需要完整 p4 证明 `Test-Clean` 的无服务/无进程残留断言不被恢复动作打破。worker 顶层护栏落地后主要崩溃源已消除，恢复策略的收益进一步下降。

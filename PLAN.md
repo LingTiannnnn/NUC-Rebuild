@@ -103,6 +103,10 @@ build.cmd               csc 构建入口
 
 | P5.11 观察窗反馈 | 首轮人工观察窗九条反馈：开关语义、吐司形态、极性补测、性能键响应 | Win 键行反转为启用开关、吐司面板减半与状态重弹、亮度三档与 Caps 系统态映射、全屏抑制偏好（UI 本地注册表 + OSD 前景检测）、性能键事件触发 profile 重读、PowerAdapter/NumPad 取证结论落文档 | 反转后写值与显示自洽；偏好不进 Core 写队列且应用落注册表；全屏下默认不画；热键改档 UI 无需 refresh 跟随；复测窗人工确认麦克风方向与观感 |
 
+| P5.12 审查修复 | 收前三条确认缺陷：显示色彩应用路径、屏显生命周期、会话名额 | `displayModeConfig` 本地校验与 MainWindow 集成门、显示页效果状态文本与 dump、OSD 帧 `known` 与推帧判据、UI 屏显进程监督与冷却、会话帧写看门狗与首请求握手超时 | 色彩编辑经 UI 应用到达 Core 并回读一致；未知帧不退出、进程被杀后重拉；不读或静默的会话在预算内释放名额；p2、p3 全 PASS |
+
+| P5.13 审查修复（续） | 收剩下两条：改名对双向、worker 顶层护栏 | `IsRenamePair`/`CounterpartPath` 双向且目录限定、verify 双向豁免、restore 双向归一、prune 严格豁免、worker 循环体护栏与三处枚举/日志边界 | 两个 T0 方向的安装/屏蔽/卸载/回滚都通过且 verify 回 match；prune 不删仅存的组件目录项；worker 异常不带崩进程；p2、p4 全 PASS |
+
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
 ## P2.1 Core 边界
@@ -138,7 +142,7 @@ P3 直接消费 Core 的管道与队列语义，这些不变量先固定下来�
 
 写路径和停机都要有确定上界，不能把「客户端活着但不读」变成 Core 的死锁。
 
-- **有界写。** `Session` 的写操作分档等待：快照帧 `TryEnter(_writeGate, 200)`，拿不到就丢帧并继续；请求应答等 3 秒，仍拿不到锁或写失败才结束会话。`Close()` 不再取写锁（只置 `_closed`），因此读线程退出时不会因为写线程卡死而走不到 `_activeClient = 0`。
+- **有界写。** `Session` 的写操作分档等待：快照帧 `TryEnter(_writeGate, 200)`，拿不到就丢帧并继续；请求应答等 3 秒，仍拿不到锁或写失败才结束会话。`Close()` 不再取写锁（只置 `_closed`），因此读线程退出时不会因为写线程卡死而走不到 `_activeClient = 0`。读线程本身也可能永远醒不来（客户端不读也不发请求），所以另有会话看门狗：每 500 ms 检查，帧写在途达到 3 秒或连接后 10 秒无任何请求即结束该会话并释放名额。
 - **卡死写线程的处理。** `StopWatch()` 返回是否在 1.5 秒内停住；`StartWatch` 与 `cancel` 遇到超时直接结束会话，而不是照常起新线程让两帧抢同一把锁。
 - **探测语义。** `PipeNameInUse` 只有「连上」才算占用；`UnauthorizedAccessException` 记警告后照常启动——否则一个无关用户进程占住同名管道就能让服务版 Core 永久起不来。单实例仍由互斥体保证。
 - **停机预算。** worker 的 `Join` 从 20 秒降到 5 秒：`TryStartService` 已是 500 ms 轮询并检查停止标志，WCF 调用在途时由 `TryConnect` 各阶段的 `_running` 检查尽快放弃。`OnStop` 总耗时目标 < 10 秒，远离 SCM 的 30 秒。
@@ -150,7 +154,7 @@ P3 直接消费 Core 的管道与队列语义，这些不变量先固定下来�
 
 `build.cmd` 返回 0；`--selftest` 全绿且新增 Engine 层用例；`tools/p2/p2.ps1` 在 P2.1 基础上补：
 
-- `CoreCli stall`：连接后订阅 200 ms 流但完全不读，持续到服务端 64 KB 缓冲写满；该客户端退出后 5 秒内新客户端能拿到 `status`，Core 进程不变。
+- `CoreCli stall`：连接后订阅 200 ms 流但完全不读，持续到服务端 64 KB 缓冲写满；看门狗在帧写预算内结束该会话，客户端仍连着且未发 `cancel` 时新客户端就能拿到 `status`，Core 进程不变。连上后一个请求都不发的客户端在握手预算内被结束。
 - `--selftest` 中的 Engine 用例：同管道第二个 Engine 退出码 4；无后端时 `refresh` 2 秒内返回且 `connected:false`；`Stop` 在 10 秒断言内返回。
 - `sc stop NUCFixCore`（服务模式）在 10 秒内完成，`UniwillService` 无新增 1026 事件。
 
@@ -678,6 +682,43 @@ Core 自检覆盖 27 项白名单、复合串规范与拒绝、按模式回放�
 ### 验收门
 
 `build.cmd` 返回 0；Core 自检 345、UI 自检 269、OSD 自检 37、Installer 自检 48 全绿；p3 131 项全 PASS（快捷开关页 4 行、Windows 键写值反转、全屏偏好 UIA 往返写注册表 1 再回 0 并自清理，其余写项/回放/set-once 保持）；p4 85 项全 PASS（载荷含新 UI/OSD 二进制，卸载清理不变）。结束还原基线、`UniwillService` 运行、无偏好键残留、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。复测窗（人工在场）完成：麦克风方向、亮度三档、Caps 系统态、性能键档位、电源插拔吐司与减半尺寸观感确认；Win 键两段物理验证（锁定态按 Win 无反应、解锁态可用）配合吐司「已锁定/已解锁」一致；全屏抑制真机 A/B 通过（全屏下默认不画，开关置 1 后正常显示）。
+
+## P5.12 审查修复
+
+第三方只读审查确认五条缺陷，本轮收前三条：显示色彩在 UI 应用路径上被本地校验整批拒绝、屏显渲染器把「未知」当「关闭」退出后无人重拉、单客户端名额可被不读管道的会话永久占住。改名对双向与 worker 顶层护栏留下一轮，SCM 失败恢复记入延后。
+
+- **显示色彩本地校验。** `ControlSpec.CanonicalValue` 补 `displayModeConfig` 分支，与 Core 的 `TryParseDisplayModeConfig` 同口径：8 段、模式名精确匹配、亮度 AC/DC 与对比度 0–100、色温 4000–10000 步长 100、RGB 各 0–255，规范串用 invariant 整数去前导零，非法返回 null。Core 仍是最终权威，UI 只做提前拒绝，两处规则必须同步。缺口是整批拒绝：暂存色彩字段后，同一次 Apply 里的组件开关、色彩管理、模式选择与恢复默认一起被拒，不是只丢色彩项。
+- **集成路径必须有门。** 页面自检只断言 `PendingChanges()` 形状与 dump，`StartWriteSequence` 用例只用 `profile`，p3 的色彩段走 `CoreCli set`，`--set-once` 列表不含该项——四处都绕开了 MainWindow。新增 UI 自检经 fake `IWriteClient` 驱动完整应用路径（正例、四类非法值负例、色彩与组件开关混合批），并把 `displayModeConfig` 加入 p3 的 `--set-once`（24 项，排在 `displayModeManagement` 之后），还原沿用既有 `Restore-Perf` 的逐模式原值。此后新增任何写项都要有一条真正驱动 `StartWriteSequence` 或 `--set-once` 的用例，不能只测页面暂存。
+- **显示页效果状态。** 编辑本来就始终可用：滑条与恢复只看已连接与编辑目标，屏蔽态与管理关闭态不锁，暂存跨快照、导航与断连都保留。本轮只补一行状态文案与可测状态：`DisplayPage` 暴露 `EffectState`/`EffectText`，按 locked（断连／无 saved 模式／管理未知）> unknown（组件未知）> blocked（组件屏蔽）> management-off（管理关闭）> enabled-idle（启用无进程）> active 的优先级取一个态，页面顶部渲染文案（`Display.EffectState`），dump 加 `displayEffectState`/`displayEffectText`。不做跳转按钮，不改六个分区、`displayRowCount`、Apply 顺序与锁定规则。
+- **消息条项目名。** `UiState.ItemText`/`ItemValueText` 补 `displayModeConfig`、`displayModeRecover`、`displayModeManagement` 三项，避免应用路径打通后消息条显示英文 item 名与裸规范串。光条的同类缺口不在本轮。
+- **屏显帧带 known。** `OsdFrame` 增加 `known`（来自 `_keyOsdKnown`），渲染器只在 `known && !enabled` 时退出，`!known` 或缺键忽略该帧并保持运行。**推帧判据必须同时加 `known`**：`PushLoop` 现在只比 `seq` 与 `enabled`，`known` 由 false 翻 true 而 `enabled` 恒 false 时不会推帧，渲染器会永远停在未知态空转。判定抽成可测纯函数，OSD 自检覆盖三态与缺键，Core 自检覆盖「known 翻转、enabled 不变」也推帧。
+- **UI 监督屏显进程。** `SyncOsdAutostart` 除标志外还看进程：`keyOsdKnown && keyOsd && !osdProcessRunning` 时重新 `Enable`，带 10 秒冷却；`keyOsdKnown && !keyOsd && (osdProcessRunning || RunKeyPresent)` 时 `Disable`；未知不动作。动作与冷却判定抽成纯函数供自检断言边界，避免自检等待真实冷却。`Enable`/`Disable` 的幂等与按映像路径匹配不变。管道命名空间不改：p3 四处 Core 启动都已传独立 `--osd-pipe`，p4 只用安装后的服务。
+- **会话名额看门狗。** 每个会话一个 500 ms 检查：单次帧写在途超过 3 秒，或连接后 10 秒内没收到任何请求，即强制结束该会话——置 `_closed`、由检查线程 Dispose 该会话的 `NamedPipeServerStream`，让阻塞的 `WriteLine` 与 `ReadLine` 都失败，名额仍由 `HandleClient` 的 finally 释放。不从检查线程 Dispose 正在写的 `StreamWriter`，`DisposeWriterIfIdle` 的模式保留。这条 Dispose 路径与现有 `cancel` 收尾是同一套（`reader.Dispose()` 本来就会在写在途时释放底层管道），p2 已证明 Core 存活。判定抽成纯函数供自检覆盖健康慢读与卡死的边界。看门狗日志含 `wedged in a write`，p2 对该行的硬断言保持为真。
+- **看门狗不改现有语义。** 帧仍可丢，请求应答仍是 3 秒等待后结束会话，`watch`/`cancel`/`busy` 与同连接继续请求都不变。p2 现有 `stall 5`、`stall 25`、`eof/connection closed`、`wedged in a write` 四条断言全部保持；新增两条：卡死客户端仍连着且未发 `cancel` 时新客户端能拿到 `status`，以及连上后一个请求都不发的客户端在握手预算内被结束。
+- **留下一轮的两条与一处更正。** 改名对只支持 T0 为屏蔽名的方向，启用态 T0 会让 verify 报 drift 并卡住卸载/回滚；对称化时 `IsRenamePair` 必须保持目录限定（清单里还有 package 目录下的同名 `UniwillConsole.exe`），`PruneExtras` 必须豁免原厂字节的 counterpart（否则启用态 T0 下屏蔽名会被删除，而那可能是厂商组件的唯一副本），Installer 自检里 `!IsRenamePair(EnabledPath)` 的断言要反转。worker 顶层护栏、`ServicePid` 与进程枚举防御、Logger 的 console 写入加固同留下一轮；审查声称的「`GetProcessesByName` 返回后取 `.Id` 抛 `InvalidOperationException`」未证实——PID 在枚举时已缓存，真正的残余风险是枚举本身抛，且 `VendorConsole.Matches` 已捕获 `MainModule` 的两种异常，下一轮不要把该机制写成取证事实。
+
+### 验收门
+
+`build.cmd` 返回 0；Core、UI、OSD、Installer 自检全绿且新增用例含失败路径：UI 覆盖 `displayModeConfig` 经 `StartWriteSequence` 到达 fake client、四类非法值本地拒绝、混合批不被整批拒、效果状态六态与暂存保留、屏显重拉与冷却边界；OSD 覆盖 `known` 三态与缺键；Core 覆盖看门狗判定边界与 known 翻转推帧。p2 全 PASS（现有 stall/cancel/watch/强杀保持，新增卡死与静默两条）。p3 全 PASS（`--set-once` 24 项逐项确认并还原、显示页状态字段与文件系统实测一致、强杀屏显进程后 UI 在冷却预算内重拉且自启键仍在，其余写项/回放/截图保持）。本轮不动安装器与 Patcher，p4 不在验收面内。结束还原基线：`Patcher verify` 回 match、`UniwillService` 运行、厂商色彩组件处于屏蔽态、屏显自启键与进程回到门禁开始值、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。Core 停机超过退避预算后渲染器自行退出、Core 重启后 UI 在冷却后重拉屏显，以及显示页色彩编辑的物理生效，均已人工确认。
+
+`build.cmd` 返回 0；Core 自检 350、UI 自检 291、OSD 自检 43、Installer 自检 48 全绿；`Inspector refs` 仍确认 UI 不引用 `NUCFix.Contracts` 或 `System.ServiceModel`。p2 42 项全 PASS：卡死客户端仍连着且未发 `cancel` 时名额在 4464 ms 释放，连上不发请求的客户端在 10367 ms 被握手预算结束，现有 `stall 5`/`stall 25`/`eof 或 connection closed by core`/`wedged in a write` 四条断言保持。p3 133 项全 PASS：UI `--set-once` 24 项逐项确认（含 `displayModeConfig` 经 MainWindow 本地校验）并按逐模式原值还原，显示页效果状态等于按实测组件与管理推导的态（本机屏蔽态为 `blocked`），标志保持为开时强杀屏显进程后 UI 重新拉起且自启键仍在，其余写项/回放/截图保持。结束 `Patcher verify` 回 match、`UniwillService` 运行、厂商色彩组件处于屏蔽态、`NUCFixOsd` 值与屏显进程均回到门禁开始值、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。本轮未动安装器与 Patcher，p4 不在验收面内。
+
+## P5.13 审查修复（续）
+
+收审查剩下的两条：厂商色彩组件改名对只支持 T0 为屏蔽名的方向、Core 工作线程没有顶层异常护栏。SCM 失败恢复仍延后。
+
+- **改名对双向。** `ConsoleComponent.IsRenamePair` 对启用名与屏蔽名都返回 true，**保持同一 `InstallDirectory` 限定**——清单里还有 package 目录下的同名 `UniwillConsole.exe`，放开目录会把厂商包副本误判成改名对。新增 `CounterpartPath(path)` 返回另一个名字，`IsOriginal` 仍按原厂 SHA-256 判定。
+- **verify 双向豁免。** 清单文件缺失时，若 counterpart 在位且 size+hash 等于清单值，报 `console   : enabled/blocked (rename pair)` 并登记进 known，不计 drift；两个方向共用一套判定。
+- **restore 双向归一。** `RestoreFiles` 之后若两个名字同时存在，删除**不属于清单路径**的那个，前提是它是原厂字节；非清单名不是原厂就保留并交 verify 报偏差。`--dry-run` 报 `would normalize`。
+- **prune 严格豁免。** counterpart 是原厂字节、**且清单记录的名字也已在位且字节相符**时才豁免不删。比现有「启用名是原厂就保留」多一个条件，保证 `RestoreFiles` 某个条目还原失败时 prune 不会删掉 System32 里仅存的组件目录项。删目录项不毁字节（与 DriverStore 副本共享硬链接），但会让厂商色彩管理失效直到手工修复。
+- **worker 顶层护栏。** `WorkerLoop` 整个循环体进 try/catch，记录异常类型与消息后退避 250 ms 继续；不吞 `item.Body()` 的业务失败（`_queue.Complete(item, null, ex)` 语义不变），不因异常自行停线程。
+- **三处裸奔点。** `ServicePid()` 的进程枚举、`VendorConsole.CountMatching()` 的进程枚举、`Logger.Write` 的 console 写入各加边界。`ServicePid` 读不到返回 0，不让连接发布路径抛；`TickVendorConsole` 捕获并记日志，不改 `Matches` 的「读不到映像路径就不算匹配」语义。审查声称的「`GetProcessesByName` 返回后取 `.Id` 抛 `InvalidOperationException`」未证实——PID 在枚举时已缓存，真正的残余风险是枚举本身抛，不写成取证事实。`OldConsoleRunning`、`WriteRunner.Run`、`VendorConsole.Matches` 已有边界，不重复加。
+
+### 验收门
+
+`build.cmd` 返回 0；Core、UI、OSD、Installer 自检全绿：Installer 自检反转 `!IsRenamePair(EnabledPath)` 并补双向纯函数与目录限定用例，Core 自检覆盖护栏不改业务失败语义。p2 保持（强杀/重连/卡死/静默/事件断言）。p4 新增启用态 T0 夹具：snapshot 前把屏蔽名改回启用名，安装 → Core 屏蔽 → 卸载与回滚各一次，断言 T0 记录的是启用名、无 `uninstall-failed`/`rollback-failed`、归一回启用名、改名对字节仍为原厂、无残留进程。安装态本身就有合法 drift（厂商二进制已打补丁、NSS 守卫已删），所以屏蔽后只隔离断言改名对这一项：`verify` 走 counterpart 豁免且不报 `missing`/`extra`/`size`/`hash`；全量 `verify` 回 match 放在卸载/回滚之后，对事先保存的 T0 复核（`verify` 的 drivers 段按清单所在目录找导出备份，保存时 `drivers` 子树必须一起搬）。屏蔽态 T0 的现有用例保持；`finally` 无条件把本机恢复成门禁开始的方向，收尾单独断言方向——`Test-Clean` 不看改名对，安装中途两个方向都合法。结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+`build.cmd` 返回 0；Core 自检 353、UI 自检 291、OSD 自检 43、Installer 自检 50 全绿。p2 42 项全 PASS（卡死、静默、强杀、事件断言保持）。p4 103 项全 PASS：启用态 T0 下安装采集到的是启用名，Core 屏蔽后 `verify` 输出 `console   : blocked (rename pair)` 且改名对无 drift，卸载与回滚各一次都归一回启用名、字节仍为原厂哈希、对保存的 T0 全量 `verify` 回 match、环境无残留；屏蔽态 T0 的 `restore --prune --dry-run` 输出 `prune --  : kept console rename pair`，证明清单名不在位时不删仅存的目录项；九阶段故障注入、降级还原、NSS 任务链夹具保持。结束 `Patcher verify` 回 match、`UniwillService` 运行、厂商色彩组件回到门禁开始的屏蔽态、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。人工观察项（屏显重拉、色彩物理生效）与 P5.12 合并观察并已确认。
 
 ## 补丁规格
 
