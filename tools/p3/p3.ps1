@@ -1711,6 +1711,13 @@ try {
     else { throw ('performance state after restore: ' + ($mismatch -join '; ')) }
 
     Step 'ui writes new items through set-once'
+    # The colour edit must go through the UI write path too: CoreCli alone never exercises
+    # MainWindow's local canonicalization, which is where the displayModeConfig gap hid.
+    $uiColorLive = Get-SavedMode (Get-Snap).snapshot $displayTarget
+    if ($uiColorLive -eq $null) { throw ('no saved mode for the ui colour write: ' + $displayTarget) }
+    $displayConfigTarget = $displayTarget + '|' + (([int]$uiColorLive.brightnessAc + 1) % 101) + '|' +
+        [int]$uiColorLive.brightnessDc + '|' + [int]$uiColorLive.contrast + '|' + [int]$uiColorLive.colorTemp + '|' +
+        [int]$uiColorLive.red + '|' + [int]$uiColorLive.green + '|' + [int]$uiColorLive.blue
     $uiTargets = [ordered]@{
         profileConfig = $pcTarget
         profile = $nextProfile
@@ -1724,6 +1731,7 @@ try {
         keyOsd = 'true'
         displayMode = $displayTarget
         displayModeManagement = $(if ([string]$script:perfOriginals.displayModeManagement -eq 'true') { 'false' } else { 'true' })
+        displayModeConfig = $displayConfigTarget
         keyboardLedsEnabled = 'true'
         keyboardColor = $lightColorTarget
         keyboardBrightnessAc = [string]$lightAcTarget
@@ -1736,7 +1744,7 @@ try {
         lightbarIdleTimerAc = [string]$lbIdleAcTarget
         lightbarIdleTimerDc = [string]$lbIdleDcTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
+    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -1785,6 +1793,20 @@ try {
                 Fail ('ui osd autostart: runKey=' + [string]$dw.osdRunKeyPresent +
                     ' process=' + [string]$dw.osdProcessRunning + ' error=' + [string]$dw.osdSyncError +
                     ' liveRunValue=' + [string](Get-OsdRunValue) + ' liveProcess=' + [string](Get-OsdProcessRunning))
+            }
+
+            # The renderer can exit on its own (Core restart, exhausted backoff) while the flag
+            # stays on, so the UI must reconcile the process, not just the last click.
+            Get-Process -Name 'NUCFix.Osd' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $null = Wait-Dump $dumpWrite { param($d) $d.osdProcessRunning -eq $false } 8
+            $relaunch = Wait-Dump $dumpWrite { param($d) $d.osdProcessRunning -eq $true } 20
+            if ($relaunch -ne $null -and (Get-OsdProcessRunning) -and (Get-OsdRunValue) -ne $null) {
+                Pass 'ui relaunches a renderer that exited while the OSD flag stayed on'
+            }
+            else {
+                $rl = Read-Dump $dumpWrite
+                Fail ('ui did not relaunch the renderer: dumpProcess=' + [string]$rl.osdProcessRunning +
+                    ' liveProcess=' + [string](Get-OsdProcessRunning) + ' error=' + [string]$rl.osdSyncError)
             }
         }
     }
@@ -2089,6 +2111,18 @@ try {
                         ' running=' + [string]$dd.displayVendorConsoleRunning + ' expected=' + $consoleExpected +
                         '/' + [string]$consoleNow.Running + ' managementKnown=' + [string]$dd.displayManagementKnown +
                         ' edit=' + [string]$dd.displayEditMode)
+                }
+                $effectExpected = 'active'
+                if ((Normalize-Bool $dd.vendorConsoleKnown) -ne 'true') { $effectExpected = 'unknown' }
+                elseif ($consoleExpected -ne 'true') { $effectExpected = 'blocked' }
+                elseif ((Normalize-Bool $dd.displayManagement) -ne 'true') { $effectExpected = 'management-off' }
+                elseif ((Normalize-Bool $consoleNow.Running) -ne 'true') { $effectExpected = 'enabled-idle' }
+                if ([string]$dd.displayEffectState -eq $effectExpected -and [string]$dd.displayEffectText -ne '') {
+                    Pass ('display effect state matches the live component and management: ' + [string]$dd.displayEffectState)
+                }
+                else {
+                    Fail ('display effect state: got=' + [string]$dd.displayEffectState + ' expected=' + $effectExpected +
+                        ' text=' + [string]$dd.displayEffectText)
                 }
                 if (Capture-Ui $ui1.Id $shotDisplay) { Pass ('screenshot saved (display page): ' + $shotDisplay) } else { Fail 'display page screenshot failed' }
                 if (Scroll-UiToBottom $ui1.Id) {

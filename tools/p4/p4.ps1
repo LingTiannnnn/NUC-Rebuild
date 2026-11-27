@@ -24,6 +24,7 @@ $failures = @()
 $startTime = Get-Date
 $driverHashAtStart = $null
 $nssTaskStateAtStart = $null
+$consoleBlockedAtStart = $null
 $nssTaskBase = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
 
 Start-Transcript -Path $log -Force | Out-Null
@@ -98,6 +99,18 @@ function Set-ConsoleEnabled([bool]$enabled) {
     $after = (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash
     if ($before -ne $after) { throw 'console rename changed the bytes' }
     return $after
+}
+
+function Get-ConsoleOriginalHash {
+    if (-not (Test-Path $gateManifest)) { return '' }
+    $m = Get-Content $gateManifest -Raw | ConvertFrom-Json
+    $pair = Get-ConsolePair
+    foreach ($entry in @($m.files)) {
+        if ($entry.Path -eq $pair.Blocked -or $entry.Path -eq $pair.Enabled) {
+            return ([string]$entry.Sha256).ToUpperInvariant()
+        }
+    }
+    return ''
 }
 
 function Get-InstallerStatus {
@@ -379,6 +392,27 @@ function Recover-Baseline {
         try { Start-Service -Name 'UniwillService' } catch { }
         $null = Wait-ServiceState 'UniwillService' 'Running' 30
     }
+
+    # 改名对不在 restore 的触发条件里：厂商二进制完好时上面根本不会 restore，所以这里
+    # 无条件把组件归一到门禁开始的方向，启用态 T0 夹具才不会把机器留在启用态。
+    if ($script:consoleBlockedAtStart -ne $null) {
+        try {
+            $pair = Get-ConsolePair
+            $wantBlocked = [bool]$script:consoleBlockedAtStart
+            $from = $pair.Enabled
+            $to = $pair.Blocked
+            if (-not $wantBlocked) { $from = $pair.Blocked; $to = $pair.Enabled }
+            $expected = Get-ConsoleOriginalHash
+            if ($expected -ne '' -and (Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $to)) {
+                if ((Get-Hash $from) -eq $expected) {
+                    $null = Set-ConsoleEnabled (-not $wantBlocked)
+                    Write-Host ('recover: console pair normalized to ' + (Split-Path $to -Leaf))
+                } else {
+                    Fail 'recover: console name is not the vendor original; left untouched'
+                }
+            }
+        } catch { Write-Host ('recover: console pair: ' + $_.Exception.Message) }
+    }
     Write-Host ('recover: done, vendor=' + (Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue).Status)
 }
 
@@ -535,6 +569,9 @@ try {
     $driverHashAtStart = Get-Hash $driverStore
     Write-Host ('driver    : ' + $driverHashAtStart + ' ' + $driverStore)
     if ($driverHashAtStart -ne (Get-OriginalHash)) { throw ('driver store copy is not the original: ' + $driverHashAtStart) }
+    $pairAtStart = Get-ConsolePair
+    $consoleBlockedAtStart = (Test-Path -LiteralPath $pairAtStart.Blocked) -and -not (Test-Path -LiteralPath $pairAtStart.Enabled)
+    Write-Host ('console   : blockedAtStart=' + $consoleBlockedAtStart)
 
     Step 'recover any previous install'
     if (-not (Test-Path $installer) -or -not (Test-Path $patcher)) { throw 'installer or patcher is missing; run build.cmd first' }
@@ -930,6 +967,101 @@ try {
         if (Test-Clean -Report) { Pass 'environment is clean after the enabled-console rollback' } else { Fail 'enabled-console rollback left residue' }
     }
 
+    Step 'enabled-state T0: install, block, uninstall and rollback'
+    # 反向的唯一真实来源：先把组件翻到启用名，再让安装器采集 T0。屏蔽态 T0 的夹具
+    # 覆盖不到这个方向，而它正是卸载/回滚会锁死的那条链。
+    $pair = Get-ConsolePair
+    try {
+        foreach ($mode in @('uninstall', 'rollback')) {
+            if ((Test-Path -LiteralPath $pair.Blocked) -and -not (Test-Path -LiteralPath $pair.Enabled)) {
+                $null = Set-ConsoleEnabled $true
+            }
+            $code = Run-Installer @('install', '--no-start-ui')
+            if ($code -ne 0) {
+                Fail ('install with an enabled-state T0 failed: exit ' + $code)
+                Recover-Baseline
+                continue
+            }
+
+            $status = Get-InstallerStatus
+            $enabledT0 = Join-Path ([string]$status.state.BackupDir) 'manifest.json'
+            $t0 = Get-Content $enabledT0 -Raw | ConvertFrom-Json
+            $hasEnabled = @($t0.files | Where-Object { $_.Path -eq $pair.Enabled }).Count -gt 0
+            $hasBlocked = @($t0.files | Where-Object { $_.Path -eq $pair.Blocked }).Count -gt 0
+            if ($hasEnabled -and -not $hasBlocked) {
+                Pass ('installer T0 captured the enabled console name (' + $mode + ')')
+            } else {
+                Fail ('installer T0 missed the enabled name: enabled=' + $hasEnabled + ' blocked=' + $hasBlocked)
+            }
+            # 卸载会删掉整个 T0，所以先留一份供还原后复核。verify 的 drivers 段按清单所在
+            # 目录找导出备份，drivers 子树必须一起搬，否则会假报 missing backup。
+            $savedDir = Join-Path $staging ('p4-enabled-t0-' + $mode)
+            New-Item -ItemType Directory -Path $savedDir -Force | Out-Null
+            $savedT0 = Join-Path $savedDir 'manifest.json'
+            Copy-Item -LiteralPath $enabledT0 -Destination $savedT0 -Force
+            $t0Drivers = Join-Path ([string]$status.state.BackupDir) 'drivers'
+            if (Test-Path -LiteralPath $t0Drivers) {
+                Copy-Item -LiteralPath $t0Drivers -Destination (Join-Path $savedDir 'drivers') -Recurse -Force
+            }
+
+            $blockText = (@(& $coreCli set vendorConsole false 2>&1)) -join ''
+            if ($blockText -match '"confirmed":true') {
+                Pass ('core blocked the component under an enabled-state T0 (' + $mode + ')')
+            } else {
+                Fail ('core could not block under an enabled-state T0: ' + $blockText)
+            }
+
+            # 安装态本来就有 drift（厂商二进制已打补丁、NSS 守卫已删），所以这里只隔离
+            # 改名对这一项：清单名缺失必须走 counterpart 豁免，不能报 missing/extra。
+            $verifyText = (@(& $patcher verify --manifest $enabledT0 2>&1)) -join "`n"
+            $verifyText -split "`n" | ForEach-Object { Write-Host $_ }
+            $pairExempt = $verifyText -match 'console\s*:\s*blocked \(rename pair\)'
+            $pairDrift = $verifyText -match '(missing|extra|size|hash)\s*:.*UniwillConsole'
+            if ($pairExempt -and -not $pairDrift) {
+                Pass ('verify exempts the blocked manifest name through its counterpart (' + $mode + ')')
+            } else {
+                Fail ('verify rename-pair handling: exempt=' + $pairExempt + ' pairDrift=' + $pairDrift)
+            }
+
+            $code = Run-Installer @($mode)
+            if ($code -eq 0) {
+                Pass ($mode + ' succeeded under an enabled-state T0')
+            } else {
+                Fail ($mode + ' returned ' + $code + ' under an enabled-state T0')
+                Recover-Baseline
+            }
+            if ((Test-Path -LiteralPath $pair.Enabled) -and -not (Test-Path -LiteralPath $pair.Blocked)) {
+                Pass ($mode + ' normalized the pair back to the enabled T0 name')
+            } else {
+                Fail ($mode + ' did not normalize to the enabled T0 name')
+            }
+            if ((Get-Hash $pair.Enabled) -eq (Get-ConsoleOriginalHash)) {
+                Pass ('console bytes are still the vendor original after ' + $mode)
+            } else {
+                Fail ('console bytes changed during the enabled-state T0 ' + $mode)
+            }
+            & $patcher verify --manifest $savedT0 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -eq 0) {
+                Pass ($mode + ' restored the enabled-state T0 and verify matches it')
+            } else {
+                Fail ($mode + ' left drift against the enabled-state T0: exit ' + $LASTEXITCODE)
+            }
+            if (Test-Clean -Report) {
+                Pass ('environment is clean after the enabled-state T0 ' + $mode)
+            } else {
+                Fail ('enabled-state T0 ' + $mode + ' left residue')
+            }
+        }
+    }
+    catch {
+        Fail ('enabled-state T0 fixture: ' + $_.Exception.Message)
+    }
+    finally {
+        # 无条件回到门禁开始的方向，后面的事件断言与收尾都按屏蔽态判定。
+        try { Recover-Baseline } catch { Fail ('enabled-state T0 recovery: ' + $_.Exception.Message) }
+    }
+    if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the enabled-state T0 fixture' } else { Fail 'gate baseline is corrupt after the enabled-state T0 fixture' }
+
     Step 'event log'
     $crashes = 0
     $nucfixEvents = 0
@@ -948,6 +1080,14 @@ finally {
     Remove-Item Env:\NUCFIX_INSTALL_TEST -ErrorAction SilentlyContinue
     try { Recover-Baseline } catch { Fail ('final recovery: ' + $_.Exception.Message) }
     if (-not (Test-Clean)) { Fail 'final environment is not clean' } else { Pass 'final environment is back on the baseline' }
+    # Test-Clean 不看改名对（安装中途两个方向都合法），所以收尾单独断言方向。
+    $pairFinal = Get-ConsolePair
+    $blockedFinal = (Test-Path -LiteralPath $pairFinal.Blocked) -and -not (Test-Path -LiteralPath $pairFinal.Enabled)
+    if ($consoleBlockedAtStart -ne $null -and $blockedFinal -eq [bool]$consoleBlockedAtStart) {
+        Pass 'final console pair is back to the starting direction'
+    } else {
+        Fail ('final console pair direction is wrong: blocked=' + $blockedFinal + ' expected=' + $consoleBlockedAtStart)
+    }
     Write-Host "`n== summary"
     if ($failures.Count -eq 0) { Write-Host 'RESULT: PASS'; $exit = 0 }
     else { Write-Host ('RESULT: FAIL (' + $failures.Count + ')'); $failures | ForEach-Object { Write-Host ('  - ' + $_) }; $exit = 1 }

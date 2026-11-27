@@ -19,6 +19,7 @@ $serviceInstalled = $false
 $patched = $false
 $startTime = $null
 $squatJob = $null
+$silentJob = $null
 
 Start-Transcript -Path $log -Force | Out-Null
 
@@ -220,6 +221,74 @@ try {
 
     if ($consoleCore -ne $null -and -not $consoleCore.HasExited) { Pass 'core survived the stalled session' }
     else { Fail 'console core process died during the stalled session' }
+
+    Step 'stalled client that never cancels must not keep the slot'
+    $holdOut = Join-Path $staging 'p2-stall-hold.log'
+    if (Test-Path $holdOut) { Remove-Item $holdOut -Force }
+    $holdProc = Start-Process -FilePath $cli -ArgumentList ('stall ' + $pipe + ' 30') -RedirectStandardOutput $holdOut -WindowStyle Hidden -PassThru
+    $holdSeen = $false
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ((Test-Path $holdOut) -and ((Get-Content $holdOut -Raw) -match 'stalled 30s')) { $holdSeen = $true; break }
+    }
+    if (-not $holdSeen) {
+        Fail 'hold client did not subscribe within 10s'
+    }
+    else {
+        $holdSw = [Diagnostics.Stopwatch]::StartNew()
+        $holdFreed = $false
+        while ($holdSw.Elapsed.TotalSeconds -lt 20) {
+            Start-Sleep -Milliseconds 500
+            try { if ((Get-Status $null) -ne $null) { $holdFreed = $true; break } } catch { }
+        }
+        $holdMs = [int]$holdSw.Elapsed.TotalMilliseconds
+        if ($holdFreed -and -not $holdProc.HasExited) {
+            Pass ('slot released in ' + $holdMs + 'ms while the stalled client stayed connected and silent')
+        }
+        else {
+            Fail ('slot not released with a live stalled client: freed=' + $holdFreed + ' exited=' + $holdProc.HasExited)
+        }
+    }
+    if (-not $holdProc.HasExited) { Stop-Process -Id $holdProc.Id -Force -ErrorAction SilentlyContinue }
+    $holdProc.WaitForExit(10000) | Out-Null
+
+    Step 'client that connects and never sends a request must not keep the slot'
+    $silentReady = Join-Path $staging 'p2-silent.ready'
+    if (Test-Path $silentReady) { Remove-Item $silentReady -Force }
+    $silentJob = Start-Job -ScriptBlock {
+        param($n, $ready)
+        $client = New-Object System.IO.Pipes.NamedPipeClientStream('.', $n, 'InOut')
+        $client.Connect(5000)
+        Set-Content -Path $ready -Value 'ready' -Force
+        Start-Sleep -Seconds 30
+        $client.Dispose()
+    } -ArgumentList $pipe, $silentReady
+    $silentSeen = $false
+    for ($i = 0; $i -lt 20; $i++) {
+        if (Test-Path $silentReady) { $silentSeen = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $silentSeen) {
+        Fail 'silent client did not connect within 10s'
+    }
+    else {
+        $silentSw = [Diagnostics.Stopwatch]::StartNew()
+        $silentFreed = $false
+        while ($silentSw.Elapsed.TotalSeconds -lt 20) {
+            Start-Sleep -Milliseconds 500
+            try { if ((Get-Status $null) -ne $null) { $silentFreed = $true; break } } catch { }
+        }
+        $silentMs = [int]$silentSw.Elapsed.TotalMilliseconds
+        if ($silentFreed -and $silentMs -ge 8000) {
+            Pass ('silent client ended by the handshake budget in ' + $silentMs + 'ms')
+        }
+        else {
+            Fail ('silent client did not release the slot on the handshake budget: freed=' + $silentFreed + ' ms=' + $silentMs)
+        }
+    }
+    Stop-Job $silentJob -ErrorAction SilentlyContinue
+    Remove-Job $silentJob -Force -ErrorAction SilentlyContinue
+    $silentJob = $null
 
     Step 'second core on the same pipe is refused'
     $second = Start-Process -FilePath $core -ArgumentList '--console' -WindowStyle Hidden -PassThru
@@ -473,6 +542,11 @@ finally {
         Stop-Job $squatJob -ErrorAction SilentlyContinue
         Remove-Job $squatJob -Force -ErrorAction SilentlyContinue
         $squatJob = $null
+    }
+    if ($silentJob -ne $null) {
+        Stop-Job $silentJob -ErrorAction SilentlyContinue
+        Remove-Job $silentJob -Force -ErrorAction SilentlyContinue
+        $silentJob = $null
     }
     if ($serviceInstalled) {
         & sc.exe stop NUCFixCore | Out-Null
