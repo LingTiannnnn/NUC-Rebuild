@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -51,7 +52,7 @@ namespace NUCFix.Osd
             _label.TextTrimming = TextTrimming.CharacterEllipsis;
 
             Border panel = new Border();
-            panel.Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x22, 0x26, 0x2E));
+            panel.Background = new SolidColorBrush(Color.FromArgb(0xCE, 0x22, 0x26, 0x2E));
             panel.Padding = new Thickness(10, 0, 10, 0);
             panel.Child = _label;
             Content = panel;
@@ -89,9 +90,20 @@ namespace NUCFix.Osd
             return IntPtr.Zero;
         }
 
+        // Read the runs that are actually on screen: TextBlock.Text is a dependency property
+        // that lags behind programmatic Inline changes until layout runs.
         public string Label
         {
-            get { return _label.Text; }
+            get
+            {
+                System.Text.StringBuilder builder = new System.Text.StringBuilder();
+                foreach (Inline inline in _label.Inlines)
+                {
+                    Run run = inline as Run;
+                    if (run != null) builder.Append(run.Text);
+                }
+                return builder.ToString();
+            }
         }
 
         public event Action<string> PowerToast;
@@ -106,7 +118,14 @@ namespace NUCFix.Osd
             if (string.IsNullOrEmpty(text)) return;
             if (PanelVisible) HidePanel();
 
-            _label.Text = text;
+            _label.Inlines.Clear();
+            foreach (OsdSeg segment in OsdText.Segment(text))
+            {
+                Run run = new Run(segment.Text);
+                run.Foreground = BrushFor(segment.Color);
+                run.FontWeight = segment.Bold ? FontWeights.Bold : FontWeights.SemiBold;
+                _label.Inlines.Add(run);
+            }
             Position();
             if (!_shown)
             {
@@ -141,6 +160,29 @@ namespace NUCFix.Osd
             if (handle == IntPtr.Zero) return;
             int current = GetWindowLong(handle, GwlExStyle);
             SetWindowLong(handle, GwlExStyle, current | NonActivatingExStyles);
+        }
+
+        private static Brush BrushFor(string color)
+        {
+            SolidColorBrush brush = new SolidColorBrush(ParseColor(color));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static Color ParseColor(string hex)
+        {
+            byte r, g, b;
+            if (hex != null && hex.Length == 7 && hex[0] == '#'
+                && byte.TryParse(hex.Substring(1, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out r)
+                && byte.TryParse(hex.Substring(3, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out g)
+                && byte.TryParse(hex.Substring(5, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out b))
+            {
+                return Color.FromRgb(r, g, b);
+            }
+            return Colors.White;
         }
 
         [DllImport("user32.dll")]

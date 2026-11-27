@@ -42,6 +42,14 @@ namespace NUCFix.Osd
                 case "AirplaneMode":
                     text = status != 0 ? "飞行模式 开" : "飞行模式 关";
                     return true;
+                case "BenchmarkMode":
+                    // Core synthesizes this: the vendor toggles benchmark through a separate EC
+                    // code and never reports it via OsdNotification. Off normally replays the
+                    // remembered profile as a PerformanceMode frame instead; this wording is the
+                    // fallback when that profile is unknown.
+                    if (status == 1) { text = "狂暴模式"; return true; }
+                    if (status == 0) { text = "狂暴模式 关"; return true; }
+                    return false;
                 case "PerformanceMode":
                     // Osd_Event reports SwitchNextProfileIndex(), so status is a ProfileIndex.
                     if (status == 1) { text = "高性能"; return true; }
