@@ -211,6 +211,26 @@ function Get-OsdProcessRunning {
     return (@(Get-Process -Name 'NUCFix.Osd' -ErrorAction SilentlyContinue).Count -gt 0)
 }
 
+function Get-HotkeyFlag {
+    try {
+        $value = Get-ItemProperty -Path 'HKCU:\Software\NUCFix' -Name 'HotkeyEnabled' -ErrorAction SilentlyContinue
+        if ($value -eq $null) { return $null }
+        return [int]$value.HotkeyEnabled
+    } catch {
+        return $null
+    }
+}
+
+function Set-HotkeyFlag($flag) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\NUCFix')
+    try {
+        if ($flag -eq $null) { $key.DeleteValue('HotkeyEnabled', $false) }
+        else { $key.SetValue('HotkeyEnabled', [int]$flag, [Microsoft.Win32.RegistryValueKind]::DWord) }
+    } finally {
+        $key.Dispose()
+    }
+}
+
 function Get-ConsolePaths {
     $dir = Join-Path $env:SystemRoot 'System32\UniwillService'
     return [pscustomobject]@{
@@ -902,7 +922,12 @@ try {
     foreach ($profile in @($perfBefore.profiles)) {
         $profileOriginals[[string]$profile.index] = (Get-ProfileValue $perfBefore ([string]$profile.index))
     }
+    # Hotkeys default on and keep the renderer resident, so the OSD lifecycle assertions need
+    # them pinned off; the observed value is restored in finally.
+    $hotkeyOriginal = Get-HotkeyFlag
+    Set-HotkeyFlag 0
     $script:perfOriginals = @{
+        hotkeyFlag = $hotkeyOriginal
         profile = [string]$perfBefore.profile
         benchmarkMode = Normalize-Bool $perfBefore.benchmarkMode
         passiveCooling = Normalize-Bool $perfBefore.passiveCooling
@@ -1164,8 +1189,11 @@ try {
             (Get-LiveValue (Get-Snap).snapshot 'keyWinLock') -ne [string]$script:perfOriginals.keyWinLock) {
             throw 'keyWinLock writeback did not restore the original value'
         }
-        if ($keyWinWriteBackMs -lt 700) {
-            throw ('keyWinLock writeback call returned in ' + $keyWinWriteBackMs + ' ms; the same-key gap was not enforced')
+        # The invariant is the interval between the two applies, not the writeback call's own
+        # duration: that duration is 1000 ms minus whatever the intervening work consumed, so it
+        # drifts with unrelated timing. The interval is 1000 ms plus the writeback's own work.
+        if ($keyWinIntervalMs -lt 1000) {
+            throw ('keyWinLock applies were only ' + $keyWinIntervalMs + ' ms apart; the same-key gap was not enforced')
         }
         $response = Invoke-PerfSet keyFnLock ([string]$script:perfOriginals.keyFnLock)
         if ([string]$response.observed -ne [string]$script:perfOriginals.keyFnLock -or
@@ -1721,6 +1749,8 @@ try {
     $uiTargets = [ordered]@{
         profileConfig = $pcTarget
         profile = $nextProfile
+        profileNext = 'true'
+        benchmarkToggle = 'true'
         benchmarkMode = 'false'
         whisperMode = 'Balanced'
         whisperFps = '45'
@@ -1744,7 +1774,9 @@ try {
         lightbarIdleTimerAc = [string]$lbIdleAcTarget
         lightbarIdleTimerDc = [string]$lbIdleDcTarget
     }
-    $uiOrder = @('profileConfig', 'profile', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
+    # profileNext runs before the profile target so the batch still ends on the expected profile;
+    # benchmarkToggle turns benchmark on and the benchmarkMode write right after turns it back off.
+    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -1763,7 +1795,14 @@ try {
             foreach ($item in $uiOrder) {
                 $expected = [string]$uiTargets[$item]
                 $rows = @($dw.setOnceResults | Where-Object { $_.item -eq $item })
-                if ($rows.Count -ne 1 -or $rows[0].confirmed -ne $true -or [string]$rows[0].requested -ne $expected -or [string]$rows[0].observed -ne $expected) {
+                # A command item computes its target from live state, so the observed value is
+                # the resulting profile or benchmark flag, not the trigger.
+                $observedOk = if ($item -eq 'profileNext' -or $item -eq 'benchmarkToggle') {
+                    [string]$rows[0].observed -ne ''
+                } else {
+                    [string]$rows[0].observed -eq $expected
+                }
+                if ($rows.Count -ne 1 -or $rows[0].confirmed -ne $true -or [string]$rows[0].requested -ne $expected -or -not $observedOk) {
                     $resultOk = $false
                 }
             }
@@ -2029,10 +2068,10 @@ try {
             Fail 'could not invoke the shortcuts tile'
         }
         else {
-            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 4 } 10
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 7 } 10
             if ($ds -eq $null) {
                 $dsLast = Read-Dump $dump1
-                Fail ('shortcuts page did not open with four rows: page=' + [string]$dsLast.page +
+                Fail ('shortcuts page did not open with seven rows: page=' + [string]$dsLast.page +
                     ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
             }
             else {
@@ -2765,6 +2804,22 @@ catch {
     Fail ("exception: " + $_.Exception.Message)
 }
 finally {
+    if ($script:perfOriginals -ne $null -and $script:perfOriginals.ContainsKey('hotkeyFlag')) {
+        # Indexer into a local: a scoped property access in argument mode binds as a string,
+        # which made the int cast throw and the old empty catch swallow the restore.
+        $hotkeyRestore = $script:perfOriginals['hotkeyFlag']
+        try { Set-HotkeyFlag $hotkeyRestore }
+        catch { Fail ('hotkey preference restore failed: ' + $_.Exception.Message) }
+        # Verify after the pin is lifted: during the run the gate holds it at 0 on purpose.
+        $hotkeyAfter = Get-HotkeyFlag
+        if (($hotkeyAfter -eq $null -and $hotkeyRestore -eq $null) -or
+            ($hotkeyAfter -ne $null -and $hotkeyRestore -ne $null -and [int]$hotkeyAfter -eq [int]$hotkeyRestore)) {
+            Pass 'hotkey preference restored to the pre-gate value'
+        }
+        else {
+            Fail ('hotkey preference restore: now=' + [string]$hotkeyAfter + ' expected=' + [string]$hotkeyRestore)
+        }
+    }
     if ($script:perfOriginals -ne $null) {
         try {
             if (-not (Ensure-CoreForRestore)) {
