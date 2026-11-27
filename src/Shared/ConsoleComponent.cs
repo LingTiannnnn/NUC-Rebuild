@@ -57,12 +57,24 @@ internal static class ConsoleComponent
         }
     }
 
-    /// 清单记录的是屏蔽名；启用名是它的受管替代名，verify/prune 据此豁免这一对。
+    /// T0 可能采集到启用名或屏蔽名，两个方向都要认。必须限定同一目录：
+    /// 厂商包目录下也有同名 UniwillConsole.exe，那不是改名对。
     public static bool IsRenamePair(string manifestPath)
     {
         if (string.IsNullOrEmpty(manifestPath)) return false;
-        return string.Equals(Path.GetFileName(manifestPath), BlockedName, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(Path.GetDirectoryName(manifestPath), InstallDirectory, StringComparison.OrdinalIgnoreCase);
+        if (!string.Equals(Path.GetDirectoryName(manifestPath), InstallDirectory, StringComparison.OrdinalIgnoreCase))
+            return false;
+        string name = Path.GetFileName(manifestPath);
+        return string.Equals(name, BlockedName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, EnabledName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// 改名对里的另一个名字；不是改名对时返回 null。
+    public static string CounterpartPath(string path)
+    {
+        if (!IsRenamePair(path)) return null;
+        return string.Equals(Path.GetFileName(path), EnabledName, StringComparison.OrdinalIgnoreCase)
+            ? BlockedPath : EnabledPath;
     }
 
     public static bool Block(out string error)

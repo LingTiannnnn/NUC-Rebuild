@@ -95,16 +95,19 @@ internal static class VerifyCommand
 
             if (!File.Exists(entry.Path))
             {
-                if (ConsoleComponent.IsRenamePair(entry.Path) && ConsoleComponent.EnabledPresent)
+                string counterpart = ConsoleComponent.CounterpartPath(entry.Path);
+                if (counterpart != null && File.Exists(counterpart))
                 {
-                    FileInfo enabled = new FileInfo(ConsoleComponent.EnabledPath);
-                    if (enabled.Length == entry.Size && string.Equals(Native.Sha256(ConsoleComponent.EnabledPath),
+                    FileInfo other = new FileInfo(counterpart);
+                    if (other.Length == entry.Size && string.Equals(Native.Sha256(counterpart),
                         entry.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        // 受管改名对：启用名在位且字节仍是原厂，说明用户选了启用，不是偏差。
-                        // 登记进 known，ReportExtraFiles 才不会把启用名当垃圾报。
-                        known[ConsoleComponent.EnabledPath] = entry.Sha256;
-                        Console.WriteLine("console   : enabled");
+                        // 受管改名对：另一个名字在位且字节仍是原厂，说明用户翻了开关，不是偏差。
+                        // 登记进 known，ReportExtraFiles 才不会把它当垃圾报。
+                        known[counterpart] = entry.Sha256;
+                        bool enabledInPlace = string.Equals(Path.GetFileName(counterpart),
+                            ConsoleComponent.EnabledName, StringComparison.OrdinalIgnoreCase);
+                        Console.WriteLine("console   : " + (enabledInPlace ? "enabled" : "blocked") + " (rename pair)");
                         continue;
                     }
                 }

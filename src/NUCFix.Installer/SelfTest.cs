@@ -305,12 +305,19 @@ namespace NUCFix.Installer
         // 启用态下跑完整卸载与回滚覆盖，自检不碰 System32。
         private static void ConsoleRenamePair()
         {
-            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath),
-                "console: the baseline blocked path is the managed rename pair");
-            Check(!ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath) &&
-                !ConsoleComponent.IsRenamePair(Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")) &&
-                !ConsoleComponent.IsRenamePair(Path.Combine(Path.GetTempPath(), ConsoleComponent.BlockedName)),
-                "console: the enabled name and lookalike paths are not the pair");
+            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath) &&
+                ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath),
+                "console: both names of the pair are recognized, whichever one T0 captured");
+            Check(!ConsoleComponent.IsRenamePair(Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")) &&
+                !ConsoleComponent.IsRenamePair(Path.Combine(Path.GetTempPath(), ConsoleComponent.BlockedName)) &&
+                !ConsoleComponent.IsRenamePair(Path.Combine(Path.GetTempPath(), ConsoleComponent.EnabledName)),
+                "console: lookalike names outside the vendor directory are not the pair");
+            Check(ConsoleComponent.CounterpartPath(ConsoleComponent.BlockedPath) == ConsoleComponent.EnabledPath &&
+                ConsoleComponent.CounterpartPath(ConsoleComponent.EnabledPath) == ConsoleComponent.BlockedPath,
+                "console: the counterpart resolves in both directions");
+            Check(ConsoleComponent.CounterpartPath(Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")) == null &&
+                ConsoleComponent.CounterpartPath(null) == null,
+                "console: a path outside the pair has no counterpart");
 
             string directory = Path.Combine(Path.GetTempPath(), "NUCFix.SelfTest." + Guid.NewGuid().ToString("N"));
             try

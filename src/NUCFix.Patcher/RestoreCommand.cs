@@ -611,8 +611,8 @@ internal static class RestoreCommand
         return restored;
     }
 
-    /// 改名对归一：清单记录的是屏蔽名，启用名只是它的受管替代名。卸载与回滚可能在
-    /// 任意开关态下发生，归一到基线名之后 verify 才能回 match。
+    /// 改名对归一：清单记录的名字就是基线名，另一个只是它的受管替代名。T0 可能采集到
+    /// 任一方向，卸载与回滚也可能发生在任一开关态，归一到基线名之后 verify 才能回 match。
     private static int NormalizeConsole(Manifest m, bool dryRun)
     {
         FileEntry entry = null;
@@ -624,27 +624,42 @@ internal static class RestoreCommand
                 break;
             }
         }
-        if (entry == null || !ConsoleComponent.EnabledPresent) return 0;
+        if (entry == null) return 0;
+        string other = ConsoleComponent.CounterpartPath(entry.Path);
+        if (other == null || !File.Exists(other)) return 0;
         // 不是原厂字节就不删：那可能是唯一降级源，交 verify 报偏差更安全。
-        if (!ConsoleComponent.IsOriginal(ConsoleComponent.EnabledPath)) return 0;
+        if (!ConsoleComponent.IsOriginal(other)) return 0;
+        // 基线名没落位就删替代名，会让目录里一个组件名都不剩。dry-run 不写盘，
+        // 按「RestoreFiles 会把它还原」判断。
+        if (!dryRun && !BaselineInPlace(entry))
+        {
+            Console.WriteLine("console   : kept " + other + " (baseline name not in place)");
+            return 0;
+        }
 
         if (dryRun)
         {
-            Console.WriteLine("would normalize: " + ConsoleComponent.EnabledPath);
+            Console.WriteLine("would normalize: " + other);
             return 1;
         }
 
         try
         {
-            File.Delete(ConsoleComponent.EnabledPath);
+            File.Delete(other);
             Console.WriteLine("console   : normalized " + entry.Path);
             return 1;
         }
         catch (Exception ex)
         {
-            Console.WriteLine("failed    : " + ConsoleComponent.EnabledPath + " " + ex.GetType().Name + " " + ex.Message);
+            Console.WriteLine("failed    : " + other + " " + ex.GetType().Name + " " + ex.Message);
             return 0;
         }
+    }
+
+    private static bool BaselineInPlace(FileEntry entry)
+    {
+        return File.Exists(entry.Path) &&
+            string.Equals(Native.Sha256(entry.Path), entry.Sha256, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ReplaceEntry(string backup, string target)
@@ -751,10 +766,12 @@ internal static class RestoreCommand
                     continue;
                 }
 
-                if (string.Equals(file, ConsoleComponent.EnabledPath, StringComparison.OrdinalIgnoreCase) &&
-                    ConsoleComponent.IsOriginal(file))
+                // 基线名不在位时，替代名是目录里仅存的组件名，绝不能删；基线名在位时
+                // 它只是重复项，交给 prune 清掉才能让 verify 回 match。
+                if (ConsoleComponent.IsRenamePair(file) && ConsoleComponent.IsOriginal(file) &&
+                    !BaselineEntryInPlace(ConsoleComponent.CounterpartPath(file), known))
                 {
-                    Console.WriteLine("prune --  : kept console enabled name " + file);
+                    Console.WriteLine("prune --  : kept console rename pair " + file);
                     continue;
                 }
 
@@ -793,6 +810,15 @@ internal static class RestoreCommand
             return false;
         }
         return FilePlacement.IsManagedBackup(file, stem, sha);
+    }
+
+    private static bool BaselineEntryInPlace(string baseline, Dictionary<string, string> known)
+    {
+        if (baseline == null) return false;
+        string sha;
+        if (!known.TryGetValue(baseline, out sha)) return false;
+        return File.Exists(baseline) &&
+            string.Equals(Native.Sha256(baseline), sha, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int VerifyAfter(Manifest m, out List<FileEntry> failed)
