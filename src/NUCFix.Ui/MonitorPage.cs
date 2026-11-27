@@ -118,7 +118,7 @@ namespace NUCFix.Ui
             AddCell(grid, 0, 0, "服务进程", out _pidText);
             AddCell(grid, 0, 1, "重连次数", out _reconnectText);
             AddCell(grid, 0, 2, "性能配置", out _profileText);
-            AddCell(grid, 1, 0, "基准模式", out _benchmarkText);
+            AddCell(grid, 1, 0, "狂暴模式", out _benchmarkText);
             AddCell(grid, 1, 1, "被动散热", out _passiveText);
             AddCell(grid, 1, 2, "充电上限", out _batteryText);
             AddCell(grid, 2, 0, "NVIDIA Whisper Mode", out _whisperText);

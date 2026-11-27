@@ -34,7 +34,7 @@ namespace NUCFix.Ui
 
         public static readonly ControlSpec[] All = new ControlSpec[]
         {
-            new ControlSpec("benchmarkMode", "performance", "基准模式",
+            new ControlSpec("benchmarkMode", "performance", "狂暴模式",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("profile", "performance", "性能配置",
                 new string[] { "Performance", "Balanced", "BatterySaver" }, UiState.ProfileText),
@@ -82,6 +82,18 @@ namespace NUCFix.Ui
             new ControlSpec("osdFullscreen", "shortcuts", "全屏时显示吐司",
                 new string[] { "false", "true" }, BoolLabel);
 
+        public static readonly ControlSpec HotkeyEnabledPreference =
+            new ControlSpec("hotkeyEnabled", "shortcuts", "全局快捷键",
+                new string[] { "false", "true" }, BoolLabel);
+
+        public static readonly ControlSpec HotkeyProfileNextSpec =
+            new ControlSpec("hotkeyProfileNext", "shortcuts", "切档快捷键",
+                new string[] { }, delegate(string value) { return value; });
+
+        public static readonly ControlSpec HotkeyBenchmarkSpec =
+            new ControlSpec("hotkeyBenchmark", "shortcuts", "狂暴模式快捷键",
+                new string[] { }, delegate(string value) { return value; });
+
         public static ControlSpec Find(string item)
         {
             for (int i = 0; i < All.Length; i++)
@@ -89,6 +101,9 @@ namespace NUCFix.Ui
                 if (All[i].Item == item) return All[i];
             }
             if (item == FullscreenPreference.Item) return FullscreenPreference;
+            if (item == HotkeyEnabledPreference.Item) return HotkeyEnabledPreference;
+            if (item == HotkeyProfileNextSpec.Item) return HotkeyProfileNextSpec;
+            if (item == HotkeyBenchmarkSpec.Item) return HotkeyBenchmarkSpec;
             return null;
         }
 
@@ -107,6 +122,15 @@ namespace NUCFix.Ui
             if (item == null || value == null) return null;
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
             if (item == "displayModeConfig") return CanonicalDisplayConfig(value);
+            if (item == "hotkeyEnabled")
+            {
+                if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
+                if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
+                return null;
+            }
+            if (item == "hotkeyProfileNext" || item == "hotkeyBenchmark") return HotkeySpec.Normalize(value);
+            if (item == "profileNext" || item == "benchmarkToggle")
+                return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ? "true" : null;
 
             // Display rows live on DisplayPage, but the write surface still canonicalizes them.
             if (item == "displayMode" || item == "displayModeRecover")
@@ -130,6 +154,9 @@ namespace NUCFix.Ui
             if (item == "benchmarkMode" || item == "passiveCooling"
                 || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
                 || item == "osdFullscreen"
+                || item == "hotkeyEnabled"
+                || item == "hotkeyProfileNext"
+                || item == "hotkeyBenchmark"
                 || item == "keyboardLedsEnabled"
                 || item == "lightbarBreathing")
             {
@@ -311,6 +338,7 @@ namespace NUCFix.Ui
             public bool Enabled = true;
             public string LockNote = "";
             public string RenderKey = "";
+            public HotkeyBox Hotkey;
         }
 
         private TextBlock _title;
@@ -331,6 +359,9 @@ namespace NUCFix.Ui
         private string _lastWhisperFps = "60";
         private string _lastCustomLimit = "80";
         private string _pendingFullscreen = "";
+        private string _pendingHotkeyEnabled = "";
+        private string _pendingHotkeyProfileNext = "";
+        private string _pendingHotkeyBenchmark = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
@@ -531,6 +562,19 @@ namespace NUCFix.Ui
             return StagedValue("osdFullscreen");
         }
 
+        public bool HasPendingHotkeys()
+        {
+            return _pendingHotkeyEnabled.Length > 0 || _pendingHotkeyProfileNext.Length > 0
+                || _pendingHotkeyBenchmark.Length > 0;
+        }
+
+        public bool HasStagedHotkeys()
+        {
+            return StagedValue("hotkeyEnabled").Length > 0
+                || StagedValue("hotkeyProfileNext").Length > 0
+                || StagedValue("hotkeyBenchmark").Length > 0;
+        }
+
         public void ApplyFullscreenPreference()
         {
             string value = _pendingFullscreen;
@@ -551,12 +595,96 @@ namespace NUCFix.Ui
             }
         }
 
-        private static void WriteFullscreenFlag(bool show)
+        internal static void WriteFullscreenFlag(bool show)
         {
             using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
             {
                 key.SetValue("OsdShowInFullscreen", show ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
             }
+        }
+
+        internal static string ReadHotkeyBinding(string item)
+        {
+            bool profileNext = item == "hotkeyProfileNext";
+            string name = profileNext ? "HotkeyProfileNext" : "HotkeyBenchmark";
+            string fallback = profileNext ? HotkeySpec.DefaultProfileNext : HotkeySpec.DefaultBenchmark;
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                string raw = key == null ? null : key.GetValue(name) as string;
+                return HotkeySpec.Normalize(raw) ?? fallback;
+            }
+        }
+
+        public void ApplyHotkeyPreferences()
+        {
+            if (_pendingHotkeyEnabled.Length > 0)
+            {
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.SetValue("HotkeyEnabled", _pendingHotkeyEnabled == "true" ? 1 : 0,
+                        Microsoft.Win32.RegistryValueKind.DWord);
+                }
+                RemoveStaged("hotkeyEnabled");
+            }
+            _pendingHotkeyEnabled = "";
+            string[][] bindings = new string[][]
+            {
+                new string[] { "hotkeyProfileNext", "HotkeyProfileNext", _pendingHotkeyProfileNext },
+                new string[] { "hotkeyBenchmark", "HotkeyBenchmark", _pendingHotkeyBenchmark }
+            };
+            _pendingHotkeyProfileNext = "";
+            _pendingHotkeyBenchmark = "";
+            foreach (string[] binding in bindings)
+            {
+                if (binding[2].Length == 0) continue;
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.SetValue(binding[1], binding[2], Microsoft.Win32.RegistryValueKind.String);
+                }
+                RemoveStaged(binding[0]);
+            }
+            UpdateRows();
+        }
+
+        private void OnHotkeyCaptured(string item, string text)
+        {
+            RowView row = FindRow(item);
+            if (text.Length == 0)
+            {
+                RemoveStaged(item);
+                if (row != null) row.Note.Text = "";
+                UpdateRows();
+                return;
+            }
+            string normalized = HotkeySpec.Normalize(text);
+            if (normalized == null) return;
+
+            string other = item == "hotkeyProfileNext" ? "hotkeyBenchmark" : "hotkeyProfileNext";
+            string otherValue = StagedValue(other).Length > 0 ? StagedValue(other) : LiveValue(other);
+            string note = "";
+            if (HotkeySpec.ConflictsInternal(normalized, otherValue))
+            {
+                note = "与另一个快捷键冲突";
+            }
+            else
+            {
+                uint modifiers, key;
+                HotkeySpec.TryParse(normalized, out modifiers, out key);
+                if (HotkeySpec.IsReserved(modifiers, key)) note = "该组合被系统保留";
+                else
+                {
+                    bool registered = HotkeySpec.TryProbeRegister(modifiers, key);
+                    string kind = HotkeySpec.ClassifyConflict(registered, normalized,
+                        LiveValue("hotkeyProfileNext"), LiveValue("hotkeyBenchmark"), true);
+                    if (kind == "external") note = "该组合已被其他程序占用";
+                }
+            }
+            if (note.Length > 0)
+            {
+                if (row != null) row.Note.Text = note;
+                return;
+            }
+            SelectValue(item, normalized);
         }
 
         public void SetApplyingProgress(int index, int total, string itemLabel)
@@ -687,7 +815,13 @@ namespace NUCFix.Ui
                 if (FindCatalogItem(spec.Item) == null) continue;
                 AddRow(spec);
             }
-            if (CurrentGroup == "shortcuts") AddRow(ControlSpec.FullscreenPreference);
+            if (CurrentGroup == "shortcuts")
+            {
+                AddRow(ControlSpec.FullscreenPreference);
+                AddRow(ControlSpec.HotkeyEnabledPreference);
+                AddRow(ControlSpec.HotkeyProfileNextSpec);
+                AddRow(ControlSpec.HotkeyBenchmarkSpec);
+            }
 
             int planned = 0;
             for (int i = 0; i < _catalogItems.Count; i++)
@@ -757,7 +891,9 @@ namespace NUCFix.Ui
                 CatalogItem catalogItem = FindCatalogItem(row.Spec.Item);
                 row.Supported = catalogItem != null && catalogItem.TakenOver &&
                     (string.IsNullOrEmpty(catalogItem.Feature) ? _connected : _features.Contains(catalogItem.Feature));
-                if (row.Spec.Item == "osdFullscreen") row.Supported = true;
+                if (row.Spec.Item == "osdFullscreen" || row.Spec.Item == "hotkeyEnabled"
+                    || row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
+                    row.Supported = true;
 
                 string live;
                 row.Known = TryCurrent(row.Spec, _snapshot, out live);
@@ -798,7 +934,7 @@ namespace NUCFix.Ui
                     if (benchmarkLive)
                     {
                         row.Enabled = false;
-                        row.LockNote = "基准模式已开启";
+                        row.LockNote = "狂暴模式已开启";
                     }
                 }
                 else if (row.Spec.Item == "whisperFps")
@@ -806,7 +942,7 @@ namespace NUCFix.Ui
                     if (benchmarkLive)
                     {
                         row.Enabled = false;
-                        row.LockNote = "基准模式已开启";
+                        row.LockNote = "狂暴模式已开启";
                     }
                     else if (!whisperOn)
                     {
@@ -881,6 +1017,29 @@ namespace NUCFix.Ui
                 row.Options.Children.Add(option);
             }
 
+            if (row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
+            {
+                // Reuse the box: recreating it on every render would drop focus mid-capture.
+                if (row.Hotkey == null)
+                {
+                    row.Hotkey = new HotkeyBox();
+                    string captured = row.Spec.Item;
+                    row.Hotkey.Captured += delegate(string text) { OnHotkeyCaptured(captured, text); };
+                    AutomationProperties.SetAutomationId(row.Hotkey, "Setting." + captured);
+                }
+                row.Hotkey.Binding = selected;
+                row.Hotkey.IsEnabled = row.Enabled;
+                row.Options.Children.Add(row.Hotkey);
+
+                TextBlock hint = new TextBlock();
+                hint.FontSize = 10;
+                hint.Foreground = Theme.Muted;
+                hint.VerticalAlignment = VerticalAlignment.Center;
+                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空";
+                row.Options.Children.Add(hint);
+                return;
+            }
+
             if (row.Spec.Item == "profile")
             {
                 Button config = Theme.OutlinedButton("配置 ›", delegate { RequestProfileConfig(); });
@@ -903,7 +1062,10 @@ namespace NUCFix.Ui
                 return;
             }
 
-            int pending = PendingChanges().Count + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0);
+            int pending = PendingChanges().Count + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0)
+                + (StagedValue("hotkeyEnabled").Length > 0 ? 1 : 0)
+                + (StagedValue("hotkeyProfileNext").Length > 0 ? 1 : 0)
+                + (StagedValue("hotkeyBenchmark").Length > 0 ? 1 : 0);
             _applyButton.IsEnabled = pending > 0 && _connected;
             if (pending > 0)
             {
@@ -924,7 +1086,13 @@ namespace NUCFix.Ui
             if (!_connected) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
             _pendingFullscreen = StagedValue("osdFullscreen");
-            if (changes.Count == 0 && _pendingFullscreen.Length == 0) return;
+            _pendingHotkeyEnabled = StagedValue("hotkeyEnabled");
+            _pendingHotkeyProfileNext = StagedValue("hotkeyProfileNext");
+            _pendingHotkeyBenchmark = StagedValue("hotkeyBenchmark");
+            // Local preferences are captured before the clear below, like the fullscreen flag.
+            if (changes.Count == 0 && _pendingFullscreen.Length == 0
+                && _pendingHotkeyEnabled.Length == 0 && _pendingHotkeyProfileNext.Length == 0
+                && _pendingHotkeyBenchmark.Length == 0) return;
 
             _applying = true;
             _progressText = "正在应用…";
@@ -1039,6 +1207,16 @@ namespace NUCFix.Ui
             {
                 value = ReadFullscreenFlag() ? "true" : "false";
                 return true;
+            }
+            if (spec.Item == "hotkeyEnabled")
+            {
+                value = MainWindow.ReadHotkeyFlag() ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "hotkeyProfileNext" || spec.Item == "hotkeyBenchmark")
+            {
+                value = ReadHotkeyBinding(spec.Item);
+                return value.Length > 0;
             }
             if (spec.Item == "keyFnLock")
             {

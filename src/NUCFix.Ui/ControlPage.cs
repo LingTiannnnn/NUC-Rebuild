@@ -28,7 +28,7 @@ namespace NUCFix.Ui
         // UI-defined group shells until the Core capability catalog lands in P3.2.3.
         private static readonly ControlGroup[] Groups = new ControlGroup[]
         {
-            new ControlGroup("performance", "性能", "基准模式、性能配置、被动散热与 NVIDIA Whisper Mode"),
+            new ControlGroup("performance", "性能", "狂暴模式、性能配置、被动散热与 NVIDIA Whisper Mode"),
             new ControlGroup("fan", "风扇", "三档风扇模式与厂商默认曲线；曲线编辑受厂商接口限制未接管"),
             new ControlGroup("lighting", "灯效", "键盘灯与光条：开关、颜色、亮度、呼吸与空闲熄灭；机箱灯尚未接管"),
             new ControlGroup("shortcuts", "快捷开关", "Windows 键锁定、Fn 锁定与屏显提示（OSD）"),

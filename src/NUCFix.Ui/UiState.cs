@@ -240,7 +240,7 @@ namespace NUCFix.Ui
         {
             switch (error)
             {
-                case "benchmark mode is on": return "基准模式开启";
+                case "benchmark mode is on": return "狂暴模式开启";
                 case "readback mismatch": return "回读不一致";
                 case "readback timeout": return "回读超时";
                 case "whisper mode is off": return "Whisper 未开启";
@@ -313,7 +313,9 @@ namespace NUCFix.Ui
             {
                 case "profile": return "性能配置";
                 case "profileConfig": return "性能配置";
-                case "benchmarkMode": return "基准模式";
+                case "benchmarkMode": return "狂暴模式";
+                case "profileNext": return "下一档位";
+                case "benchmarkToggle": return "狂暴模式开关";
                 case "passiveCooling": return "被动散热";
                 case "whisperMode": return "NVIDIA Whisper Mode";
                 case "whisperFps": return "Whisper 目标帧率";
@@ -404,7 +406,7 @@ namespace NUCFix.Ui
                 case "write abandoned": return "写入超时已放弃";
                 case "not connected": return "控制服务未连接";
                 case "write timeout": return "写入超时";
-                case "benchmark mode is on": return "基准模式已开启，请先关闭";
+                case "benchmark mode is on": return "狂暴模式已开启，请先关闭";
                 case "whisper mode is on": return "NVIDIA Whisper Mode 已开启，请先关闭";
                 case "whisper mode is off": return "NVIDIA Whisper Mode 未开启";
                 case "passive cooling is on": return "被动散热已开启，请先关闭";

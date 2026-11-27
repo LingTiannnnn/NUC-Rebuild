@@ -475,7 +475,7 @@ namespace NUCFix.Ui
             }
             else if (_benchmarkOn)
             {
-                _status.Text = "基准模式已开启，无法调整高级设置";
+                _status.Text = "狂暴模式已开启，无法调整高级设置";
             }
             else if (pending > 0)
             {

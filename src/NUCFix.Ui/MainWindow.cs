@@ -507,13 +507,14 @@ namespace NUCFix.Ui
 
         internal const int OsdRetryCooldownMs = 10000;
 
-        // The renderer can exit on its own (Core restart, exhausted backoff) while the flag stays
-        // on, so the observed process is part of the reconciliation, not just the last click.
-        internal static string OsdSyncAction(bool known, bool enabled, bool processRunning, bool runKeyPresent,
-            bool syncedKnown, bool synced, long msSinceAttempt)
+        // The renderer also hosts the global hotkeys, so it stays resident while either flag is
+        // on. The renderer can exit on its own (Core restart, exhausted backoff) while the flag
+        // stays on, so the observed process is part of the reconciliation, not just the last click.
+        internal static string OsdSyncAction(bool known, bool enabled, bool hotkeyEnabled, bool processRunning,
+            bool runKeyPresent, bool syncedKnown, bool synced, long msSinceAttempt)
         {
             if (!known) return "";
-            if (enabled)
+            if (enabled || hotkeyEnabled)
             {
                 if (!syncedKnown || !synced) return "enable";
                 if (processRunning) return "";
@@ -521,6 +522,18 @@ namespace NUCFix.Ui
             }
             if (!processRunning && !runKeyPresent && syncedKnown && !synced) return "";
             return "disable";
+        }
+
+        // Hotkeys default on: a missing value means the user has not turned them off.
+        internal static bool ReadHotkeyFlag()
+        {
+            Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix");
+            if (key == null) return true;
+            using (key)
+            {
+                object flag = key.GetValue("HotkeyEnabled");
+                return !(flag is int) || (int)flag != 0;
+            }
         }
 
         // The flag can flip without a UI write (startup replay, or the vendor's own console), so
@@ -532,8 +545,10 @@ namespace NUCFix.Ui
             if (!known) return;
 
             bool enabled = UiState.GetBool(_snapshot, "keyOsd");
+            bool hotkey = ReadHotkeyFlag();
+            bool want = enabled || hotkey;
             long sinceAttempt = (long)(DateTime.UtcNow - _osdAttemptUtc).TotalMilliseconds;
-            string action = OsdSyncAction(known, enabled, _osdAutostart.ProcessRunning,
+            string action = OsdSyncAction(known, enabled, hotkey, _osdAutostart.ProcessRunning,
                 _osdAutostart.RunKeyPresent, _osdSyncedKnown, _osdSynced, sinceAttempt);
             if (action.Length == 0) return;
 
@@ -541,10 +556,10 @@ namespace NUCFix.Ui
             string error;
             bool ok = action == "enable" ? _osdAutostart.Enable(out error) : _osdAutostart.Disable(out error);
             _osdSyncedKnown = ok;
-            _osdSynced = enabled;
+            _osdSynced = want;
             if (!ok && error != _osdSyncError)
             {
-                AppendMessage(StatusLevel.Error, "屏显提示进程" + (enabled ? "启动" : "结束") + "失败：" + error);
+                AppendMessage(StatusLevel.Error, "屏显提示进程" + (want ? "启动" : "结束") + "失败：" + error);
             }
             _osdSyncError = ok ? "" : error;
         }
@@ -808,11 +823,13 @@ namespace NUCFix.Ui
 
         private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
         {
-            if (writes.Count == 0 && _settingsPage.StagedFullscreenPreference().Length > 0)
+            if (writes.Count == 0 && (_settingsPage.StagedFullscreenPreference().Length > 0
+                || _settingsPage.HasPendingHotkeys()))
             {
                 _settingsPage.ApplyFullscreenPreference();
+                _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, false, "");
-                AppendMessage(StatusLevel.Ok, "全屏吐司偏好已应用");
+                AppendMessage(StatusLevel.Ok, "本地偏好已应用");
                 Dump();
                 return;
             }
@@ -820,6 +837,7 @@ namespace NUCFix.Ui
             if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
             {
                 _settingsPage.ApplyFullscreenPreference();
+                _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();
@@ -1071,7 +1089,11 @@ namespace NUCFix.Ui
             if (_writePage != null)
             {
                 _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
-                if (_writePage == _settingsPage) _settingsPage.ApplyFullscreenPreference();
+                if (_writePage == _settingsPage)
+                {
+                    _settingsPage.ApplyFullscreenPreference();
+                    _settingsPage.ApplyHotkeyPreferences();
+                }
                 _writePage = null;
             }
 

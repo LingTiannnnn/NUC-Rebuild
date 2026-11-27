@@ -209,7 +209,7 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "部分失败 2/3",
                 "restore: a partial round reports failures");
             restoreWaiting["error"] = "benchmark mode is on";
-            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "部分失败 2/3 · 基准模式开启",
+            Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "部分失败 2/3 · 狂暴模式开启",
                 "restore: a partial round includes the last error");
             restoreWaiting["state"] = "none";
             Check(report, ref failures, UiState.RestoreText(restoreSnapshot) == "无需恢复",
@@ -271,6 +271,7 @@ namespace NUCFix.Ui
             OsdAutostartTest(report, ref failures);
             OsdDumpTest(report, ref failures);
             OsdSyncActionTest(report, ref failures);
+            HotkeySpecTest(report, ref failures);
             DisplayPageTest(report, ref failures);
             DisplayEffectStateTest(report, ref failures);
             DisplayNavigationTest(report, ref failures);
@@ -824,7 +825,7 @@ namespace NUCFix.Ui
 
             Check(report, ref failures, UiState.ItemText("profile") == "性能配置" &&
                 UiState.ItemText("profileConfig") == "性能配置" &&
-                UiState.ItemText("benchmarkMode") == "基准模式" &&
+                UiState.ItemText("benchmarkMode") == "狂暴模式" &&
                 UiState.ItemText("passiveCooling") == "被动散热" &&
                 UiState.ItemText("whisperMode") == "NVIDIA Whisper Mode" &&
                 UiState.ItemText("whisperFps") == "Whisper 目标帧率" &&
@@ -1049,7 +1050,7 @@ namespace NUCFix.Ui
             page.Show("performance", "性能", "性能配置", items, snapshot, features, true);
 
             Check(report, ref failures, page.CurrentGroup == "performance" && page.RowCount == 5 &&
-                page.RowLabel(0) == "基准模式" && page.RowLabel(1) == "性能配置" &&
+                page.RowLabel(0) == "狂暴模式" && page.RowLabel(1) == "性能配置" &&
                 page.RowLabel(2) == "被动散热" &&
                 page.RowLabel(3) == "NVIDIA Whisper Mode" &&
                 page.RowLabel(4) == "目标最低帧率",
@@ -1222,14 +1223,17 @@ namespace NUCFix.Ui
 
             SettingsPage page = new SettingsPage();
             page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 4 &&
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 7 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
                 page.RowLabel(2) == "屏显提示（OSD）" && page.RowLabel(3) == "全屏时显示吐司" &&
+                page.RowLabel(4) == "全局快捷键" && page.RowLabel(5) == "切档快捷键" &&
+                page.RowLabel(6) == "狂暴模式快捷键" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
-                page.RowState(3) == "ready" &&
+                page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
+                page.RowState(5) == "ready" && page.RowState(6) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
                 page.RowCurrent(2) == "当前：关",
-                "shortcuts: the enable-space key switch, locks, OSD and preference render live state");
+                "shortcuts: the enable-space key switch, locks, OSD and preferences render live state");
 
             Check(report, ref failures, page.SelectValue("keyWinLock", "true") &&
                 page.SelectValue("keyFnLock", "true") &&
@@ -1244,18 +1248,40 @@ namespace NUCFix.Ui
                 page.ApplyButton.IsEnabled,
                 "shortcuts: staged switches keep the fixed order and invert the Windows-key write");
 
-            Check(report, ref failures, page.SelectValue("osdFullscreen", "true") &&
-                page.StagedFullscreenPreference() == "true" &&
+            // Stage the opposite of the live value: staging something equal to live is cleared.
+            string fullscreenTarget = SettingsPage.ReadFullscreenFlag() ? "false" : "true";
+            Check(report, ref failures, page.SelectValue("osdFullscreen", fullscreenTarget) &&
+                page.StagedFullscreenPreference() == fullscreenTarget &&
                 page.PendingChanges().Count == 3 &&
                 page.ApplyButton.IsEnabled,
                 "shortcuts: the fullscreen preference stages locally without a Core write");
 
+            string hotkeyToggleTarget = MainWindow.ReadHotkeyFlag() ? "false" : "true";
+            string bindingTarget = SettingsPage.ReadHotkeyBinding("hotkeyProfileNext") == "Ctrl+Shift+Alt+J"
+                ? "Ctrl+Shift+Alt+H" : "Ctrl+Shift+Alt+J";
+            Check(report, ref failures, page.SelectValue("hotkeyEnabled", hotkeyToggleTarget) &&
+                page.SelectValue("hotkeyProfileNext", bindingTarget) &&
+                page.HasStagedHotkeys() &&
+                page.PendingChanges().Count == 3 &&
+                page.ApplyButton.IsEnabled,
+                "shortcuts: hotkey preferences stage locally without a Core write");
+            Check(report, ref failures, !page.SelectValue("hotkeyProfileNext", "K") &&
+                !page.SelectValue("hotkeyBenchmark", "Ctrl+K+L") &&
+                !page.SelectValue("profileNext", "false"),
+                "shortcuts: a bare key, two keys or a non-trigger command value is refused");
+            Check(report, ref failures, ControlSpec.CanonicalValue("profileNext", "true") == "true"
+                && ControlSpec.CanonicalValue("benchmarkToggle", "true") == "true"
+                && ControlSpec.CanonicalValue("profileNext", "false") == null,
+                "shortcuts: the hotkey command items canonicalize to a trigger for the write sequence");
+
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 4 &&
+            Check(report, ref failures, unreadPage.RowCount == 7 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "ready" &&
+                unreadPage.RowState(4) == "ready" && unreadPage.RowState(5) == "ready" &&
+                unreadPage.RowState(6) == "ready" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(2) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
                 !unreadPage.SelectValue("keyOsd", "true") &&
@@ -1265,9 +1291,11 @@ namespace NUCFix.Ui
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 4 &&
+            Check(report, ref failures, unsupported.RowCount == 7 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
                 unsupported.RowState(2) == "unsupported" && unsupported.RowState(3) == "ready" &&
+                unsupported.RowState(4) == "ready" && unsupported.RowState(5) == "ready" &&
+                unsupported.RowState(6) == "ready" &&
                 !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(2) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
                 !unsupported.SelectValue("keyOsd", "true") &&
@@ -1276,24 +1304,31 @@ namespace NUCFix.Ui
 
             SettingsPage disconnected = new SettingsPage();
             disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
-            Check(report, ref failures, disconnected.RowCount == 4 &&
+            Check(report, ref failures, disconnected.RowCount == 7 &&
                 disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
                 disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
+                disconnected.RowState(4) == "locked" && !disconnected.RowEnabled(4) &&
+                disconnected.RowState(5) == "locked" && !disconnected.RowEnabled(5) &&
+                disconnected.RowState(6) == "locked" && !disconnected.RowEnabled(6) &&
                 !disconnected.SelectValue("keyOsd", "true") &&
+                !disconnected.SelectValue("hotkeyProfileNext", "Ctrl+Shift+Alt+J") &&
                 disconnected.PendingChanges().Count == 0,
-                "shortcuts: a disconnect locks the OSD switch and the preference");
+                "shortcuts: a disconnect locks the OSD switch and the local preferences");
 
             try
             {
+                // The apply path writes the real hive, so the user's flag is restored below.
+                bool originalFullscreen = SettingsPage.ReadFullscreenFlag();
                 typeof(SettingsPage).GetMethod("Apply",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     .Invoke(page, null);
                 page.ApplyFullscreenPreference();
                 page.ApplyCompleted(0, 0, false, "");
-                Check(report, ref failures, SettingsPage.ReadFullscreenFlag() &&
-                    page.RowCurrent(3) == "当前：开" &&
+                Check(report, ref failures, SettingsPage.ReadFullscreenFlag() == (fullscreenTarget == "true") &&
+                    page.RowCurrent(3) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
                     page.StagedFullscreenPreference().Length == 0,
                     "shortcuts: applying writes the fullscreen preference and clears its staging");
+                SettingsPage.WriteFullscreenFlag(originalFullscreen);
             }
             finally
             {
@@ -1375,6 +1410,15 @@ namespace NUCFix.Ui
             MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
             window.OsdRuntime = runtime;
 
+            // Hotkeys default on and keep the renderer resident, so the off-path assertions need
+            // them explicitly off. The real preference is restored in finally.
+            object savedHotkey = null;
+            using (RegistryKey prefs = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+            {
+                savedHotkey = prefs.GetValue("HotkeyEnabled");
+                prefs.SetValue("HotkeyEnabled", 0, RegistryValueKind.DWord);
+            }
+
             try
             {
                 Dictionary<string, object> snapshot = Snapshot(true, true, "");
@@ -1392,8 +1436,8 @@ namespace NUCFix.Ui
                 CallWindow(window, "OpenTile", "shortcuts");
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
-                    UiState.GetInt(dump, "shortcutRowCount") == 4,
-                    "osd dump: the shortcuts page renders four rows");
+                    UiState.GetInt(dump, "shortcutRowCount") == 7,
+                    "osd dump: the shortcuts page renders seven rows");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&
@@ -1432,9 +1476,26 @@ namespace NUCFix.Ui
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent"),
                     "osd dump: an unread flag never creates a run value");
+
+                using (RegistryKey prefs = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    prefs.SetValue("HotkeyEnabled", 1, RegistryValueKind.DWord);
+                }
+                snapshot["keyOsdKnown"] = true;
+                snapshot["keyOsd"] = false;
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
+                    UiState.GetBool(dump, "osdRunKeyPresent"),
+                    "osd dump: hotkeys keep the run value while toasts are off");
             }
             finally
             {
+                using (RegistryKey prefs = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    if (savedHotkey == null) prefs.DeleteValue("HotkeyEnabled", false);
+                    else prefs.SetValue("HotkeyEnabled", savedHotkey);
+                }
                 string error;
                 runtime.Disable(out error);
                 try { Registry.CurrentUser.DeleteSubKeyTree(runPath, false); } catch { }
@@ -1484,31 +1545,85 @@ namespace NUCFix.Ui
                 "osd sync: the relaunch cooldown is 10 seconds");
 
             Check(report, ref failures,
-                MainWindow.OsdSyncAction(false, true, false, false, false, false, 999999) == "" &&
-                MainWindow.OsdSyncAction(false, false, true, true, true, true, 999999) == "",
+                MainWindow.OsdSyncAction(false, true, false, false, false, false, false, 999999) == "" &&
+                MainWindow.OsdSyncAction(false, false, false, true, true, true, true, 999999) == "",
                 "osd sync: an unknown flag never touches the Run value or the process");
 
             Check(report, ref failures,
-                MainWindow.OsdSyncAction(true, true, false, false, false, false, 0) == "enable" &&
-                MainWindow.OsdSyncAction(true, true, true, true, true, false, 0) == "enable",
+                MainWindow.OsdSyncAction(true, true, false, false, false, false, false, 0) == "enable" &&
+                MainWindow.OsdSyncAction(true, true, false, true, true, true, false, 0) == "enable",
                 "osd sync: a flag that just turned on launches at once");
 
             Check(report, ref failures,
-                MainWindow.OsdSyncAction(true, true, true, true, true, true, 999999) == "",
+                MainWindow.OsdSyncAction(true, true, false, true, true, true, true, 999999) == "",
                 "osd sync: a settled on flag with a live process does nothing");
 
             Check(report, ref failures,
-                MainWindow.OsdSyncAction(true, true, false, true, true, true, 0) == "" &&
-                MainWindow.OsdSyncAction(true, true, false, true, true, true, 9999) == "" &&
-                MainWindow.OsdSyncAction(true, true, false, true, true, true, 10000) == "enable",
+                MainWindow.OsdSyncAction(true, true, false, false, true, true, true, 0) == "" &&
+                MainWindow.OsdSyncAction(true, true, false, false, true, true, true, 9999) == "" &&
+                MainWindow.OsdSyncAction(true, true, false, false, true, true, true, 10000) == "enable",
                 "osd sync: a renderer that exited on its own is relaunched only after the cooldown");
 
             Check(report, ref failures,
-                MainWindow.OsdSyncAction(true, false, false, false, true, false, 0) == "" &&
-                MainWindow.OsdSyncAction(true, false, true, false, true, false, 0) == "disable" &&
-                MainWindow.OsdSyncAction(true, false, false, true, true, false, 0) == "disable" &&
-                MainWindow.OsdSyncAction(true, false, false, false, true, true, 0) == "disable",
+                MainWindow.OsdSyncAction(true, false, false, false, false, true, false, 0) == "" &&
+                MainWindow.OsdSyncAction(true, false, false, true, false, true, false, 0) == "disable" &&
+                MainWindow.OsdSyncAction(true, false, false, false, true, true, false, 0) == "disable" &&
+                MainWindow.OsdSyncAction(true, false, false, false, false, true, true, 0) == "disable",
                 "osd sync: turning off cleans a leftover process or Run value, and is otherwise idle");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, false, true, false, false, false, false, 0) == "enable" &&
+                MainWindow.OsdSyncAction(true, false, true, true, true, true, true, 999999) == "",
+                "osd sync: hotkeys keep the renderer resident while toasts are off");
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, false, true, false, true, true, true, 9999) == "" &&
+                MainWindow.OsdSyncAction(true, false, true, false, true, true, true, 10000) == "enable",
+                "osd sync: the hotkey-only residency uses the same relaunch cooldown");
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, false, false, true, true, true, true, 0) == "disable",
+                "osd sync: both flags off still cleans up");
+        }
+
+        private static void HotkeySpecTest(StringBuilder report, ref int failures)
+        {
+            uint modifiers, key;
+            Check(report, ref failures,
+                HotkeySpec.TryParse("Ctrl+Shift+Alt+K", out modifiers, out key) && key == 'K'
+                && HotkeySpec.Format(modifiers, key) == "Ctrl+Shift+Alt+K",
+                "hotkey: the default binding round-trips through parse and format");
+            Check(report, ref failures,
+                HotkeySpec.Normalize("alt+ctrl+shift+k") == "Ctrl+Shift+Alt+K",
+                "hotkey: modifier order and case normalize to one canonical text");
+            Check(report, ref failures,
+                HotkeySpec.Normalize("Ctrl+F5") == "Ctrl+F5" && HotkeySpec.Normalize("Ctrl+Space") == "Ctrl+Space",
+                "hotkey: function and named keys round-trip");
+            Check(report, ref failures,
+                HotkeySpec.Normalize("K") == null && HotkeySpec.Normalize("Ctrl+K+L") == null
+                && HotkeySpec.Normalize("Ctrl+") == null && HotkeySpec.Normalize("Ctrl+F25") == null
+                && HotkeySpec.Normalize("") == null && HotkeySpec.Normalize(null) == null,
+                "hotkey: a bare key, two keys or an unknown key is refused");
+
+            Check(report, ref failures,
+                HotkeySpec.ConflictsInternal("Ctrl+Shift+Alt+K", "ctrl+shift+alt+k")
+                && !HotkeySpec.ConflictsInternal("Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+L"),
+                "hotkey: internal conflict compares canonical text");
+            Check(report, ref failures,
+                HotkeySpec.IsReserved(HotkeySpec.ModWin, 'L')
+                && HotkeySpec.IsReserved(HotkeySpec.ModAlt, 0x09)
+                && !HotkeySpec.IsReserved(HotkeySpec.ModControl | HotkeySpec.ModShift | HotkeySpec.ModAlt, 'K'),
+                "hotkey: shell-owned combos are flagged before probing");
+
+            Check(report, ref failures,
+                HotkeySpec.ClassifyConflict(true, "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+L", true) == "none"
+                && HotkeySpec.ClassifyConflict(false, "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+L", true) == "self"
+                && HotkeySpec.ClassifyConflict(false, "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+J", "Ctrl+Shift+Alt+L", true) == "external"
+                && HotkeySpec.ClassifyConflict(false, "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+L", false) == "external"
+                && HotkeySpec.ClassifyConflict(false, "nonsense", "Ctrl+Shift+Alt+K", "Ctrl+Shift+Alt+L", true) == "invalid",
+                "hotkey: a failed registration is self only when our own renderer holds it");
+            Check(report, ref failures,
+                HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out modifiers, out key)
+                && HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out modifiers, out key),
+                "hotkey: both shipped defaults parse");
         }
 
         private static void DisplayPageTest(StringBuilder report, ref int failures)
