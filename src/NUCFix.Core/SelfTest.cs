@@ -221,7 +221,36 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 27, "catalog: twenty-seven control items");
+            Check(PerformanceControls.KnownItems.Length == 29, "catalog: twenty-nine control items");
+
+            string commandCanonical;
+            string commandError;
+            Check(PerformanceControls.TryCanonicalize("profileNext", true, out commandCanonical, out commandError)
+                && commandCanonical == "true"
+                && PerformanceControls.TryCanonicalize("benchmarkToggle", "true", out commandCanonical, out commandError)
+                && commandCanonical == "true",
+                "command: both hotkey items accept a trigger value");
+            Check(!PerformanceControls.TryCanonicalize("profileNext", "false", out commandCanonical, out commandError)
+                && !PerformanceControls.TryCanonicalize("profileNext", "yes", out commandCanonical, out commandError)
+                && !PerformanceControls.TryCanonicalize("benchmarkToggle", 1, out commandCanonical, out commandError),
+                "command: a non-trigger value is refused");
+            Check(PerformanceControls.IsCommandItem("profileNext")
+                && PerformanceControls.IsCommandItem("benchmarkToggle")
+                && !PerformanceControls.IsCommandItem("profile"),
+                "command: only the two hotkey items are commands");
+            string commandKey;
+            Check(!ReplayItems.TryKeyFor("profileNext", "true", out commandKey)
+                && !ReplayItems.TryKeyFor("benchmarkToggle", "true", out commandKey),
+                "command: hotkey commands are transient and never enter the state file or replay");
+            Check(OsdPipeServer.ParseIntent("{\"event\":\"intent\",\"item\":\"profileNext\"}") == "profileNext"
+                && OsdPipeServer.ParseIntent("{\"event\":\"intent\",\"item\":\"benchmarkToggle\"}") == "benchmarkToggle",
+                "osd intent: both hotkey commands parse off the renderer pipe");
+            Check(OsdPipeServer.ParseIntent("{\"event\":\"intent\",\"item\":\"profile\"}") == null
+                && OsdPipeServer.ParseIntent("{\"event\":\"osd\",\"item\":\"profileNext\"}") == null
+                && OsdPipeServer.ParseIntent("not json") == null
+                && OsdPipeServer.ParseIntent("") == null
+                && OsdPipeServer.ParseIntent(null) == null,
+                "osd intent: a non-intent frame or an unknown item is refused");
             Check(PerformanceControls.IsKnownItem("vendorConsole") && PerformanceControls.IsBoolItem("vendorConsole"),
                 "catalog: vendorConsole is a known bool item");
             string consoleCanonical;
@@ -1357,6 +1386,55 @@ namespace NUCFix.Core
                 && !(bool)known["passiveCoolingKnown"]
                 && !(bool)known["auroraEnabledKnown"],
                 "snapshot: SetBenchmark confirms only benchmark mode");
+
+            StateCache toastCache = new StateCache();
+            toastCache.SetProfile(ProfileIndex.Balanced);
+            toastCache.SetBenchmark(true);
+            Dictionary<string, object> onFrame = toastCache.OsdFrame();
+            long onSeq = Convert.ToInt64(onFrame["seq"]);
+            Check((string)onFrame["type"] == "BenchmarkMode"
+                && Convert.ToInt32(onFrame["status"]) == 1
+                && (string)onFrame["origin"] == "core",
+                "osd toast: benchmark on synthesizes a core BenchmarkMode frame");
+            Check((string)toastCache.Build()["benchmarkPrevProfile"] == "Balanced",
+                "osd toast: benchmark on remembers the overridden profile");
+            toastCache.SetBenchmark(true);
+            Check(Convert.ToInt64(toastCache.OsdFrame()["seq"]) == onSeq,
+                "osd toast: a repeated benchmark value does not re-toast");
+            toastCache.SetBenchmark(false);
+            Dictionary<string, object> offFrame = toastCache.OsdFrame();
+            Check((string)offFrame["type"] == "PerformanceMode"
+                && Convert.ToInt32(offFrame["status"]) == 2,
+                "osd toast: benchmark off replays the remembered profile");
+
+            toastCache.SetProfile(ProfileIndex.Performance);
+            toastCache.SetBenchmark(true);
+            toastCache.SuppressNextBenchmarkOffToast();
+            long suppressedSeq = Convert.ToInt64(toastCache.OsdFrame()["seq"]);
+            toastCache.SetBenchmark(false);
+            Check(Convert.ToInt64(toastCache.OsdFrame()["seq"]) == suppressedSeq,
+                "osd toast: the auto-exit path suppresses the duplicate off toast");
+
+            StateCache unknownCache = new StateCache();
+            unknownCache.SetBenchmark(true);
+            unknownCache.SetBenchmark(false);
+            Dictionary<string, object> unknownFrame = unknownCache.OsdFrame();
+            Check((string)unknownFrame["type"] == "BenchmarkMode"
+                && Convert.ToInt32(unknownFrame["status"]) == 0,
+                "osd toast: an unknown previous profile degrades to a benchmark-off wording");
+
+            StateCache whisperCache = new StateCache();
+            whisperCache.SetProfile(ProfileIndex.BatterySaver);
+            whisperCache.SetWhisperType(WhisperModeType.Quiet);
+            Check((string)whisperCache.Build()["whisperPreProfile"] == "BatterySaver",
+                "osd toast: whisper on remembers the profile it overrode");
+            whisperCache.SetWhisperType(WhisperModeType.Off);
+            Check((string)whisperCache.Build()["whisperPreProfile"] == "Unknown",
+                "osd toast: whisper off consumes the remembered profile");
+
+            toastCache.SetOsdEvent(OsdType.FnLock, 0);
+            Check((string)toastCache.OsdFrame()["origin"] == "vendor",
+                "osd toast: a vendor code keeps the vendor origin");
 
             StateCache stateCache = new StateCache();
             PerformanceState state = new PerformanceState();

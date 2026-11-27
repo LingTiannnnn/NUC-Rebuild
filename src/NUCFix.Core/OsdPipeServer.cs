@@ -10,11 +10,11 @@ using System.Web.Script.Serialization;
 
 namespace NUCFix.Core
 {
-    // Push-only side channel for the OSD renderer. The main pipe is single-client and owned by
-    // the console UI, so the renderer cannot share it; and Core is the only WCF client, so the
-    // renderer must not connect to the vendor service itself. Frames go out the moment a code
-    // arrives instead of waiting for the next watch cycle, which would delay key feedback by up
-    // to a second.
+    // Side channel for the OSD renderer: frames out, hotkey intents in. The main pipe is
+    // single-client and owned by the console UI, so the renderer cannot share it; and Core is the
+    // only WCF client, so the renderer must not connect to the vendor service itself. Frames go
+    // out the moment a code arrives instead of waiting for the next watch cycle, which would
+    // delay key feedback by up to a second.
     internal sealed class OsdPipeServer
     {
         private const int AcceptRetryMs = 500;
@@ -99,7 +99,7 @@ namespace NUCFix.Core
                 PipeAccessRights.FullControl, AccessControlType.Allow));
 
             return new NamedPipeServerStream(
-                _name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
+                _name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
                 4096, 4096, security);
         }
 
@@ -144,6 +144,11 @@ namespace NUCFix.Core
                     server = null;
                     continue;
                 }
+
+                Thread reader = new Thread(delegate() { ReadIntents(server); });
+                reader.IsBackground = true;
+                reader.Name = "nucfix-osd-intents";
+                reader.Start();
 
                 PushLoop(server);
                 Interlocked.Exchange(ref _activeClient, 0);
@@ -202,6 +207,57 @@ namespace NUCFix.Core
             catch
             {
                 return false;
+            }
+        }
+
+        // Hotkey intents come back over the same session. The main pipe stays single-client and
+        // owned by the console UI, so the renderer's commands cannot use it; they arrive here and
+        // are handed to Engine's normal write entry, keeping the single-writer queue intact.
+        public Action<string> Intent;
+
+        private void ReadIntents(NamedPipeServerStream server)
+        {
+            try
+            {
+                using (StreamReader reader = new StreamReader(server, Encoding.UTF8, false, 4096, true))
+                {
+                    while (_running && server.IsConnected)
+                    {
+                        string line = reader.ReadLine();
+                        if (line == null) return;
+                        string item = ParseIntent(line);
+                        if (item == null) continue;
+                        Action<string> handler = Intent;
+                        if (handler != null) handler(item);
+                    }
+                }
+            }
+            catch
+            {
+                // A closed or faulted session ends the reader; PushLoop notices IsConnected and
+                // releases the slot, so there is nothing to clean up here.
+            }
+        }
+
+        internal static string ParseIntent(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return null;
+            try
+            {
+                Dictionary<string, object> map =
+                    new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line);
+                if (map == null) return null;
+                object kind;
+                if (!map.TryGetValue("event", out kind) || !(kind is string) || (string)kind != "intent")
+                    return null;
+                object raw;
+                if (!map.TryGetValue("item", out raw)) return null;
+                string item = raw as string;
+                return item == "profileNext" || item == "benchmarkToggle" ? item : null;
+            }
+            catch
+            {
+                return null;
             }
         }
 

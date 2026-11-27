@@ -44,8 +44,29 @@ namespace NUCFix.Core
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
             "keyboardIdleTimerAc", "keyboardIdleTimerDc",
             "lightbarColorAc", "lightbarColorDc", "lightbarBreathing",
-            "lightbarIdleTimerAc", "lightbarIdleTimerDc"
+            "lightbarIdleTimerAc", "lightbarIdleTimerDc",
+            "profileNext", "benchmarkToggle"
         };
+
+        // Hotkey commands carry no target value: the target is computed from live state at apply
+        // time. Writes are serialized on the single worker thread, so the computed target can be
+        // handed to the readback comparison without a lock.
+        private static string _commandTarget = "";
+
+        // Diagnostic for the hotkey path: the decision Apply made, logged with the write result.
+        public static string LastCommandNote = "";
+
+        public static bool IsCommandItem(string item)
+        {
+            return item == "profileNext" || item == "benchmarkToggle";
+        }
+
+        private static ProfileIndex NextProfile(ProfileIndex current)
+        {
+            if (current == ProfileIndex.Performance) return ProfileIndex.Balanced;
+            if (current == ProfileIndex.Balanced) return ProfileIndex.BatterySaver;
+            return ProfileIndex.Performance;
+        }
 
         // Display mode types are matched by enum name in both directions so the pipe payload
         // stays readable and never depends on the vendor's numeric indices.
@@ -63,6 +84,23 @@ namespace NUCFix.Core
             {
                 error = "unknown item: " + ShortValue(item);
                 return false;
+            }
+
+            if (IsCommandItem(item))
+            {
+                bool trigger;
+                if (raw is bool) trigger = (bool)raw;
+                else
+                {
+                    string text = raw as string;
+                    if (text == null || !bool.TryParse(text, out trigger) || !trigger)
+                    {
+                        error = "invalid value: " + ShortValue(raw);
+                        return false;
+                    }
+                }
+                canonical = "true";
+                return true;
             }
 
             if (IsBoolItem(item))
@@ -276,6 +314,7 @@ namespace NUCFix.Core
         public static bool MatchesReadback(string item, string requested, string observed)
         {
             if (requested == null || observed == null) return false;
+            if (IsCommandItem(item)) return observed == _commandTarget;
             if (item == "keyboardColor")
             {
                 if (observed == requested) return true;
@@ -340,6 +379,20 @@ namespace NUCFix.Core
                 return client.ReadBatteryMode() == BatteryMode.Custom ? "" : "battery mode is not custom";
             }
 
+            // profileNext exits benchmark itself, mirroring the vendor performance key.
+            if (item == "profileNext") return "";
+
+            if (item == "benchmarkToggle")
+            {
+                PerformanceState toggle = client.ReadPerformanceState();
+                if (!toggle.BenchmarkMode)
+                {
+                    if (toggle.PassiveCooling) return "passive cooling is on";
+                    if (client.ReadWhisperMode() != WhisperModeType.Off) return "whisper mode is on";
+                }
+                return "";
+            }
+
             if (item == "benchmarkMode")
             {
                 if (canonical == "true")
@@ -365,6 +418,45 @@ namespace NUCFix.Core
 
         public static void Apply(UniwillClient client, string item, string canonical)
         {
+            if (item == "profileNext")
+            {
+                PerformanceState state = client.ReadPerformanceState();
+                if (state.BenchmarkMode) client.ApplyBenchmark(false);
+                WhisperModeType whisper = client.ReadWhisperMode();
+                if (whisper != WhisperModeType.Off)
+                {
+                    // The vendor key releases the override through an internal two-parameter
+                    // overload that this contract does not expose; here we can only set the
+                    // reported type back to Off. The retained profile is then re-applied so the
+                    // hardware has a definite setting either way.
+                    client.SetWhisperMode(WhisperModeType.Off);
+                    _commandTarget = state.SelectedProfileIndex.ToString();
+                    LastCommandNote = "benchmark=" + state.BenchmarkMode + " whisper=" + whisper
+                        + " released retained=" + state.SelectedProfileIndex;
+                    client.ApplyProfile(state.SelectedProfileIndex);
+                    // The vendor fires no WhisperModeTypeNotification for a WCF write, so the
+                    // cache would keep showing the old type until the next unrelated read. This
+                    // read pushes the released state into the cache (UniwillClient.ReadWhisperMode
+                    // writes it through), so the console row follows the first press.
+                    client.ReadWhisperMode();
+                    return;
+                }
+                ProfileIndex target = NextProfile(state.SelectedProfileIndex);
+                LastCommandNote = "benchmark=" + state.BenchmarkMode + " whisper=" + whisper
+                    + " retained=" + state.SelectedProfileIndex + " target=" + target;
+                _commandTarget = target.ToString();
+                client.ApplyProfile(target);
+                return;
+            }
+
+            if (item == "benchmarkToggle")
+            {
+                bool on = !client.ReadPerformanceState().BenchmarkMode;
+                _commandTarget = on ? "true" : "false";
+                client.ApplyBenchmark(on);
+                return;
+            }
+
             if (item == "profile")
             {
                 client.ApplyProfile(ParseProfile(canonical));
@@ -543,6 +635,9 @@ namespace NUCFix.Core
 
         public static string Read(UniwillClient client, string item, string canonical)
         {
+            if (item == "profileNext") return client.ReadPerformanceState().SelectedProfileIndex.ToString();
+            if (item == "benchmarkToggle") return client.ReadPerformanceState().BenchmarkMode ? "true" : "false";
+
             if (item == "profile" || item == "benchmarkMode" || item == "passiveCooling")
             {
                 PerformanceState state = client.ReadPerformanceState();

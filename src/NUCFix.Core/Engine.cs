@@ -117,6 +117,7 @@ namespace NUCFix.Core
             _pipe = pipe;
 
             OsdPipeServer osdPipe = new OsdPipeServer(_osdPipeName, _cache, _log);
+            osdPipe.Intent = delegate(string item) { Set(item, true, 5000); };
             string osdError;
             if (osdPipe.Start(out osdError))
             {
@@ -338,11 +339,22 @@ namespace NUCFix.Core
                     write.Error = ex.GetType().Name;
                 }
 
+                long seqBeforeWrite = Convert.ToInt64(_cache.OsdFrame()["seq"]);
                 ApplyWriteOutcome(_cache, write);
+                if (write.Confirmed && (item == "benchmarkMode" || item == "benchmarkToggle"))
+                {
+                    // SetBenchmark only fires on a change, so a cache that already held the value
+                    // would drop the toast. Nothing was pushed during this write in that case.
+                    if (Convert.ToInt64(_cache.OsdFrame()["seq"]) == seqBeforeWrite)
+                        _cache.ForceBenchmarkToast(write.Observed == "true");
+                }
                 if (write.Confirmed) PersistConfirmed(item, canonical);
                 _log.Write("set item=" + item + " requested=" + canonical
                     + " observed=" + write.Observed + " confirmed=" + write.Confirmed
-                    + " elapsed=" + write.ElapsedMs + "ms error=" + (write.Error ?? ""));
+                    + " elapsed=" + write.ElapsedMs + "ms error=" + (write.Error ?? "")
+                    + (item == "profileNext" ? " note=" + PerformanceControls.LastCommandNote : "")
+                    + (item == "benchmarkMode" || item == "benchmarkToggle"
+                        ? " osdSeq=" + Convert.ToInt64(_cache.OsdFrame()["seq"]) : ""));
                 write.Snapshot = _cache.Build();
                 return write;
             });
@@ -375,6 +387,17 @@ namespace NUCFix.Core
         internal static void ApplyWriteOutcome(StateCache cache, WriteResult result)
         {
             cache.RecordWrite(result.Item, result.Requested, result.Observed, result.Confirmed, result.Error);
+            // The vendor does not report a benchmark change or a hotkey-driven profile change
+            // through OsdNotification, so a confirmed write synthesizes the toast. SetBenchmark
+            // and the profile note only fire on a change, so a callback that does arrive cannot
+            // produce a second toast.
+            if (result.Confirmed)
+            {
+                if (result.Item == "benchmarkMode" || result.Item == "benchmarkToggle")
+                    cache.SetBenchmark(result.Observed == "true");
+                else if (result.Item == "profileNext")
+                    cache.NoteProfile((result.Observed));
+            }
         }
 
         internal static Exception UnwrapAggregate(Exception error)
@@ -509,6 +532,7 @@ namespace NUCFix.Core
             if (client == null) return;
             if (ShouldExitBenchmark(type, _cache.BenchmarkEnabled))
             {
+                _cache.SuppressNextBenchmarkOffToast();
                 WriteResult write = WriteRunner.Run("benchmarkMode", "false",
                     delegate { PerformanceControls.Apply(client, "benchmarkMode", "false"); },
                     delegate { return PerformanceControls.Read(client, "benchmarkMode", "false"); },

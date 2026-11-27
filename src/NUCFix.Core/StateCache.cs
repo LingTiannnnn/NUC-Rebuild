@@ -24,6 +24,10 @@ namespace NUCFix.Core
         private int _featureCount = -1;
         private string _profile = "Unknown";
         private bool _benchmark;
+        private string _osdOrigin = "vendor";
+        private string _benchmarkPrevProfile = "Unknown";
+        private string _whisperPreProfile = "Unknown";
+        private bool _suppressBenchmarkOffToast;
         private bool _benchmarkModeKnown;
         private bool _passiveCooling;
         private bool _passiveCoolingKnown;
@@ -220,12 +224,64 @@ namespace NUCFix.Core
 
         public void SetBenchmark(bool on)
         {
+            bool changed;
+            bool suppressed = false;
+            string previous = "Unknown";
             lock (_gate)
             {
+                changed = !_benchmarkModeKnown || _benchmark != on;
+                if (changed && on) _benchmarkPrevProfile = _profile;
+                if (changed && !on)
+                {
+                    previous = _benchmarkPrevProfile;
+                    suppressed = _suppressBenchmarkOffToast;
+                    _suppressBenchmarkOffToast = false;
+                }
                 _benchmark = on;
                 _benchmarkModeKnown = true;
                 MarkRead();
             }
+            if (!changed) return;
+            if (on)
+            {
+                SetOsd("BenchmarkMode", 1, "core");
+                return;
+            }
+            if (suppressed) return;
+            int index = ProfileIndexOf(previous);
+            if (index > 0) SetOsd("PerformanceMode", index, "core");
+            else SetOsd("BenchmarkMode", 0, "core");
+        }
+
+        private static int ProfileIndexOf(string profile)
+        {
+            if (profile == "Performance") return 1;
+            if (profile == "Balanced") return 2;
+            if (profile == "BatterySaver") return 3;
+            return 0;
+        }
+
+        // A confirmed benchmark write must always toast, even when the cache already held the same
+            // value (a stale cache or an early callback would otherwise swallow it). The caller
+            // compares the sequence around the write, so this cannot duplicate a callback toast.
+            public void ForceBenchmarkToast(bool on)
+            {
+                if (on)
+                {
+                    SetOsd("BenchmarkMode", 1, "core");
+                    return;
+                }
+                int index = ProfileIndexOf(_benchmarkPrevProfile);
+                if (index > 0) SetOsd("PerformanceMode", index, "core");
+                else SetOsd("BenchmarkMode", 0, "core");
+            }
+
+        // A hotkey-driven profile change reaches Core only as a write result, so the toast is
+        // synthesized here from the observed profile name.
+        public void NoteProfile(string profile)
+        {
+            int index = ProfileIndexOf(profile);
+            if (index > 0) SetOsd("PerformanceMode", index, "core");
         }
 
         public void SetBattery(int charge, BatteryMode mode)
@@ -251,6 +307,7 @@ namespace NUCFix.Core
         {
             lock (_gate)
             {
+                NoteWhisperTransition(type);
                 _whisperMode = type.ToString();
                 _whisperFps = fps;
                 MarkRead();
@@ -261,9 +318,22 @@ namespace NUCFix.Core
         {
             lock (_gate)
             {
+                NoteWhisperTransition(type);
                 _whisperMode = type.ToString();
                 MarkRead();
             }
+        }
+
+        // Whisper overrides the profile, and the vendor key releases the override back to the
+        // retained index rather than advancing. Remember the index the override took effect on.
+        private void NoteWhisperTransition(WhisperModeType type)
+        {
+            // A fresh Core reads "Unknown" first; if Whisper is already on at that point the
+            // profile read alongside it is still the retained index, so capture it too.
+            bool wasOff = _whisperMode == "Off" || _whisperMode == "Unknown";
+            bool isOff = type == WhisperModeType.Off;
+            if (wasOff && !isOff) _whisperPreProfile = _profile;
+            else if (!wasOff && isOff) _whisperPreProfile = "Unknown";
         }
 
         public void SetWhisperFps(int fps)
@@ -350,16 +420,35 @@ namespace NUCFix.Core
         // miss events that arrive and expire between two frames.
         public void SetOsdEvent(OsdType type, int status)
         {
+            SetOsd(type.ToString(), status, "vendor");
+        }
+
+        // Benchmark and hotkey-driven profile changes have no vendor OsdNotification: benchmark
+        // uses a separate EC code. Core synthesizes those frames on the same sequence axis so the
+        // renderer keeps one ordering, and tags the origin so a vendor code can suppress a duplicate.
+        public void SetOsd(string type, int status, string origin)
+        {
             lock (_gate)
             {
                 _osdSeq++;
-                _osdType = type.ToString();
+                _osdType = type;
                 _osdStatus = status;
+                _osdOrigin = origin;
                 _osdAtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 MarkRead();
             }
             Action handler = OsdChanged;
             if (handler != null) handler();
+        }
+
+        // The vendor performance key already toasts the mode it landed on, so the benchmark-off
+        // frame that Core's auto-exit produces would be a second toast for the same press.
+        public void SuppressNextBenchmarkOffToast()
+        {
+            lock (_gate)
+            {
+                _suppressBenchmarkOffToast = true;
+            }
         }
 
         public void OsdCursor(out string type, out long seq)
@@ -396,6 +485,7 @@ namespace NUCFix.Core
                 // A fresh Core has not read the flag yet: without this the renderer would read
                 // "unknown" as "off" and exit before the first refresh lands.
                 frame["known"] = _keyOsdKnown;
+                frame["origin"] = _osdOrigin;
                 return frame;
             }
         }
@@ -690,6 +780,7 @@ namespace NUCFix.Core
                 snap["catalog"] = CapabilityCatalog.Build();
                 snap["profile"] = _profile;
                 snap["benchmarkMode"] = _benchmark;
+                snap["benchmarkPrevProfile"] = _benchmarkPrevProfile;
                 snap["benchmarkModeKnown"] = _benchmarkModeKnown;
                 snap["passiveCooling"] = _passiveCooling;
                 snap["passiveCoolingKnown"] = _passiveCoolingKnown;
@@ -741,6 +832,7 @@ namespace NUCFix.Core
                 snap["batteryCharge"] = _batteryCharge;
                 snap["batteryMode"] = _batteryMode;
                 snap["whisperMode"] = _whisperMode;
+                snap["whisperPreProfile"] = _whisperPreProfile;
                 snap["whisperFps"] = _whisperFps;
                 snap["profiles"] = CopyProfiles(_profiles);
                 snap["auroraEnabled"] = _auroraEnabled;
