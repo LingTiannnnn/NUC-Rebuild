@@ -56,7 +56,9 @@ namespace NUCFix.Core
             {
                 if (_console)
                 {
-                    Console.WriteLine(line);
+                    // A truncated stdout pipe must not take the caller down with it.
+                    try { Console.WriteLine(line); }
+                    catch { }
                 }
                 if (_path != null)
                 {

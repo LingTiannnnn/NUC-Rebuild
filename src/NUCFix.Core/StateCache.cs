@@ -393,6 +393,9 @@ namespace NUCFix.Core
                 frame["status"] = _osdStatus;
                 frame["atUtc"] = _osdAtUtc;
                 frame["enabled"] = _keyOsdKnown && _keyOsd;
+                // A fresh Core has not read the flag yet: without this the renderer would read
+                // "unknown" as "off" and exit before the first refresh lands.
+                frame["known"] = _keyOsdKnown;
                 return frame;
             }
         }

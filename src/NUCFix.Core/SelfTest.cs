@@ -48,9 +48,11 @@ namespace NUCFix.Core
             LightbarStateCache();
             OsdEventCache();
             OsdPushPipe();
+            SessionWatchdog();
             ConsoleComponentKnowledge();
             PerformanceProfileRefresh();
             EngineLifecycle();
+            WorkerGuard();
 
             Console.WriteLine(_failures == 0 ? "selftest: PASS" : "selftest: FAIL (" + _failures + ")");
             return _failures == 0 ? 0 : 1;
@@ -161,10 +163,12 @@ namespace NUCFix.Core
             Check(ConsoleComponent.EnabledName == "UniwillConsole.exe" &&
                 ConsoleComponent.BlockedName == "1UniwillConsole.bak",
                 "console: the managed rename pair names are fixed");
-            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath),
-                "console: the baseline blocked path is a rename pair");
-            Check(!ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath),
-                "console: the enabled name is not the manifest entry");
+            Check(ConsoleComponent.IsRenamePair(ConsoleComponent.BlockedPath) &&
+                ConsoleComponent.IsRenamePair(ConsoleComponent.EnabledPath),
+                "console: both pair names are recognized, whichever one T0 captured");
+            Check(ConsoleComponent.CounterpartPath(ConsoleComponent.BlockedPath) == ConsoleComponent.EnabledPath &&
+                ConsoleComponent.CounterpartPath(ConsoleComponent.EnabledPath) == ConsoleComponent.BlockedPath,
+                "console: the counterpart resolves in both directions");
             Check(!ConsoleComponent.IsRenamePair(
                 System.IO.Path.Combine(ConsoleComponent.InstallDirectory, "other.bak")),
                 "console: an unrelated .bak in the same directory is not a pair");
@@ -1741,8 +1745,16 @@ namespace NUCFix.Core
                 Dictionary<string, object> first = ReadOsdFrame(client);
                 Check(first != null && (string)first["event"] == "osd"
                     && Convert.ToInt64(first["seq"], CultureInfo.InvariantCulture) == 0
-                    && !(bool)first["enabled"],
+                    && !(bool)first["enabled"] && !(bool)first["known"],
                     "osd pipe: a connecting renderer gets the current state at once");
+
+                // known can settle while enabled stays false; without that frame the renderer
+                // would sit on "unknown" forever.
+                cache.SetOsdEnabled(false);
+                Dictionary<string, object> settled = ReadOsdFrame(client);
+                Check(settled != null && (bool)settled["known"] && !(bool)settled["enabled"]
+                    && Convert.ToInt64(settled["seq"], CultureInfo.InvariantCulture) == 0,
+                    "osd pipe: a known flip is pushed even when enabled stays false");
 
                 bool refused = false;
                 try
@@ -1789,6 +1801,54 @@ namespace NUCFix.Core
                 }
             }
             Check(rebound, "osd pipe: stop releases the name");
+        }
+
+        private static void SessionWatchdog()
+        {
+            Check(!PipeServer.ShouldForceClose(0, 0, false)
+                && !PipeServer.ShouldForceClose(2999, 60000, true),
+                "watchdog: a healthy slow reader keeps its session");
+            Check(PipeServer.ShouldForceClose(3000, 0, true)
+                && PipeServer.ShouldForceClose(25000, 0, true),
+                "watchdog: a frame write stuck past the budget ends the session");
+            Check(!PipeServer.ShouldForceClose(0, 9999, false)
+                && PipeServer.ShouldForceClose(0, 10000, false),
+                "watchdog: a silent client is ended once the handshake budget runs out");
+            Check(!PipeServer.ShouldForceClose(0, 600000, true),
+                "watchdog: an idle but talking client is never ended by the handshake rule");
+        }
+
+        // The top-level guard must keep the loop iterating without swallowing a business failure.
+        private static void WorkerGuard()
+        {
+            string pipe = "NUCFix.SelfTest.Guard." + Process.GetCurrentProcess().Id;
+            string directory = NewTempDirectory("guard");
+            Logger log = new Logger(false);
+            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
+                Path.Combine(directory, "desired.json"), pipe + ".Osd");
+
+            int code;
+            Check(engine.Start(out code), "worker guard: engine starts on a private pipe");
+            try
+            {
+                WorkQueue queue = (WorkQueue)typeof(Engine)
+                    .GetField("_queue", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .GetValue(engine);
+
+                WorkItem boom = queue.Enqueue(null, delegate { throw new InvalidOperationException("boom"); });
+                bool surfaced = false;
+                try { boom.Completion.Task.Wait(5000); }
+                catch (AggregateException ex) { surfaced = ex.InnerException is InvalidOperationException; }
+                Check(surfaced, "worker guard: a throwing item still surfaces its own exception");
+
+                WorkItem after = queue.Enqueue(null, delegate { return 42; });
+                Check(after.Completion.Task.Wait(5000) && Convert.ToInt32(after.Completion.Task.Result) == 42,
+                    "worker guard: the worker keeps serving after a throwing item");
+            }
+            finally
+            {
+                engine.Stop();
+            }
         }
 
         private static void EngineLifecycle()

@@ -390,37 +390,52 @@ namespace NUCFix.Core
         {
             while (_running)
             {
-                if (!IsConnected() && _client != null)
-                {
-                    _log.Write("backend connection lost");
-                    _cache.SetConnected(false, 0);
-                    _cache.SetError("backend connection lost");
-                    try { _client.Dispose(); } catch { }
-                    _client = null;
-                    _nextConnectAttemptUtc = DateTime.UtcNow;
-                    _stableSinceUtc = DateTime.MinValue;
-                }
-
-                if (!IsConnected()) TryConnect();
-
-                bool connected = IsConnected();
-                if (!connected) _stableSinceUtc = DateTime.MinValue;
-                if (_running) TickReplay(connected);
-                if (connected) TickVendorConsole();
-                if (connected) TickPerformanceProfile();
-
-                WorkItem item = _queue.Take(250);
-                if (item == null) continue;
-
                 try
                 {
-                    object result = item.Body();
-                    _queue.Complete(item, result, null);
+                    WorkerTick();
                 }
                 catch (Exception ex)
                 {
-                    _queue.Complete(item, null, ex);
+                    // An escape on a background thread terminates the whole process, and the
+                    // connect path enumerates processes that can vanish mid-read. Keep serving.
+                    _log.Error("worker", ex);
+                    Thread.Sleep(250);
                 }
+            }
+        }
+
+        private void WorkerTick()
+        {
+            if (!IsConnected() && _client != null)
+            {
+                _log.Write("backend connection lost");
+                _cache.SetConnected(false, 0);
+                _cache.SetError("backend connection lost");
+                try { _client.Dispose(); } catch { }
+                _client = null;
+                _nextConnectAttemptUtc = DateTime.UtcNow;
+                _stableSinceUtc = DateTime.MinValue;
+            }
+
+            if (!IsConnected()) TryConnect();
+
+            bool connected = IsConnected();
+            if (!connected) _stableSinceUtc = DateTime.MinValue;
+            if (_running) TickReplay(connected);
+            if (connected) TickVendorConsole();
+            if (connected) TickPerformanceProfile();
+
+            WorkItem item = _queue.Take(250);
+            if (item == null) return;
+
+            try
+            {
+                object result = item.Body();
+                _queue.Complete(item, result, null);
+            }
+            catch (Exception ex)
+            {
+                _queue.Complete(item, null, ex);
             }
         }
 
@@ -456,8 +471,15 @@ namespace NUCFix.Core
             _nextConsoleReadUtc = now.AddMilliseconds(5000);
             UniwillClient client = _client;
             if (client == null) return;
-            bool enabled;
-            client.TryReadVendorConsole(out enabled);
+            try
+            {
+                bool enabled;
+                client.TryReadVendorConsole(out enabled);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("vendor console tick", ex);
+            }
         }
 
         // The performance hotkey changes the vendor profile without a Core write, so the
@@ -737,10 +759,18 @@ namespace NUCFix.Core
 
         private static int ServicePid()
         {
-            Process[] p = Process.GetProcessesByName("UniwillService");
-            int pid = p.Length == 0 ? 0 : p[0].Id;
-            foreach (Process process in p) process.Dispose();
-            return pid;
+            try
+            {
+                Process[] p = Process.GetProcessesByName("UniwillService");
+                int pid = p.Length == 0 ? 0 : p[0].Id;
+                foreach (Process process in p) process.Dispose();
+                return pid;
+            }
+            catch
+            {
+                // Publishing a connection must not throw: a failed enumeration is an unknown pid.
+                return 0;
+            }
         }
     }
 }

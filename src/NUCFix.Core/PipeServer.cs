@@ -18,6 +18,17 @@ namespace NUCFix.Core
         private const int AcceptLogIntervalMs = 10000;
         private const int FrameWaitMs = 200;
         private const int ResponseWaitMs = 3000;
+        private const int WatchdogIntervalMs = 500;
+        private const int FrameStallMs = 3000;
+        private const int HandshakeMs = 10000;
+
+        // A write that never drains, or a client that never asks for anything, must not hold the
+        // single client slot forever. A healthy slow reader drains well inside the budget.
+        internal static bool ShouldForceClose(long writeInFlightMs, long sinceConnectMs, bool firstRequestSeen)
+        {
+            if (writeInFlightMs >= FrameStallMs) return true;
+            return !firstRequestSeen && sinceConnectMs >= HandshakeMs;
+        }
 
         private readonly string _name;
         private readonly Engine _engine;
@@ -188,7 +199,7 @@ namespace NUCFix.Core
                 writer = new StreamWriter(server, new UTF8Encoding(false));
                 writer.AutoFlush = true;
                 reader = new StreamReader(server, new UTF8Encoding(false));
-                session = new Session(this, _engine, _log, writer);
+                session = new Session(this, _engine, _log, writer, server);
 
                 string line;
                 while (_running && (line = reader.ReadLine()) != null)
@@ -209,6 +220,7 @@ namespace NUCFix.Core
             {
                 // Close first: it sets _closed without taking the write gate, so no new
                 // write can start. The writer is then disposed only if no write is in flight.
+                if (session != null) session.StopWatchdog();
                 if (session != null) session.Close();
                 if (session != null && writer != null) session.DisposeWriterIfIdle(writer);
                 if (reader != null) reader.Dispose();
@@ -248,23 +260,64 @@ namespace NUCFix.Core
             private readonly Engine _engine;
             private readonly Logger _log;
             private readonly StreamWriter _writer;
+            private readonly NamedPipeServerStream _server;
             private readonly object _writeGate = new object();
+            private readonly long _connectedTicks;
+            private Timer _watchdog;
 
             private WatchToken _token;
             private Thread _thread;
             private volatile bool _closed;
+            private volatile bool _firstRequestSeen;
             private long _writeStartedTicks;
 
-            public Session(PipeServer owner, Engine engine, Logger log, StreamWriter writer)
+            public Session(PipeServer owner, Engine engine, Logger log, StreamWriter writer,
+                NamedPipeServerStream server)
             {
                 _owner = owner;
                 _engine = engine;
                 _log = log;
                 _writer = writer;
+                _server = server;
+                _connectedTicks = Stopwatch.GetTimestamp();
+                _watchdog = new Timer(WatchdogTick, null, WatchdogIntervalMs, WatchdogIntervalMs);
+            }
+
+            public void StopWatchdog()
+            {
+                Timer timer = _watchdog;
+                _watchdog = null;
+                if (timer != null) timer.Dispose();
+            }
+
+            // Nothing else can end a session whose client stopped reading: the reader thread is
+            // blocked in ReadLine and the watch thread inside WriteLine. Disposing the pipe
+            // unblocks both, and HandleClient's finally still owns the slot and the writer.
+            private void WatchdogTick(object state)
+            {
+                try
+                {
+                    if (_closed) return;
+                    long inFlight = WriteInFlightMs();
+                    long sinceConnect = (Stopwatch.GetTimestamp() - _connectedTicks) * 1000 / Stopwatch.Frequency;
+                    if (!ShouldForceClose(inFlight, sinceConnect, _firstRequestSeen)) return;
+
+                    _closed = true;
+                    _log.Write(inFlight > 0
+                        ? "watch writer wedged in a write for " + inFlight + " ms, ending the session"
+                        : "pipe client sent no request within " + sinceConnect + " ms, ending the session");
+                    try { _server.Dispose(); } catch { }
+                }
+                catch (Exception ex)
+                {
+                    // A timer callback runs on the thread pool: an escape here kills the process.
+                    _log.Error("pipe watchdog", ex);
+                }
             }
 
             public bool Handle(string line)
             {
+                _firstRequestSeen = true;
                 Dictionary<string, object> request;
                 try
                 {

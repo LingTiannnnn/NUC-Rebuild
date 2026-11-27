@@ -157,6 +157,7 @@ namespace NUCFix.Core
         {
             long lastSeq = -1;
             bool lastEnabled = false;
+            bool lastKnown = false;
             bool first = true;
 
             while (_running && server.IsConnected)
@@ -164,12 +165,16 @@ namespace NUCFix.Core
                 Dictionary<string, object> frame = _cache.OsdFrame();
                 long seq = Convert.ToInt64(frame["seq"], System.Globalization.CultureInfo.InvariantCulture);
                 bool enabled = (bool)frame["enabled"];
+                bool known = (bool)frame["known"];
 
-                if (first || seq != lastSeq || enabled != lastEnabled)
+                // known must be part of the predicate: it can flip while enabled stays false, and
+                // the renderer needs that frame to learn the flag is now settled.
+                if (first || seq != lastSeq || enabled != lastEnabled || known != lastKnown)
                 {
                     if (!TryWrite(server, frame)) return;
                     lastSeq = seq;
                     lastEnabled = enabled;
+                    lastKnown = known;
                     first = false;
                 }
 
