@@ -106,6 +106,7 @@ namespace NUCFix.Ui
         {
             if (item == null || value == null) return null;
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
+            if (item == "displayModeConfig") return CanonicalDisplayConfig(value);
 
             // Display rows live on DisplayPage, but the write surface still canonicalizes them.
             if (item == "displayMode" || item == "displayModeRecover")
@@ -253,6 +254,36 @@ namespace NUCFix.Ui
             if (acCpu == 1 && acFan == 3) return false;
             if (dcCpu == 1 && dcFan == 3) return false;
             return true;
+        }
+
+        // Mirrors Core's TryParseDisplayModeConfig. Core stays the authority; this only rejects
+        // early, so the two rule sets must change together.
+        public static string CanonicalDisplayConfig(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            string[] parts = value.Split('|');
+            if (parts.Length != 8 || !IsDisplayModeName(parts[0])) return null;
+
+            int[] fields = new int[7];
+            for (int i = 0; i < 7; i++)
+            {
+                if (!int.TryParse(parts[i + 1], out fields[i])) return null;
+            }
+            if (fields[0] < 0 || fields[0] > 100
+                || fields[1] < 0 || fields[1] > 100
+                || fields[2] < 0 || fields[2] > 100
+                || fields[3] < 4000 || fields[3] > 10000 || (fields[3] - 4000) % 100 != 0
+                || fields[4] < 0 || fields[4] > 255
+                || fields[5] < 0 || fields[5] > 255
+                || fields[6] < 0 || fields[6] > 255)
+                return null;
+
+            string text = parts[0];
+            for (int i = 0; i < 7; i++)
+            {
+                text += "|" + fields[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return text;
         }
 
         public static ControlSpec FindForDefaults(string item)

@@ -270,8 +270,11 @@ namespace NUCFix.Ui
             ShortcutsPageTest(report, ref failures);
             OsdAutostartTest(report, ref failures);
             OsdDumpTest(report, ref failures);
+            OsdSyncActionTest(report, ref failures);
             DisplayPageTest(report, ref failures);
+            DisplayEffectStateTest(report, ref failures);
             DisplayNavigationTest(report, ref failures);
+            DisplayApplyTest(report, ref failures);
             LightingPageTest(report, ref failures);
             LightbarPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
@@ -1475,6 +1478,39 @@ namespace NUCFix.Ui
             return snapshot;
         }
 
+        private static void OsdSyncActionTest(StringBuilder report, ref int failures)
+        {
+            Check(report, ref failures, MainWindow.OsdRetryCooldownMs == 10000,
+                "osd sync: the relaunch cooldown is 10 seconds");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(false, true, false, false, false, false, 999999) == "" &&
+                MainWindow.OsdSyncAction(false, false, true, true, true, true, 999999) == "",
+                "osd sync: an unknown flag never touches the Run value or the process");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, true, false, false, false, false, 0) == "enable" &&
+                MainWindow.OsdSyncAction(true, true, true, true, true, false, 0) == "enable",
+                "osd sync: a flag that just turned on launches at once");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, true, true, true, true, true, 999999) == "",
+                "osd sync: a settled on flag with a live process does nothing");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, true, false, true, true, true, 0) == "" &&
+                MainWindow.OsdSyncAction(true, true, false, true, true, true, 9999) == "" &&
+                MainWindow.OsdSyncAction(true, true, false, true, true, true, 10000) == "enable",
+                "osd sync: a renderer that exited on its own is relaunched only after the cooldown");
+
+            Check(report, ref failures,
+                MainWindow.OsdSyncAction(true, false, false, false, true, false, 0) == "" &&
+                MainWindow.OsdSyncAction(true, false, true, false, true, false, 0) == "disable" &&
+                MainWindow.OsdSyncAction(true, false, false, true, true, false, 0) == "disable" &&
+                MainWindow.OsdSyncAction(true, false, false, false, true, true, 0) == "disable",
+                "osd sync: turning off cleans a leftover process or Run value, and is otherwise idle");
+        }
+
         private static void DisplayPageTest(StringBuilder report, ref int failures)
         {
             Dictionary<string, object> snapshot = DisplaySnapshot();
@@ -2095,6 +2131,10 @@ namespace NUCFix.Ui
                     !UiState.GetBool(dump, "displayLocked"),
                     "display navigation: the display tile opens the display page and dumps its state");
 
+                Check(report, ref failures, UiState.GetString(dump, "displayEffectState") == "blocked" &&
+                    UiState.GetString(dump, "displayEffectText").IndexOf("已屏蔽", StringComparison.Ordinal) >= 0,
+                    "display navigation: the effect state and its text are dumped");
+
                 FieldInfo displayField = typeof(MainWindow).GetField("_displayPage",
                     BindingFlags.Instance | BindingFlags.NonPublic);
                 DisplayPage displayPage = (DisplayPage)displayField.GetValue(window);
@@ -2116,6 +2156,182 @@ namespace NUCFix.Ui
                 Check(report, ref failures, UiState.GetString(dump, "page") == "control" &&
                     UiState.GetInt(dump, "displayRowCount") == 0,
                     "display navigation: returning to control clears the display row count");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static void DisplayEffectStateTest(StringBuilder report, ref int failures)
+        {
+            Dictionary<string, object> snapshot = DisplaySnapshot();
+            DisplayPage page = new DisplayPage();
+            page.Show(snapshot, true);
+            Check(report, ref failures, page.EffectState == "blocked" &&
+                page.EffectText.IndexOf("已屏蔽", StringComparison.Ordinal) >= 0,
+                "display effect: a blocked component reports that edits only touch the vendor archive");
+
+            Dictionary<string, object> unknown = DisplaySnapshot();
+            unknown["vendorConsoleKnown"] = false;
+            page.Show(unknown, true);
+            Check(report, ref failures, page.EffectState == "unknown",
+                "display effect: an unknown component is its own state");
+
+            Dictionary<string, object> off = DisplaySnapshot();
+            off["vendorConsoleEnabled"] = true;
+            off["vendorConsoleRunning"] = true;
+            off["displayModeManagement"] = false;
+            page.Show(off, true);
+            Check(report, ref failures, page.EffectState == "management-off",
+                "display effect: management off outranks a running component");
+
+            Dictionary<string, object> idle = DisplaySnapshot();
+            idle["vendorConsoleEnabled"] = true;
+            page.Show(idle, true);
+            Check(report, ref failures, page.EffectState == "enabled-idle",
+                "display effect: enabled without a process is a legal pre-edit state");
+
+            Dictionary<string, object> active = DisplaySnapshot();
+            active["vendorConsoleEnabled"] = true;
+            active["vendorConsoleRunning"] = true;
+            page.Show(active, true);
+            Check(report, ref failures, page.EffectState == "active",
+                "display effect: a running component with management on is active");
+
+            Dictionary<string, object> mgmtUnknown = DisplaySnapshot();
+            mgmtUnknown["displayModeManagementKnown"] = false;
+            page.Show(mgmtUnknown, true);
+            Check(report, ref failures, page.EffectState == "locked",
+                "display effect: unknown management locks the state line");
+
+            Dictionary<string, object> noModes = DisplaySnapshot();
+            noModes["displayModes"] = new List<object>();
+            page.Show(noModes, true);
+            Check(report, ref failures, page.EffectState == "locked",
+                "display effect: no saved mode locks the state line");
+
+            page.Show(snapshot, false);
+            Check(report, ref failures, page.EffectState == "locked",
+                "display effect: a disconnected session locks the state line");
+
+            // Editing stays available in every non-locked state, and staging survives the flips.
+            page.Show(snapshot, true);
+            page.SelectEditMode("Reading");
+            page.SetField("BrightnessAc", 40);
+            page.Show(off, true);
+            page.Show(idle, true);
+            page.Show(active, true);
+            page.Show(snapshot, false);
+            page.Show(snapshot, true);
+            Check(report, ref failures, page.RowCount == 6 &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Value == "Reading|40|50|50|5000|128|128|128" &&
+                page.RowState(4) == "ready" && page.RowState(5) == "ready",
+                "display effect: state flips keep six sections, the staged edit and editable colour rows");
+
+            Check(report, ref failures,
+                ControlSpec.CanonicalValue("displayModeConfig", "Reading|040|50|50|6000|128|128|128")
+                    == "Reading|40|50|50|6000|128|128|128",
+                "display config: leading zeros are canonicalized away");
+            Check(report, ref failures,
+                ControlSpec.CanonicalValue("displayModeConfig", "Standard|0|0|0|4000|0|0|0")
+                    == "Standard|0|0|0|4000|0|0|0" &&
+                ControlSpec.CanonicalValue("displayModeConfig", "Custom|100|100|100|10000|255|255|255")
+                    == "Custom|100|100|100|10000|255|255|255",
+                "display config: both range endpoints are accepted");
+
+            string[] invalid =
+            {
+                "NoSuchMode|40|50|50|6000|128|128|128",
+                "Reading|101|50|50|6000|128|128|128",
+                "Reading|40|-1|50|6000|128|128|128",
+                "Reading|40|50|101|6000|128|128|128",
+                "Reading|40|50|50|6050|128|128|128",
+                "Reading|40|50|50|3900|128|128|128",
+                "Reading|40|50|50|10100|128|128|128",
+                "Reading|40|50|50|6000|256|128|128",
+                "Reading|40|50|50|6000|128|-1|128",
+                "Reading|40|50|50|6000|128|128|256",
+                "Reading|40|50|50|6000|128|128",
+                "Reading|40|50|50|6000|128|128|128|0",
+                "Reading|x|50|50|6000|128|128|128",
+                ""
+            };
+            bool allRejected = true;
+            foreach (string value in invalid)
+            {
+                if (ControlSpec.CanonicalValue("displayModeConfig", value) != null) allRejected = false;
+            }
+            Check(report, ref failures, allRejected,
+                "display config: bad mode, out-of-range fields, non-step colour temp and wrong segment counts are rejected");
+        }
+
+        private static void DisplayApplyTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelfTest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                FakeWriteClient client = new FakeWriteClient();
+                window.SetWriteClientForTest(client);
+                window.SetProfileSettleMsForTest(0);
+                Dictionary<string, object> snapshot = DisplaySnapshot();
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+
+                DisplayPage page = (DisplayPage)typeof(MainWindow)
+                    .GetField("_displayPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                page.SelectEditMode("Reading");
+                page.SetField("BrightnessAc", 40);
+                page.SetField("ColorTemp", 6000);
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+
+                // Drive the button, not the page staging: ApplyRequested is the path the gates missed.
+                typeof(DisplayPage).GetMethod("RequestApply", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(page, null);
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 1 &&
+                    client.Requests[0].Key == "displayModeConfig" &&
+                    client.Requests[0].Value == "Reading|40|50|50|6000|128|128|128" &&
+                    UiState.GetString(dump, "writeState") == "done" &&
+                    UiState.GetInt(dump, "writeFailed") == 0 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("无效写入", StringComparison.Ordinal) < 0,
+                    "display apply: a staged colour edit reaches the write client through MainWindow");
+
+                // A colour edit must not take the rest of the batch down with it.
+                page.SelectConsole("true");
+                page.SetField("BrightnessAc", 40);
+                typeof(DisplayPage).GetMethod("RequestApply", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(page, null);
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 3 &&
+                    client.Requests[1].Key == "vendorConsole" && client.Requests[1].Value == "true" &&
+                    client.Requests[2].Key == "displayModeConfig" &&
+                    client.Requests[2].Value == "Reading|40|50|50|5000|128|128|128" &&
+                    UiState.GetString(dump, "writeState") == "done" &&
+                    UiState.GetInt(dump, "displayStaged") == 0,
+                    "display apply: a mixed batch sends the component switch and the colour edit in order");
+
+                MethodInfo apply = typeof(MainWindow).GetMethod("StartDisplayApply",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                apply.Invoke(window, new object[]
+                {
+                    new List<KeyValuePair<string, string>>
+                    {
+                        new KeyValuePair<string, string>("vendorConsole", "true"),
+                        new KeyValuePair<string, string>("displayModeConfig", "Reading|40|50|50|6050|128|128|128")
+                    }
+                });
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, client.Requests.Count == 3 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("无效写入：displayModeConfig", StringComparison.Ordinal) >= 0,
+                    "display apply: an illegal colour value is refused locally before anything is sent");
             }
             finally
             {

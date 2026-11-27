@@ -283,6 +283,15 @@ namespace NUCFix.Ui
                 + " · 电池 " + PowerModeText(dcCpu) + "/" + FanModeText(dcFan);
         }
 
+        public static string DisplayConfigLabel(string value)
+        {
+            string[] parts = value == null ? new string[0] : value.Split('|');
+            if (parts.Length != 8) return value ?? "";
+            return DisplayModeText(parts[0]) + " · 亮度 " + parts[1] + "/" + parts[2]
+                + " · 对比度 " + parts[3] + " · 色温 " + parts[4] + "K · RGB "
+                + parts[5] + "/" + parts[6] + "/" + parts[7];
+        }
+
         public static string MessageText(string phase, string detail)
         {
             switch (phase)
@@ -314,6 +323,9 @@ namespace NUCFix.Ui
                 case "keyFnLock": return "Fn 锁定";
                 case "keyOsd": return "屏显提示（OSD）";
                 case "displayMode": return "显示模式";
+                case "displayModeConfig": return "显示色彩";
+                case "displayModeRecover": return "恢复出厂色彩";
+                case "displayModeManagement": return "显示色彩管理";
                 case "vendorConsole": return "厂商色彩组件";
                 case "keyboardLedsEnabled": return "键盘灯";
                 case "keyboardColor": return "单区颜色";
@@ -336,6 +348,8 @@ namespace NUCFix.Ui
                 case "batteryMode": return DisplayOrRaw(BatteryModeText(value), value);
                 case "batteryChargeLimit": return value + "%";
                 case "displayMode": return DisplayOrRaw(DisplayModeText(value), value);
+                case "displayModeConfig": return DisplayConfigLabel(value);
+                case "displayModeRecover": return DisplayOrRaw(DisplayModeText(value), value);
                 case "keyboardColor": return "#" + value;
                 case "keyboardBrightnessAc":
                 case "keyboardBrightnessDc": return value + "%";
@@ -346,6 +360,7 @@ namespace NUCFix.Ui
                 case "keyFnLock":
                 case "keyOsd":
                 case "keyboardLedsEnabled":
+                case "displayModeManagement":
                     if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "开";
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
                     return value;

@@ -89,6 +89,7 @@ namespace NUCFix.Ui
         private OsdAutostart _osdAutostart = new OsdAutostart();
         private bool _osdSyncedKnown;
         private bool _osdSynced;
+        private DateTime _osdAttemptUtc = DateTime.MinValue;
         private string _osdSyncError = "";
 
         internal OsdAutostart OsdRuntime
@@ -504,18 +505,41 @@ namespace NUCFix.Ui
             _lastPhaseLogged = "connecting";
         }
 
+        internal const int OsdRetryCooldownMs = 10000;
+
+        // The renderer can exit on its own (Core restart, exhausted backoff) while the flag stays
+        // on, so the observed process is part of the reconciliation, not just the last click.
+        internal static string OsdSyncAction(bool known, bool enabled, bool processRunning, bool runKeyPresent,
+            bool syncedKnown, bool synced, long msSinceAttempt)
+        {
+            if (!known) return "";
+            if (enabled)
+            {
+                if (!syncedKnown || !synced) return "enable";
+                if (processRunning) return "";
+                return msSinceAttempt >= OsdRetryCooldownMs ? "enable" : "";
+            }
+            if (!processRunning && !runKeyPresent && syncedKnown && !synced) return "";
+            return "disable";
+        }
+
         // The flag can flip without a UI write (startup replay, or the vendor's own console), so
         // the Run value and the renderer follow the observed flag rather than the last click.
         private void SyncOsdAutostart()
         {
             if (_snapshot == null) return;
-            if (!UiState.GetBool(_snapshot, "keyOsdKnown")) return;
+            bool known = UiState.GetBool(_snapshot, "keyOsdKnown");
+            if (!known) return;
 
             bool enabled = UiState.GetBool(_snapshot, "keyOsd");
-            if (_osdSyncedKnown && _osdSynced == enabled) return;
+            long sinceAttempt = (long)(DateTime.UtcNow - _osdAttemptUtc).TotalMilliseconds;
+            string action = OsdSyncAction(known, enabled, _osdAutostart.ProcessRunning,
+                _osdAutostart.RunKeyPresent, _osdSyncedKnown, _osdSynced, sinceAttempt);
+            if (action.Length == 0) return;
 
+            _osdAttemptUtc = DateTime.UtcNow;
             string error;
-            bool ok = enabled ? _osdAutostart.Enable(out error) : _osdAutostart.Disable(out error);
+            bool ok = action == "enable" ? _osdAutostart.Enable(out error) : _osdAutostart.Disable(out error);
             _osdSyncedKnown = ok;
             _osdSynced = enabled;
             if (!ok && error != _osdSyncError)
@@ -1339,6 +1363,8 @@ namespace NUCFix.Ui
                 state["displayStaged"] = _displayPage.PendingChanges().Count;
                 state["displayLocked"] = _displayPage.Locked;
                 state["displayEditMode"] = _displayPage.EditMode;
+                state["displayEffectState"] = _displayPage.EffectState;
+                state["displayEffectText"] = _displayPage.EffectText;
                 state["displayManagement"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagement");
                 state["displayManagementKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagementKnown");
                 state["displayVendorConsole"] = _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleEnabled");

@@ -23,6 +23,7 @@ namespace NUCFix.Ui
 
         private TextBlock _title;
         private TextBlock _summary;
+        private TextBlock _effect;
         private TextBlock _status;
         private Button _applyButton;
         private StackPanel _body;
@@ -68,6 +69,37 @@ namespace NUCFix.Ui
         public int RowCount { get { return _rowKeys.Count; } }
         public string EditMode { get { return _editMode; } }
         public bool Locked { get { return !_connected; } }
+
+        // Editing is always available once connected with a saved mode: blocking the component or
+        // turning management off only changes when the edit takes effect, never whether it is allowed.
+        public string EffectState
+        {
+            get
+            {
+                if (!_connected || _snapshot == null || SavedModes().Count == 0
+                    || !UiState.GetBool(_snapshot, "displayModeManagementKnown")) return "locked";
+                if (!UiState.GetBool(_snapshot, "vendorConsoleKnown")) return "unknown";
+                if (!UiState.GetBool(_snapshot, "vendorConsoleEnabled")) return "blocked";
+                if (!UiState.GetBool(_snapshot, "displayModeManagement")) return "management-off";
+                if (!UiState.GetBool(_snapshot, "vendorConsoleRunning")) return "enabled-idle";
+                return "active";
+            }
+        }
+
+        public string EffectText { get { return EffectTextFor(EffectState); } }
+
+        private static string EffectTextFor(string state)
+        {
+            switch (state)
+            {
+                case "unknown": return "厂商色彩组件状态未知，编辑只改厂商存档";
+                case "blocked": return "组件已屏蔽；编辑只改厂商存档，启用后下次登录才生效";
+                case "management-off": return "色彩管理已关闭，当前套用厂商标准模式；编辑只改厂商存档";
+                case "enabled-idle": return "组件已启用；本次会话尚未运行，下次登录后生效";
+                case "active": return "编辑会写厂商存档；活动模式应用后生效";
+                default: return "显示状态未知或控制服务未连接，编辑暂不可用";
+            }
+        }
 
         public DisplayPage()
         {
@@ -370,6 +402,7 @@ namespace NUCFix.Ui
                 : "状态未知，暂不可改";
             _modeNote.Text = ModeEnabled() ? "" : "本机未保存显示模式或状态未知";
             _editNote.Text = _editMode.Length > 0 ? "编辑目标：" + UiState.DisplayModeText(_editMode) : "无可编辑模式";
+            _effect.Text = EffectText;
 
             _syncing = true;
             int[] fields = CurrentFields();
@@ -443,6 +476,13 @@ namespace NUCFix.Ui
             _summary.Margin = new Thickness(0, 6, 0, 0);
             _summary.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(_summary);
+            _effect = new TextBlock();
+            _effect.FontSize = 12;
+            _effect.Foreground = Theme.Ink;
+            _effect.Margin = new Thickness(0, 6, 0, 0);
+            _effect.TextWrapping = TextWrapping.Wrap;
+            AutomationProperties.SetAutomationId(_effect, "Display.EffectState");
+            header.Children.Add(_effect);
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
