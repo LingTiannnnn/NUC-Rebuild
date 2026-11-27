@@ -30,9 +30,9 @@ P3.1.6 部分文字只写 `NUCFix.Patcher restore --dry-run` 返回 0，但服�
 
 UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` 应用后真机可能把 live 回落为 `false`，`desired` 仍保留 `true`；`passiveCooling` 也可能被之后的 profile 重新应用改写。p3 已记录该回落、在末尾按原值恢复并通过；是否将 benchmark 留在控制集合、或在应用结束后二次校验/重写，延后决定，不阻塞 P3.2 关闭。
 
-## P3.2.4：基准互斥只在 Core 写入口保证
+## P3.2.4：狂暴互斥只在 Core 写入口保证
 
-后端在基准开启时仍接受 `ApplyProfile`、`UpdateProfile` 与被动散热，只有写 Whisper 会关闭基准；直接绕过 Core 的 WCF 客户端仍可造成冲突。当前由 UI 锁灰与 Core 守卫拒绝冲突写入，未修改厂商服务行为。
+后端在狂暴开启时仍接受 `ApplyProfile`、`UpdateProfile` 与被动散热，只有写 Whisper 会关闭狂暴；直接绕过 Core 的 WCF 客户端仍可造成冲突。当前由 UI 锁灰与 Core 守卫拒绝冲突写入，未修改厂商服务行为。
 
 ## P3.2.4：Whisper 类型会重置后端帧率
 
@@ -46,9 +46,9 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 服务在回放轮内重启可能重置已确认项；按「已完成项不重复」的设计，本轮不会补写，下一次 Core 启动才按状态文件重放。是否在轮内重新校验已确认项并补写，延后决定。
 
-## P3.3：基准开启时回放直接部分失败
+## P3.3：狂暴开启时回放直接部分失败
 
-基准开启时回放被 Core 守卫拒绝，每项尝试 3 次后整轮 `partial`，不会等基准关闭后自动继续；继续需要下一次 Core 启动。是否把守卫拒绝视为暂停而非失败，延后决定。
+狂暴开启时回放被 Core 守卫拒绝，每项尝试 3 次后整轮 `partial`，不会等狂暴关闭后自动继续；继续需要下一次 Core 启动。是否把守卫拒绝视为暂停而非失败，延后决定。
 
 ## P3.3：状态保存失败只进日志
 
@@ -68,7 +68,7 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 ## 数字键盘不在能力目录内
 
-`EnableKey` 的 NumPad 分支走 `KeyLockSetHandler`、`GetCurrentKeyStates` 的 NumPad 项走 `KeyLockGetHandler`，两者都落在 `IUniwillConsoleService`，不走 EC——与 WinKey/FnKey 的 `EcKeySetting` 路径不同。该端点在本机没有客户端：唯一的客户端是 `UniwillConsole.exe`（默认由 `vendorConsole` 改名为 `1UniwillConsole.bak` 屏蔽，可在显示设置页启用），`UniwillConsoleShell.exe` 只实现 `IUniwillConsoleShellService`。加上本机键盘能力为 `KEY85`（无数字键盘），这一项没有可接管的写路径，已从目录移除而不是标记延后。本机 BIOS 另关闭了小键盘功能，87 键键盘经 NumLock 把部分按键改键为小键盘实现，用户决定该项延后。
+`EnableKey` 的 NumPad 分支走 `KeyLockSetHandler`、`GetCurrentKeyStates` 的 NumPad 项走 `KeyLockGetHandler`，两者在厂商内部都转发到 `IUniwillConsoleService` 的实现，不走 EC——与 WinKey/FnKey 的 `EcKeySetting` 路径不同。**但主端点的 `GetCurrentKeyStates` 实测确实返回 `NumPad` 项**，所以回读源存在，接管不需要连 console 端点。仍未确证的是写入是否生效：P5.1 在 KEY85 上记录为不生效，BIOS 放开小键盘后需重测。本机键盘能力仍声明 `KEY85`（无物理数字键盘），87 键经 NumLock 改键实现。极性采集需要 `keyOsd=true`。取证手段与实测结果见 `docs/recon.md` 的小键盘段；写入与极性确证前该项不进目录。
 
 ## OSD 只渲染已确定极性的类型
 
@@ -160,9 +160,27 @@ Core 用 `RestoreFanCurve` 取厂商默认曲线，依据是本版本 `RestoreRa
 
 若后续厂商版本使曲线可写，写入需以厂商默认表为基准设硬下限（每点 duty 不低于默认值的 80%）、高温段（默认升温阈值 ≥80 °C）不低于默认值、温度阈值严格单调递增，越界在 Core 写入口拒绝。80% 与 80 °C 来自方案论证（占空比与风量近似线性、散热能力随风量次线性增长，降 20% 约占散热能力 12–16%，且高温段被锁死），不是厂商契约。权威默认表只能取自 `RestoreFanCurve`，不能用「当前表」当基线，否则用户已调低的表会成为新下限。本切片不实施。
 
-## P5.6：基准模式与曲线写入的互斥未实测
+## P5.6：狂暴模式与曲线写入的互斥未实测
 
-厂商 `SetRamFanTable` 只写 EC RAM 索引，IL 中看不到基准分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式，基准期间写曲线是否被覆盖或覆盖基准散热策略未知。曲线不可写，本切片无需该守卫；若后续接管曲线写入，按最严处理与基准互斥，并补真机取证。
+厂商 `SetRamFanTable` 只写 EC RAM 索引，IL 中看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式，狂暴期间写曲线是否被覆盖或覆盖狂暴散热策略未知。曲线不可写，本切片无需该守卫；若后续接管曲线写入，按最严处理与狂暴互斥，并补真机取证。
+
+## 功耗墙没有参数面，自定义需要扩大补丁规格
+
+厂商的 PL1/PL2 是 EC 字节值：写经 `ACPICtrl::Write(1923/1924)`，默认值经 `GetEcDefaultPL1/2(PowerMode)` 从 EC 1841/1845/1960 读回，缓存在 `UWPowerModeData`，由 `UWPerformance::Init` 一次灌入。WCF 三个端点都没有功耗墙操作，`PerformanceMode` 只有三个模式字段，因此现有契约下无法按档位设瓦数。数据面完整、参数面缺失，与风扇曲线的恒 null 表是同一类缺陷但成因不同：曲线是表从未初始化，功耗墙是值有来源却没有对外入口。
+
+自定义需要改厂商 IL，最小注入面是 `Init` 里 8 处 `stfld PL1/PL2`，或把两个 getter 包一层（只覆盖 Mode 1/2/3）。Mode 4 的 100/110 与 Whisper 的 30/60、15/60、20/60 是硬编码，不走缓存。现有 Patcher 生成器只改 catch handler，实施前要先加新的生成能力，并补 EC 单位、上下限、夹取与最后写者的真机取证。安全下限不能套用风扇曲线的 80% 口径，需按功耗与散热的关系另行论证。IL 证据与待取证项见 `docs/recon.md` 的功耗墙段。
+
+## P5.17：p3 的同键间隔断言对无关耗时敏感
+
+p3 用「写回调用耗时 ≥700 ms」作为 1 秒同键间隔被执行的代理判据。该耗时等于 1000 ms 减去两次 apply 之间其它工作占掉的时间，因此键锁写入与状态文件读取只要慢约 80 ms 就会跌破阈值，而间隔机制本身仍在生效（实测调用阻塞 618 ms 而非立即返回）。`ApplyGapMs`/`IsKeyLockItem`/`WriteGap` 与 `WriteRunner` 的标记时机均未改动。真正的不变量是两次 apply 的间隔 ≥1000 ms，脚本已算出 `$keyWinIntervalMs` 但只报告不断言。收口方向是改断言间隔本身、保留调用耗时作为辅助报告，而不是放宽阈值；本轮未改，避免为了让门通过而动判据。
+
+## 小键盘接管：写入生效但确认源弱于 getter
+
+取证结论是「可以做，但确认方式要退一档」。写 `EnableKey(NumPad)` 对硬件真实生效（人工观察窗确认 87 键改键区出数字），但主端点 `GetCurrentKeyStates` 不跟随（写后 2 秒仍为 `False`），而厂商对 WCF 写不发 `OsdNotification`。唯一可用的确认源是 `KeyStateNotification` 回调——实测写入时收到 `NumPad=True`，它反映厂商接受的值而不是硬件键态，比 getter 回读弱。
+
+接管的落地方式已定：`PerformanceControls` 加 `keyNumPad`，`Apply` 调 `EnableKey(KeyType.NumPad, …)`，`Read` 走缓存（`StateCache.SetKeyStates` 补 `KeyType.NumPad`），`Engine.Set` 对该项改用缓存值做 `WriteRunner` 的确认轮询；目录 shortcuts 组加项（23/17→24/18），`SelfTest` 反转「keyNumPad 已移除」的断言，`DesiredStateStore.TryKeyFor` 加回放键，设置页加行（7→8），渲染侧 `OsdCodes` 加 `case "NumPad"` 并改取系统 `GetKeyState(VK_NUMLOCK)`（厂商 status 实测恒 0，与 CapsLock 同一类缺陷）。
+
+未做的理由是收尾时不想在当天最后一步引入一个需要全量重跑 p2/p3/p4 且确认语义更弱的新写项；方向与改动面都已在上面写清，随时可按此实施。
 
 ## P5.7：光条彩虹不接管，尽管服务接受写入
 

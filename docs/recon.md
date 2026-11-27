@@ -255,7 +255,33 @@ services.exe(1480) -> UniwillService(5356) -> UniwillConsoleShell(20820)
 - **默认表的数据口径。** `Duty` 是 EC 原始值而不是百分比，本机实测取值 0/40/60/70/90/110/120/124/130/140/160/180/200；温度阈值实测 55–89 °C，`255` 是「无阈值」哨兵。有效点之后的行是填充（`up=down=255`、duty 恒定），例如 performance/Cpu/AC 的有效点是 0–8，quiet/Cpu/AC 是 0–5。
 - **转速指标键名。** `metrics.Fan.fields` 的键是 `CpuFanSpeed`/`GpuFanSpeed`（RPM）与 `CpuFanDuty`/`GpuFanDuty`（百分比），由厂商 `SystemMonitorData.Data` 决定；风扇页转速读前两个键。p3 在风扇写入前与默认曲线读取后各取一次 `CpuFanSpeed` 断言连续（实测 1207 → 1207）。默认曲线在首次 refresh 惰性读取、与该次快照同帧，门内不存在独立的「读取前」基线，连续性断言覆盖的是风扇写入与曲线展示期间。
 - **注册表与回调。** `HKLM\SOFTWARE\Uniwill\Performance\{Performance,Balanced,batterysaver}` 有 `FanMode_AC`/`FanMode_DC`，没有风扇曲线键，曲线只存在于 EC 与厂商内存。`UWManager.UpdateFanCurveNotification` 在程序集内找不到调用点，回调不能作为回读源，曲线读取只能主动调用。
+- **注入点不在 `.ctor`。** `.ctor`（IL 24097–24300，直线非混淆）在 `IL_0222` 只 `newobj UWFanCurveTable` 后 `set_Default_Curve_Table`，此时四张 `FanModeTable` 都还没灌；EC 数据由 `UWPerformance::LoadDefaultFanCurveTable` 在之后填入，唯一调用点在 `UWManager::_uLm34Q57yhjAK7ttEXnnJUPHyiE`（IL 18068）。在 `.ctor` 里把 AC/DC 指向 `Default_Curve_Table` 会拿到空表，`GetRamFanTable` 仍解引用空的 `FanModeTable`。正确注入点是 `LoadDefaultFanCurveTable` 末尾 `IL_00A5 ret` 之前，那里 performance/standard/quiet/whisper 四张表都已由 `PerfMode::LoadFanModeDefaultTable(FanMode)` 填好。
+- **AC/DC 必须是独立表对象。** `SetRamFanTable` 写 `FanModeTable` 的 `CPU_Tup`/`CPU_Tdown`/`CPU_Fan` 字节数组，两侧指向同一个 `UWFanCurveTable` 会让写 AC 同时改 DC。注入要构造两份独立表或深拷贝，不能共享引用。
+- **生成器能力缺口。** 现有生成器只改 catch handler。上述注入需要「在指定方法体偏移插入指令序列」，并可附加注入一个构造独立表的静态助手方法。`LoadDefaultFanCurveTable` 顶部有 4 状态平坦化分派器，但插入点在其后的直线块内，不需要理解混淆逻辑。
 - **接管面。** 风扇格接管的是三档 AC/DC 风扇模式（经 `profileConfig`，电源模式为性能时厂商拒绝噪声低风扇）与厂商默认曲线只读展示；曲线编辑因上述厂商缺陷不接管。
+
+## 小键盘
+
+`staging/NumPadProbe.exe`（由 `staging/build-numpadprobe.cmd` 编译，复用 `NUCFix.Contracts.dll`）默认只读，带 `write` 参数才翻一次 NumPad 并留人工观察窗，`finally` 无条件还原。
+
+- **读路径可达。** 主端点 `GetCurrentKeyStates` **确实返回 `NumPad` 项**（本机实测 `NumPad=False`，与 WinKey/FnKey/DisableTouchPadToggle 同列）。因此回读源存在，不需要连 console 端点。
+- **键盘能力仍是 KEY85。** `GetSupportedCapabilities` 返回 `KEY85`（无物理数字键盘）。BIOS 放开小键盘后该能力声明不变，87 键经 NumLock 改键实现。
+- **写入与回读不一致（实测）。** 屏显开启态下写 `EnableKey(NumPad=True)`：厂商**确实处理了**——`KeyStateNotification` 回调收到 `NumPad=True`；但 2 秒内 `GetCurrentKeyStates` 仍返回 `NumPad=False`，回读不成立。因此 Core 的「回读相等才 confirmed」协议在这一项上永远无法确认，接管前必须先解决读写不对称。
+- **WCF 写不产生屏显事件。** 同一次写入期间 `OsdNotification` 计数为 0（屏显已置 1）。厂商只在物理热键路径上报 NumPad，WCF 写不报。
+- **物理按键极性不可靠（实测）。** 屏显开启态下人工按物理组合 7 次，每次都上报 `OsdNotification(NumPad, 0)` 且 `KeyStateNotification(NumPad=False)`，**从不为 1**。与 CapsLock 同一类缺陷：厂商 status 不反映真实键态。渲染若要接管，只能像 CapsLock 那样改取系统 `GetKeyState(VK_NUMLOCK)`，厂商事件仅作触发。
+- **接管结论。** 人工观察窗确认**改键区真的出数字**，即写入对硬件生效，只是 `GetCurrentKeyStates` 不跟随。确认源因此改走 `KeyStateNotification` 回调（写入时实测收到 `NumPad=True`），与 `displayMode` 用 `DisplayModeCallback` 确认同一范式；该回调反映厂商接受的值而非硬件键态，这一点比 getter 回读弱，需在写项口径里写明。渲染侧走系统 `GetKeyState(VK_NUMLOCK)`，厂商事件仅作触发。
+- **边界。** 探针不改名厂商组件；需要组件在位时用 Core 的 `vendorConsole` 写项，让改名对守卫与 bounded kill 留在一个地方。探针记录厂商 PID 前后并要求不变，并还原 NumPad 与屏显开关；`osdoff` 参数用于单独把屏显关回起点。
+
+## 功耗墙
+
+契约面没有功耗墙操作：`IUniwillService` 的 41 个操作里没有 PL1/PL2/TDP 参数面，`PerformanceMode` 只有 `CpuMode`/`DGpuMode`/`FanMode`。功耗墙在厂商内部是 EC 字节值，读写路径完整可达，缺的是参数面。IL 证据在 `staging/p57-all.il`。
+
+- **写路径。** `PerfMode::SetEcPowerMode(Byte, Byte)` → `SetEcPL1Value` → `ACPICtrl::Write(1923, byte)`，`SetEcPL2Value` → `ACPICtrl::Write(1924, byte)`。PL1/PL2 共用这一对寄存器，不按档位分寄存器；「各档位功耗墙」是靠切档时把该档缓存值写回同一对寄存器实现的。
+- **默认值来源。** `PerfMode::GetEcDefaultPL1(PowerMode)` 与 `GetEcDefaultPL2(PowerMode)` 按档位选 EC 地址后 `ACPICtrl::Read` 读回当前值，两者的地址集合都是 {1841, 1845, 1960}，按 `mode-1` 三路 switch 选择。方法体是控制流平坦化混淆（xor/mul 状态机 + switch），语义就是「选地址 → 读 EC → 返回」，不是返回硬编码常量。
+- **缓存与灌入。** `UWPerformance::Init` 建 `Default_PerMode_List`，四个 `UWPowerModeData` 条目：Mode=4 的 PL1/PL2 是硬编码 100/110，Mode=1/2/3 经上述 getter 从 EC 读。全库 `stfld PL1` 与 `stfld PL2` 各 4 处且全部在 `Init` 内，没有任何 `set_PL1`/`set_PL2` 调用点。
+- **写回站点。** `ldfld PL1` 各 4 处（IL 26092/26504/26526/26592，PL2 紧邻），取缓存值调 `SetEcPowerMode`。另有 3 处 `SetEcPowerMode` 用硬编码常量 30/60、15/60、20/60，都在同一个 Whisper 处理方法内（该方法有 `SetWhisperModeChangedHandler::Invoke`），即 Whisper 覆盖功耗墙且绕过档位缓存。
+- **可达性结论。** 要自定义各档位功耗墙必须改厂商 IL。最小注入面是 `Init` 里 8 处 `stfld PL1/PL2`（都落在平坦化分派器下的直线块内），或把两个 getter 整体包一层——后者只覆盖 Mode 1/2/3，Mode 4 与 Whisper 的硬编码不受影响。现有 Patcher 生成器只会改 catch handler，两种做法都需要新的生成能力。
+- **待取证。** Mode=4 对应哪个产品档位；EC 1923/1924 的单位与上下限（100/110 与 30/60 的量纲）；EC 侧是否夹取；切档与 Whisper 退出时谁最后写 1923/1924。这些决定安全下限，未实测前不实施。
 
 ## 光条
 

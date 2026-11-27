@@ -107,6 +107,14 @@ build.cmd               csc 构建入口
 
 | P5.13 审查修复（续） | 收剩下两条：改名对双向、worker 顶层护栏 | `IsRenamePair`/`CounterpartPath` 双向且目录限定、verify 双向豁免、restore 双向归一、prune 严格豁免、worker 循环体护栏与三处枚举/日志边界 | 两个 T0 方向的安装/屏蔽/卸载/回滚都通过且 verify 回 match；prune 不删仅存的组件目录项；worker 异常不带崩进程；p2、p4 全 PASS |
 
+| P5.14 狂暴改名与吐司着色 | 产品面改名与吐司句内分段着色 | `OsdText.Segment`/`Join` 纯函数与颜色常量、`OsdOverlay.Present` 填 Inlines、`Label` 读实际 Run、UI 与文档中文字面改名 | 三档整串加粗上色、开关类与电源只染状态词；内部标识符与错误串不变；OSD 自检覆盖分段与渲染等价；p2、p3 全 PASS |
+
+| P5.15 基准吐司与记忆 | 基准没有厂商上报点，Core 合成帧 | `SetOsd(type,status,origin)` 共用序号轴、`SetBenchmark` 变化时合成、自动退基准抑制双弹、`benchmarkPrevProfile`/`whisperPreProfile` 进程内记忆 | 开启弹狂暴模式、关闭回放前一个档位；记忆未知降级；重复值不重弹；p2、p3 全 PASS |
+
+| P5.16 屏显常驻与全局热键 | 热键由屏显进程承载并常驻 | 屏显管道改双向收意图、`profileNext`/`benchmarkToggle` 命令写项、message-only 窗口注册热键、`DecideFrame` 与 `OsdSyncAction` 含热键 | 轮切完全对齐厂商键；关屏显不杀热键、两者都关才退出；白名单 29；p2、p3、p4 全 PASS |
+
+| P5.17 热键录入与冲突检测 | 设置页可自定义绑定并查冲突 | `HotkeyBox` 录入控件、`HotkeySpec` 解析/保留/内部互撞/试注册分类、快捷开关页 7 行 | 冲突分 self/external/invalid；本地偏好不进 Core 写队列；p2、p3 全 PASS |
+
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
 ## P2.1 Core 边界
@@ -719,6 +727,65 @@ Core 自检覆盖 27 项白名单、复合串规范与拒绝、按模式回放�
 `build.cmd` 返回 0；Core、UI、OSD、Installer 自检全绿：Installer 自检反转 `!IsRenamePair(EnabledPath)` 并补双向纯函数与目录限定用例，Core 自检覆盖护栏不改业务失败语义。p2 保持（强杀/重连/卡死/静默/事件断言）。p4 新增启用态 T0 夹具：snapshot 前把屏蔽名改回启用名，安装 → Core 屏蔽 → 卸载与回滚各一次，断言 T0 记录的是启用名、无 `uninstall-failed`/`rollback-failed`、归一回启用名、改名对字节仍为原厂、无残留进程。安装态本身就有合法 drift（厂商二进制已打补丁、NSS 守卫已删），所以屏蔽后只隔离断言改名对这一项：`verify` 走 counterpart 豁免且不报 `missing`/`extra`/`size`/`hash`；全量 `verify` 回 match 放在卸载/回滚之后，对事先保存的 T0 复核（`verify` 的 drivers 段按清单所在目录找导出备份，保存时 `drivers` 子树必须一起搬）。屏蔽态 T0 的现有用例保持；`finally` 无条件把本机恢复成门禁开始的方向，收尾单独断言方向——`Test-Clean` 不看改名对，安装中途两个方向都合法。结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
 
 `build.cmd` 返回 0；Core 自检 353、UI 自检 291、OSD 自检 43、Installer 自检 50 全绿。p2 42 项全 PASS（卡死、静默、强杀、事件断言保持）。p4 103 项全 PASS：启用态 T0 下安装采集到的是启用名，Core 屏蔽后 `verify` 输出 `console   : blocked (rename pair)` 且改名对无 drift，卸载与回滚各一次都归一回启用名、字节仍为原厂哈希、对保存的 T0 全量 `verify` 回 match、环境无残留；屏蔽态 T0 的 `restore --prune --dry-run` 输出 `prune --  : kept console rename pair`，证明清单名不在位时不删仅存的目录项；九阶段故障注入、降级还原、NSS 任务链夹具保持。结束 `Patcher verify` 回 match、`UniwillService` 运行、厂商色彩组件回到门禁开始的屏蔽态、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。人工观察项（屏显重拉、色彩物理生效）与 P5.12 合并观察并已确认。
+
+## P5.14 狂暴改名与吐司着色
+
+「基准模式」在产品面改名「狂暴模式」，内部标识符不动。吐司从单色单串改为句内分段着色：三档整串加粗上色，开关类与电源只染状态词。
+
+- **改名面。** 用户可见文案改 `UiState`、`SettingsPage`、`ControlPage`、`MonitorPage`、`FanPage`、`ProfileConfigPage` 与 UI 自检的中文字面，`docs/ui.md`、`docs/core.md`、`docs/review-deferred.md` 同步。**不改**写项键名 `benchmarkMode`、快照字段、WCF 操作与回调名、错误串 `benchmark mode is on`、`config/console-defaults.json`、`tools/lib/contracts.txt`。门脚本不含中文字面断言，不受影响。`review-deferred.md` 里「以厂商默认表为基准」是基线义，保留原词。
+- **分段着色。** 新增 `src/NUCFix.Osd/OsdText.cs`：`OsdSeg{Text,Color,Bold}` 与纯函数 `Segment(text)`/`Join(segments)`。颜色常量 `On=#0099BC`、`Off=#E74856`、`Eco=#00B294`、`Plain=#FFFFFF`。三档（高性能/均衡/省电）单段整串加粗，色分别为 On/Plain/Eco；开关类与电源切成「前缀白 + 状态词染色」两段，状态词不加粗；最长后缀优先，避免「已锁定」被拆成「已锁」+「定」。亮度三档与未知文案单段白色。文案仍由 `OsdCodes` 拥有，着色只在渲染层。
+- **渲染。** `OsdOverlay.Present` 改填 `_label.Inlines`，逐段 `Run` 设 `Foreground` 与 `FontWeight`（加粗段 Bold，其余保持 SemiBold）。面板 180×38、字号 17、`TextTrimming` 与不抢焦点的扩展样式不变。
+- **`Label` 读实际 Run。** `TextBlock.Text` 是依赖属性，程序化改 Inlines 后要到布局才同步，首次 `Present` 读回为空。`Label` 改为遍历 `_label.Inlines` 拼接 `Run.Text`，自检因此断言的是真正渲染的内容。
+- **安全边界。** 本切片零硬件写，不改 Core、契约、补丁规格与安装器。
+
+### 验收门
+
+`build.cmd` 返回 0；Core、UI、OSD、Installer 自检全绿；OSD 自检新增分段用例（三档色与加粗、只染状态词、电源、亮度单段白、未知文案、空串→空数组、Join 往返、最长后缀、`Label` 与 Inlines 等价、Run 的颜色与字重）。p2、p3 全 PASS。人工确认最长文案不裁剪与配色观感。结束还原基线、`UniwillService` 运行、无新增 1026 或涉及 `NUCFix` 的 `.NET Runtime` 事件。
+
+`build.cmd` 返回 0；Core 自检 353、UI 自检 291、OSD 自检 56、Installer 自检 50 全绿。p3 133 项全 PASS、p2 42 项全 PASS。改名只动用户可见文案与文档，门脚本无中文字面断言因此不受影响；`review-deferred.md` 的「以厂商默认表为基准」保留基线义。屏显 `Label` 改读实际 Run 后，首次 `Present` 的文本断言才成立——`TextBlock.Text` 依赖属性在程序化改 Inlines 后要到布局才同步。配色观感与裁剪待人工观察窗确认。
+
+## P5.15 基准吐司与进程内记忆
+
+基准走独立 EC 码 `OSD_ToggleBenchmarkMode`，不经 `OsdNotification`，所以基准吐司必须由 Core 合成。
+
+- **合成帧。** `StateCache.SetOsd(type,status,origin)` 与厂商帧共用 `osdSeq` 单轴，`OsdFrame()` 增加 `origin`。`SetBenchmark` 只在值变化时合成：开启推 `BenchmarkMode/1`，关闭优先用记住的档位推 `PerformanceMode/<index>`（复用三档吐司与配色），记忆未知才推 `BenchmarkMode/0`。`Engine.ApplyWriteOutcome` 在 `benchmarkMode` 确认后也 note 一次，覆盖厂商不发回调的情形；变化检测保证不重复弹。
+- **抑制双弹。** 厂商性能键触发的自动退基准先置 `SuppressNextBenchmarkOffToast`，因为厂商自己的性能吐司已经报告了落点档位。
+- **两个记忆。** `benchmarkPrevProfile` 在基准开启时抓当前档位；`whisperPreProfile` 在 Whisper 开启时抓当前档位、关闭时消费清空，首次读到 `Unknown`→非 Off 也抓（Core 启动时 Whisper 已开的情形）。两者只存进程内并进快照，不进写项、状态文件与回放。
+- **渲染。** `OsdCodes` 增加 `BenchmarkMode` 两态；`OsdText` 把「狂暴模式」切成「狂暴」`#E74856` 加粗 + 「模式」白色。
+
+### 验收门
+
+`build.cmd` 返回 0；Core、UI、OSD、Installer 自检全绿，Core 覆盖合成帧与 origin、记忆抓取与消费、重复值不重弹、关闭回放档位、抑制生效、未知降级；OSD 覆盖基准两态与分段。p2、p3 全 PASS。人工按厂商基准键与性能键确认不双弹。结束还原基线。
+
+`build.cmd` 返回 0；Core 自检 368、UI 自检 306、OSD 自检 76、Installer 自检 50 全绿。p3 133 项、p2 42 项全 PASS。合成帧与厂商帧共用序号轴，`--set-once` 的 26 项里 `benchmarkToggle` 紧跟 `benchmarkMode=false`，净变化为零。基准吐司的物理观感与不双弹待人工观察窗确认。
+
+## P5.16 屏显常驻与全局热键
+
+Core 是 Session 0 服务收不到用户键盘，屏显进程是唯一常驻用户会话的自有进程，因此热键由它承载，自启条件改为「屏显开 或 热键开」。
+
+- **双向管道。** `OsdPipeServer` 改 `PipeDirection.InOut`，每会话另起读线程收 `{"event":"intent","item":...}`，交给 `Engine.Set` 走既有单写者队列与守卫；`OsdClient` 同步改 `InOut` 并加 `SendIntent`。1500 ms 写看门狗保留，静默会话仍由它收口。
+- **两个命令写项。** `profileNext` 与 `benchmarkToggle` 入参只接受触发值，目标在 apply 时按 live 状态算，回读比对算出的目标。`profileNext` 完全对齐厂商键：基准开先退基准，Whisper 开则解除覆盖并回到保留档位、不前进，否则轮切。两项是瞬时项，不进期望状态/回放/默认值文件。白名单 27→29。
+- **热键承载。** 新增 `src/NUCFix.Osd/Hotkeys.cs`：message-only `HwndSource` 承载 `RegisterHotKey`，`WM_HOTKEY` 映射到意图；绑定解析是纯函数。`HotkeyPrefs` 读 `HKCU\Software\NUCFix`，`HotkeyEnabled` 缺失=1，绑定缺失或非法回退默认。每秒轮询，变化即重注册。
+- **生命周期。** `DecideFrame` 加 `hotkeyEnabled`，只有屏显与热键都关才 Stop。`Exhausted` 仍退出，由 UI 既有的 10 秒冷却监督重拉。`MainWindow.OsdSyncAction` 加 `hotkeyEnabled`，want＝`keyOsd || hotkey`。
+- **门。** p3 把 `HotkeyEnabled` 钉为 0 并在 finally 还原，否则热键默认开会让「关屏显即无进程」的断言失效；`--set-once` 增加两个命令项，`benchmarkToggle` 紧跟 `benchmarkMode=false` 使净变化为零。
+
+### 验收门
+
+`build.cmd` 返回 0；四个自检全绿，OSD 覆盖生命周期真值表与绑定解析，Core 覆盖命令项规范化与意图解析，UI 覆盖对账的热键分支。p2、p3、p4 全 PASS。人工在场确认轮切三档、Whisper 第一按只回档、狂暴开关吐司、全屏不夺焦点、关屏显后热键仍生效、两者都关后进程退出。结束 Run 值/进程/注册表逐值回门禁开始值。
+
+`build.cmd` 返回 0；Core 自检 368、UI 自检 306、OSD 自检 76、Installer 自检 50 全绿。p3 133 项、p4 103 项、p2 42 项全 PASS，`--set-once` 26 项逐项确认。命令项虽在 `KnownItems` 里，但不在 `ReplayItems.TryKeyFor` 的回放白名单内，自检断言其不进状态文件。屏显管道改双向后暴露一个真缺陷：读线程阻塞在 `Read` 时同步 `Write` 会排在其后，`AsyncWaitHandle` 与完成回调在该流上均不可靠（字节已到而通知超时），最终改为重叠写只确认发起，交付由 Core 端读取断言，OSD 自检覆盖发起、到达与载荷形状。p3 把 `HotkeyEnabled` 钉为 0 并在收尾单独断言还原，避免热键默认开让「关屏显即无进程」的断言失效、也避免钉住值残留。热键手感与不夺焦点待人工观察窗确认。
+
+## P5.17 设置页热键录入与冲突检测
+
+- **录入控件。** 新增 `src/NUCFix.Ui/HotkeyBox.cs`：只读 TextBox 拦 `PreviewKeyDown`，Esc 保留原值、Backspace 清空、纯修饰键忽略。控件实例存在 RowView 上复用，避免每次渲染重建导致录入中途丢焦点。
+- **冲突检测。** 新增 `src/NUCFix.Ui/HotkeySpec.cs`，与 OSD 侧解析同口径（UI 不编译 OSD 源码，沿用 ControlSpec 镜像 Core 规则的既有做法）。顺序为内部互撞 → 系统保留组合 → 试注册探测外部占用；失败且等于本机当前绑定时判为 self 而非 external。
+- **接入。** 快捷开关页 4 行→7 行，三个新项都是 UI 本地偏好，随应用落注册表、不进 Core 写队列；无 Core 更改时也能直接应用。`ControlSpec.CanonicalValue` 认两个命令项，`--set-once` 才能驱动它们。
+
+### 验收门
+
+`build.cmd` 返回 0；UI 自检覆盖解析往返与归一、非法拒绝、内部互撞、保留组合、self/external/invalid 分类。p2、p3 全 PASS，快捷开关页断言 7 行。人工确认录入冲突提示与改绑后热键真的换。
+
+`build.cmd` 返回 0；UI 自检 306 项全绿，快捷开关页 7 行在设备不支持与断连两个用例里同步断言，本地偏好不依赖设备特性、断连时与全屏偏好一样锁灰。p3 133 项、p2 42 项全 PASS。`ControlSpec.CanonicalValue` 必须认两个命令项，否则 `--set-once` 会在启动前整批拒绝——这是本轮门实测暴露并修掉的缺口。录入冲突提示与改绑生效待人工观察窗确认。
 
 ## 补丁规格
 

@@ -61,3 +61,17 @@
 | P5.13 | p2 | 6d1af73 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.13 -Gate p2 |
 | P5.13 | p4 | 6d1af73 | RESULT: FAIL (2) | 98 | 2 | verify drifted under an enabled-state T0: exit 1; verify drifted under an enabled-state T0: exit 1 | tools/gate/launch.ps1 -Phase P5.13 -Gate p4 |
 | P5.13 | p4 | 6d1af73 | RESULT: PASS | 103 | 0 | - | tools/gate/launch.ps1 -Phase P5.13 -Gate p4 |
+| P5.14 | p3 | bf64910 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.14 -Gate p3 |
+| P5.14 | p2 | bf64910 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.14 -Gate p2 |
+| P5.16 | p3 | bf64910 | RESULT: FAIL (5) | 128 | 5 | ui set-once results: total=26 confirmed=0 failed=0 writeState=idle message=测试写入未开始：无效写入：profileNext; ui lighting page: requested=FF0000 selected=FF0000 expected=00FF00 rows=13; ui osd autostart: runKey=False process=False error= liveRunValue= liveProcess=False; ui did not relaunch the renderer: dumpProcess=False liveProcess=False error=; ui write state: desiredOk=False liveOk=False profile=Performance whisper=Off/45 battery=AcMode/80 balanced=Balanced/2... | tools/gate/launch.ps1 -Phase P5.16 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: FAIL (1) | 132 | 1 | ui write state: desiredOk=True liveOk=False profile=BatterySaver whisper=Balanced/45 battery=Custom/90 balanced=Balan... | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p4 | bf64910 | RESULT: PASS | 103 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p4 |
+| P5.17 | p2 | bf64910 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p2 |
+| P5.17 | p3 | bf64910 | RESULT: FAIL (1) | 133 | 1 | hotkey preference restore: now=0 expected= | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: FAIL (1) | 24 | 1 | exception: keyWinLock writeback call returned in 623 ms; the same-key gap was not enforced | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: FAIL (1) | 24 | 1 | exception: keyWinLock writeback call returned in 618 ms; the same-key gap was not enforced | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: FAIL (1) | 133 | 1 | hotkey preference restore: now=0 expected=1 | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p3 | bf64910 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
+| P5.17 | p2 | bf64910 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p2 |
+| P5.17 | p4 | bf64910 | RESULT: PASS | 103 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p4 |
