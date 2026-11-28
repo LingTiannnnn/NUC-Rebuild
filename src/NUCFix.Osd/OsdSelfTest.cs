@@ -24,6 +24,7 @@ namespace NUCFix.Osd
             IgnoredTypes();
             FrameDecisions();
             HotkeyParsing();
+            HotkeyRetry();
             TimingConstants();
             TextSegments();
             FullscreenGeometry();
@@ -73,6 +74,8 @@ namespace NUCFix.Osd
                 && OsdPower.Describe(0) == "电源已断开"
                 && OsdPower.Describe(255) == null,
                 "osd power: adapter toast text follows the AC line status");
+            Check(OsdCodes.DescribeCoreLost() == "控制服务已断开",
+                "osd codes: a hotkey intent that never reached core has a wording");
             Check(OsdCodes.Describe("RGBKeyboardBrightness", 0) == "键盘亮度 0%"
                 && OsdCodes.Describe("RGBKeyboardBrightness", 1) == "键盘亮度 50%"
                 && OsdCodes.Describe("RGBKeyboardBrightness", 2) == "键盘亮度 100%",
@@ -145,6 +148,13 @@ namespace NUCFix.Osd
                 "osd frame: hotkeys on does not suppress rendering");
             Check(Program.DecideFrame(Frame(false, false), true) == OsdFrameAction.Ignore,
                 "osd frame: an unknown flag still never stops the renderer with hotkeys on");
+
+            Check(Program.RenderFlag(Frame(true, true), false) && !Program.RenderFlag(Frame(true, false), true),
+                "osd render flag: a settled flag decides whether toasts may be drawn");
+            Check(Program.RenderFlag(Frame(false, true), true) && !Program.RenderFlag(Frame(false, false), false),
+                "osd render flag: an unknown flag keeps the last settled value");
+            Check(Program.RenderFlag(null, true) && !Program.RenderFlag(null, false),
+                "osd render flag: a null frame keeps the last settled value");
         }
 
         private static void HotkeyParsing()
@@ -175,6 +185,20 @@ namespace NUCFix.Osd
             Check(HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out binding)
                 && HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out binding),
                 "osd hotkey: both shipped defaults parse");
+        }
+
+        private static void HotkeyRetry()
+        {
+            Check(HotkeyHost.TickAction(false, true, true, true) == "apply",
+                "osd hotkey: the first tick applies the bindings");
+            Check(HotkeyHost.TickAction(true, false, true, true) == "apply",
+                "osd hotkey: a changed binding re-applies");
+            Check(HotkeyHost.TickAction(true, true, true, true) == "",
+                "osd hotkey: two held keys need no work");
+            Check(HotkeyHost.TickAction(true, true, false, true) == "retry"
+                && HotkeyHost.TickAction(true, true, true, false) == "retry"
+                && HotkeyHost.TickAction(true, true, false, false) == "retry",
+                "osd hotkey: a failed registration is retried without re-applying the held one");
         }
 
         private static Dictionary<string, object> Frame(bool known, bool enabled)
@@ -220,6 +244,8 @@ namespace NUCFix.Osd
             Check(Split("电源已连接", "电源", "已连接", OsdText.On)
                 && Split("电源已断开", "电源", "已断开", OsdText.Off),
                 "osd text: adapter toasts follow the same on/off colours");
+            Check(Split("控制服务已断开", "控制服务", "已断开", OsdText.Off),
+                "osd text: the core-lost feedback colours only the state word");
 
             Check(Plain("键盘亮度 0%") && Plain("键盘亮度 50%") && Plain("键盘亮度 100%"),
                 "osd text: brightness levels carry no state word and stay white");
@@ -235,7 +261,7 @@ namespace NUCFix.Osd
                 "Fn 键已锁定", "Fn 键已解锁", "触摸板 开", "触摸板 关", "飞行模式 开", "飞行模式 关",
                 "麦克风静音 开", "麦克风静音 关", "大写锁定 开", "大写锁定 关",
                 "电源已连接", "电源已断开", "键盘亮度 0%", "键盘亮度 50%", "键盘亮度 100%",
-                "狂暴模式", "狂暴模式 关" };
+                "狂暴模式", "狂暴模式 关", "控制服务已断开" };
             bool roundTrip = true;
             foreach (string text in all)
                 if (OsdText.Join(OsdText.Segment(text)) != text) roundTrip = false;

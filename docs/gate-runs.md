@@ -75,3 +75,7 @@
 | P5.17 | p3 | bf64910 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p3 |
 | P5.17 | p2 | bf64910 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p2 |
 | P5.17 | p4 | bf64910 | RESULT: PASS | 103 | 0 | - | tools/gate/launch.ps1 -Phase P5.17 -Gate p4 |
+| P5.18 | p4 | 91ea980 | RESULT: FAIL (2) | 108 | 2 | rollback left the vendor binary patched: FC9D7522653442579A045329B6260EE758E243D3E318FA90468F695372E2D5BD; managed .bak survived the NSS failure: C:\Windows\System32\UniwillService\UniwillService.exe.bak | tools/gate/launch.ps1 -Phase P5.18 -Gate p4 |
+| P5.18 | p4 | 91ea980 | RESULT: PASS | 110 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p4 |
+| P5.18 | p3 | 91ea980 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p3 |
+| P5.18 | p2 | 91ea980 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p2 |

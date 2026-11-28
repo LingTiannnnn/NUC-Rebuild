@@ -146,6 +146,17 @@ namespace NUCFix.Osd
             _benchmarkRegistered = Register(BenchmarkId, benchmark);
         }
 
+        // Re-registering a binding that already holds its key would unregister it first, so a
+        // retry that touched both would open a dropped-press window on the working key every
+        // second. Only the failed one is retried.
+        public void RetryFailed()
+        {
+            EnsureWindow();
+            if (_source == null) return;
+            if (!_profileNextRegistered) _profileNextRegistered = Register(ProfileNextId, _profileNext);
+            if (!_benchmarkRegistered) _benchmarkRegistered = Register(BenchmarkId, _benchmark);
+        }
+
         private void EnsureWindow()
         {
             if (_source != null) return;
@@ -227,6 +238,7 @@ namespace NUCFix.Osd
         private readonly Hotkeys _hotkeys = new Hotkeys();
         private string _appliedProfile;
         private string _appliedBenchmark;
+        private string _lastLog;
         private bool _registered;
 
         public bool Enabled { get; private set; }
@@ -242,6 +254,14 @@ namespace NUCFix.Osd
             remove { _hotkeys.Pressed -= value; }
         }
 
+        // _registered means "these texts have been applied", not "both keys are held": a combo
+        // occupied by another program at logon must be retried, and the poll is the only retry.
+        internal static string TickAction(bool applied, bool sameTexts, bool profileOk, bool benchmarkOk)
+        {
+            if (!applied || !sameTexts) return "apply";
+            return profileOk && benchmarkOk ? "" : "retry";
+        }
+
         public void Tick()
         {
             bool enabled;
@@ -254,22 +274,42 @@ namespace NUCFix.Osd
                 if (_registered) { _hotkeys.Dispose(); _registered = false; }
                 _appliedProfile = null;
                 _appliedBenchmark = null;
+                _lastLog = null;
                 return;
             }
 
-            if (_registered && profileText == _appliedProfile && benchmarkText == _appliedBenchmark) return;
+            bool sameTexts = profileText == _appliedProfile && benchmarkText == _appliedBenchmark;
+            string action = TickAction(_registered, sameTexts,
+                _hotkeys.ProfileNextRegistered, _hotkeys.BenchmarkRegistered);
+            if (action.Length == 0) return;
 
-            HotkeyBinding profileNext, benchmark;
-            if (!HotkeySpec.TryParse(profileText, out profileNext))
-                HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out profileNext);
-            if (!HotkeySpec.TryParse(benchmarkText, out benchmark))
-                HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out benchmark);
-            _hotkeys.Apply(profileNext, benchmark);
+            if (action == "retry")
+            {
+                _hotkeys.RetryFailed();
+            }
+            else
+            {
+                HotkeyBinding profileNext, benchmark;
+                if (!HotkeySpec.TryParse(profileText, out profileNext))
+                    HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out profileNext);
+                if (!HotkeySpec.TryParse(benchmarkText, out benchmark))
+                    HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out benchmark);
+                _hotkeys.Apply(profileNext, benchmark);
+                _appliedProfile = profileText;
+                _appliedBenchmark = benchmarkText;
+            }
             _registered = true;
-            _appliedProfile = profileText;
-            _appliedBenchmark = benchmarkText;
-            Log("profileNext=" + profileText + " ok=" + _hotkeys.ProfileNextRegistered
+            LogOnce("profileNext=" + profileText + " ok=" + _hotkeys.ProfileNextRegistered
                 + " | benchmark=" + benchmarkText + " ok=" + _hotkeys.BenchmarkRegistered);
+        }
+
+        // The retry runs every second, so an unchanged result must not append a line every
+        // second. The timestamp is added at write time, never compared.
+        private void LogOnce(string text)
+        {
+            if (text == _lastLog) return;
+            _lastLog = text;
+            Log(text);
         }
 
         // Registration failures are otherwise invisible: the process has no window and the

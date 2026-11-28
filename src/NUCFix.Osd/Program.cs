@@ -63,7 +63,14 @@ namespace NUCFix.Osd
             OsdOverlay overlay = new OsdOverlay();
             OsdClient client = new OsdClient(pipe);
             HotkeyHost hotkeys = new HotkeyHost();
-            hotkeys.Pressed += delegate(string item) { client.SendIntent(item); };
+            // Turning toasts off must silence the renderer, including the hotkey feedback below.
+            // An unknown flag leaves the last settled value alone, as DecideFrame does.
+            bool renderEnabled = false;
+            hotkeys.Pressed += delegate(string item)
+            {
+                if (client.SendIntent(item)) return;
+                if (renderEnabled) PresentIfAllowed(overlay, OsdCodes.DescribeCoreLost());
+            };
             hotkeys.Tick();
 
             DispatcherTimer hotkeyPoll = new DispatcherTimer();
@@ -78,6 +85,7 @@ namespace NUCFix.Osd
             {
                 app.Dispatcher.BeginInvoke((Action)delegate
                 {
+                    renderEnabled = RenderFlag(frame, renderEnabled);
                     OsdFrameAction action = DecideFrame(frame, hotkeys.Enabled);
                     if (action == OsdFrameAction.Stop)
                     {
@@ -162,6 +170,18 @@ namespace NUCFix.Osd
             bool enabled = frame.TryGetValue("enabled", out rawEnabled) && rawEnabled is bool && (bool)rawEnabled;
             if (enabled) return OsdFrameAction.Render;
             return hotkeyEnabled ? OsdFrameAction.Ignore : OsdFrameAction.Stop;
+        }
+
+        // Whether toasts may be drawn at all, including the hotkey feedback. An unknown flag keeps
+        // the last settled value: a Core that has not read the switch yet must not silence it.
+        internal static bool RenderFlag(Dictionary<string, object> frame, bool previous)
+        {
+            if (frame == null) return previous;
+            object rawKnown;
+            if (!frame.TryGetValue("known", out rawKnown) || !(rawKnown is bool) || !(bool)rawKnown)
+                return previous;
+            object rawEnabled;
+            return frame.TryGetValue("enabled", out rawEnabled) && rawEnabled is bool && (bool)rawEnabled;
         }
 
         private static long ReadSeq(Dictionary<string, object> frame)

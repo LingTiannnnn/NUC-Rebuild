@@ -115,6 +115,8 @@ build.cmd               csc 构建入口
 
 | P5.17 热键录入与冲突检测 | 设置页可自定义绑定并查冲突 | `HotkeyBox` 录入控件、`HotkeySpec` 解析/保留/内部互撞/试注册分类、快捷开关页 7 行 | 冲突分 self/external/invalid；本地偏好不进 Core 写队列；p2、p3 全 PASS |
 
+| P5.18 扫描核查与最小修复 | 消掉回滚锁死、热键静默失效、手动降级还原留停服务 | 回滚先还原厂商二进制再恢复 NSS、热键只重试失败项且日志去重、降级还原停服务前预校验并在失败出口拉起、断连意图弹「控制服务已断开」 | 全屏取屏与 prune 异内容 `.bak` 两条经核查为误报，不改代码只写不变量；p4 新增中断残留回滚用例；p2、p3、p4 全 PASS |
+
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
 ## P2.1 Core 边界
@@ -490,7 +492,7 @@ P3.1.4 把刷新结果固定为持久终态后，一条历史失败会在没有�
 - **预检。** 提权、x64、Windows 构建号、`ACPI\INOU0000\0` 设备状态、`UniwillService` 路径与原始 SHA-256（补丁规格）、驱动版本、待重启、旧控制台是否运行、`NUCFixCore`/安装目录/安装状态是否存在、Secure Boot 状态记录。旧控制台运行时阻止安装；已有安装时拒绝覆盖，要求先卸载。
 - **状态与备份。** 状态文件 `%ProgramData%\NUCFix\installer-state.json` 版本 1，原子替换；记录阶段、安装目录、T0 备份目录、NSS Run/Approved 原值、快捷方式、补丁后哈希、受管 `.bak` 路径与哈希、降级标记与错误。T0 用 `NUCFix.Patcher snapshot` 生成到 `%ProgramData%\NUCFix\backups\<UTC>`，要求清单完整。每个阶段写入状态后再继续；进程中断后可用 `rollback` 按状态回滚。
 - **安装顺序。** 预检 → T0 快照 → 停旧 UI/新 UI/Core → 停 `UniwillService` 并轮询 PID 消失、复查设备 → Patcher 生成暂存补丁并校验 → 复制原厂字节到 `UniwillService.exe.bak`、`File.Replace` 落位 → 复制载荷、建快捷方式 → 注册并启动 `NUCFixCore` → 备份并删除 NSS Run 值 → 启动修补后的 `UniwillService` 并确认 PID 稳定 → 探测 Core 管道连接与设备状态 → 临时启动 UI 读取一次 → 检查事件日志 → 标记 installed；默认最后拉起 UI，门禁用 `--no-start-ui`。
-- **回滚。** 任一阶段失败自动：停新 UI/Core、停并删除 `NUCFixCore`、停 `UniwillService`、删安装目录/快捷方式、恢复 NSS Run/Approved、按 T0 用 Patcher 还原文件与服务注册表、启动服务、复核 Patcher verify 与启动项；T0 还原失败时改用 `restore --degraded`，成功则记 `Degraded` 并保留状态与备份。成功回滚删除备份与状态，失败保留状态与备份并报告。
+- **回滚。** 任一阶段失败自动：停新 UI/Core、停并删除 `NUCFixCore`、停 `UniwillService`、删安装目录/快捷方式、按 T0 用 Patcher 还原文件与服务注册表、恢复 NSS Run/Approved 与原生任务、启动服务、复核 Patcher verify 与启动项；T0 还原失败时改用 `restore --degraded`，成功则记 `Degraded` 并保留状态与备份。成功回滚删除备份与状态，失败保留状态与备份并报告。**厂商二进制必须先于 NSS 启动链还原**（与卸载同序）：NSS 恢复失败时若二进制还停在补丁版，留存的状态文件加上非原厂哈希会让预检永久拒装。
 - **卸载。** 停新 UI/Core/服务并注销 → 停 `UniwillService` → 按 T0 还原；T0 缺失或校验失败时走 `restore --degraded`，只还原厂商二进制并输出 DEGRADED 报告 → 删除安装目录/快捷方式 → 恢复 NSS 启动项 → 启动服务 → Patcher verify（降级时改为直接核对原厂哈希）、启动项逐值比对、无残留服务/进程 → 删除受管 `.bak`；完整卸载删除安装状态、T0 备份与 `%ProgramData%\NUCFix\desired.json`，降级卸载保留状态与备份，保留日志。
 - **故障注入。** `--fail-at <stage>` 仅在 `NUCFIX_INSTALL_TEST=1` 时生效，阶段为 `snapshot`、`vendor-stopped`、`patched`、`files`、`service`、`startup`、`vendor-started`、`core-started`、`verified`；注入与真实异常走同一回滚路径。
 - **验收门。** `build.cmd` 返回 0；安装器 `--selftest` 覆盖状态文件、版本/损坏、启动项备份、回滚计划与落位/`.bak` 规则；`tools/p4/p4.ps1`（提权）先恢复任何残留安装，再对每个阶段注入失败并断言 Patcher verify 回到基线、无 `NUCFixCore`/安装目录/启动项变化；随后校验落位夹具（创建、复用、拒绝覆盖外来 `.bak`）、完整安装并断言服务自动启动、管道连接、UI 可读、文件/快捷方式/NSS 禁用正确、受管 `.bak` 与原厂哈希、驱动存储未变、`--prune` 保留受管 `.bak` 与 `1UniwillConsole.bak`；卸载后断言 baseline 哈希、服务配置、Run/Approved 全部回到起点、`.bak` 已清理；再模拟 T0 损坏：完整 restore 仍退出 2，卸载降级还原并记录 `Degraded`；事件日志无新增 1026 与涉及 `NUCFix` 的 `.NET Runtime` 事件。
@@ -787,6 +789,22 @@ Core 是 Session 0 服务收不到用户键盘，屏显进程是唯一常驻用�
 
 `build.cmd` 返回 0；UI 自检 306 项全绿，快捷开关页 7 行在设备不支持与断连两个用例里同步断言，本地偏好不依赖设备特性、断连时与全屏偏好一样锁灰。p3 133 项、p2 42 项全 PASS。`ControlSpec.CanonicalValue` 必须认两个命令项，否则 `--set-once` 会在启动前整批拒绝——这是本轮门实测暴露并修掉的缺口。录入冲突提示与改绑生效待人工观察窗确认。
 
+## P5.18 扫描核查与最小修复
+
+外部扫描报告提六条主要项，逐条对代码与权威口径核查后三条成立并修、一条只修可见性部分、两条为误报。误报不改代码，只把不变量写进文档，避免下一轮重复误报。
+
+- **回滚顺序。** 回滚与卸载同序：停服务 → 还原厂商二进制 → 恢复 NSS 启动链 → 起服务。厂商二进制必须先于 NSS 还原：NSS 恢复失败（任务键被外部改动，或「动作已落注册表、状态未存」的中断残留）时若二进制还停在补丁版，留存的状态文件加上非原厂哈希会让预检永久拒装。提出来的起服务保留 `Reached(failedStage, "vendor-stopped")` 阶段门，早期阶段不做设备检查。这是缓解不是根治，`NssStartupTask.Restore` 对中断残留的自愈见 `docs/review-deferred.md`。
+- **热键重试。** `_registered` 表示「已应用过这份文本」，不表示「两个键都持有」；纯谓词 `TickAction` 判 apply/retry/空，`Hotkeys.RetryFailed` 只重注册失败项。重注册会先 Unregister，所以重试不能碰已持有的键，否则每秒给它开一个丢按键窗口。日志按不含时间戳的组成行去重，每秒重试才不会撑爆 `hotkeys.log`。
+- **降级还原。** `restore --degraded --stop-service` 在停服务前预校验可用 `.bak`，判据与还原循环严格一致（`.bak` 存在且哈希相符；live 已原厂但 `.bak` 缺失/异内容仍计 skip，不算可用）。命令自己停的服务在两条失败出口前拉起。安装器编排不传这两个开关，行为不变。
+- **断连反馈。** 热键是系统级消费，意图发不到 Core 时渲染器自己弹「控制服务已断开」；`OsdText` 已把「已断开」列为红色尾部状态词，着色零改动。纯谓词 `RenderFlag` 按已确定的 `enabled` 门控，屏显关时不弹，守住「关屏显只关渲染」。
+- **两条误报。** 全屏抑制取 (0,0) 所在屏不是缺陷：Win32 主显示器恒包含原点、显示器不重叠，与按主屏工作区定位吐司永远同一块屏。`restore --prune` 删异内容 `.bak` 不构成「回不了原厂」：降级还原只消费哈希等于清单值的 `.bak`，异内容一律 skip，且 prune 只在 T0 已校验通过并已按 T0 还原之后执行；prune 豁免、降级消费、`verify` 认定共用同一清单哈希，放宽 prune 而不动 `verify` 会破掉「prune 后 verify 回 match」契约。
+
+### 验收门
+
+`build.cmd` 返回 0；四个自检全绿，OSD 覆盖 `TickAction` 四态、`RenderFlag` 的已知/未知/null 分支与断连文案的分段着色。p4 新增「中断残留回滚」用例：真实安装后把状态的 `NssTaskFound`/`NssTaskCreated`/`NssTaskStatePresent` 置 false、`MaxStage` 置 `startup`，NSS 恢复必然失败，断言退出 1 但厂商二进制已回原厂哈希、受管 `.bak` 已清、`UniwillService` 在跑、`LastError` 记的是 NSS 失败。该用例在改代码前先跑一次确认它失败，否则证明不了修复。p2、p3、p4 全 PASS。人工在场确认断连按键出吐司、屏显关时不出、热键被占后放开能在 1 秒内恢复。
+
+`build.cmd` 返回 0；Core 自检 368、UI 自检 306、OSD 自检 85、Installer 自检 50 全绿。p4 110 项、p3 133 项、p2 42 项全 PASS，收尾 `verify` 对仓库基线回 match。中断残留用例先在未改回滚顺序的产物上跑出 FAIL(2)（二进制停在补丁版、受管 `.bak` 残留），改后同一用例全 PASS——判别力来自这两条哈希/残留断言，其余 108 项在改前也全绿。降级还原另有真机探针：无 `.bak` 时 `restore --degraded --stop-service` 在停服务之前拒绝（退出 2），厂商服务全程 Running、二进制未变。观察窗人工确认：断连按键弹「控制服务已断开」，文案与配色正确、按一次弹一次；吐司不抢焦点、打字不中断、任务栏不闪；探针占住组合键时渲染进程只重试失败项（`ok=False` 只记一行，8 秒约 8 次轮询不刷日志），放开后 1 秒内恢复并正常轮切三档与开关狂暴。观察窗另暴露两条本轮不修的既有问题（新起渲染进程首帧前静默、强杀渲染进程后屏显管道会话卡占用），见 `docs/review-deferred.md`。
+
 ## 补丁规格
 
 补丁以声明式规格描述，不写死在代码里：
@@ -860,8 +878,8 @@ T0 必须包含带阶段记录的还原清单，安装器的每一步写入阶�
 3. 停修补后的 UniwillService。
 4. 校验 T0：文件数量、路径、大小、SHA-256、服务配置、INF/CAT 与目标设备一致性。
 5. T0 有效则整体还原；T0 缺失或校验失败时调用 `restore --degraded`，用受管 `.bak` 还原厂商二进制并输出 `restored: DEGRADED — 服务配置与设备状态未完整恢复（仅还原 N 个二进制；注册表/服务配置/启动链未恢复）`；安装状态记 `Degraded` 与 `uninstalled-degraded`，保留状态与备份目录供检查。
-6. 重启服务并检查事件日志。
-7. 重新启用原 NSS 启动任务，拉起原服务。
+6. 恢复原 NSS 启动链（守卫 Run/Approved 与原生任务 State）。
+7. 启动原服务并检查事件日志。
 8. 写最终状态日志，清理临时文件。
 
 ## 设计约束

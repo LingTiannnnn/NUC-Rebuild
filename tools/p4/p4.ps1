@@ -1062,6 +1062,91 @@ try {
     }
     if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the enabled-state T0 fixture' } else { Fail 'gate baseline is corrupt after the enabled-state T0 fixture' }
 
+    Step 'rollback restores the vendor binary before the NSS startup chain'
+    # 「动作已落注册表、状态未存」的中断窗口留下的状态形状：任务键在位，而备份说它不在。
+    # NSS 恢复必然失败，但厂商二进制必须已经回到原厂——否则补丁版二进制加上留存的状态文件
+    # 会让预检永久拒装，只能手动跑 Patcher 脱困。
+    $nssTaskBefore = Get-NssTaskState
+    if ($nssTaskBefore -eq $null) {
+        Pass 'nss task key is absent; the interrupted-startup rollback case does not apply'
+    }
+    else {
+        $code = Run-Installer @('install', '--no-start-ui')
+        if ($code -ne 0) {
+            Fail ('install for the interrupted-startup rollback failed: exit ' + $code)
+            Recover-Baseline
+        }
+        else {
+            $interruptedBackupDir = ''
+            try {
+                $state = Get-Content $statePath -Raw | ConvertFrom-Json
+                $interruptedBackupDir = [string]$state.BackupDir
+                $state.NssTaskFound = $false
+                $state.NssTaskCreated = $false
+                $state.NssTaskStatePresent = $false
+                $state.MaxStage = 'startup'
+                $state.Stage = 'startup'
+                [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8 -Compress), [System.Text.UTF8Encoding]::new($false))
+
+                $code = Run-Installer @('rollback')
+                if ($code -eq 1) {
+                    Pass 'interrupted-startup rollback reports the NSS failure'
+                } else {
+                    Fail ('interrupted-startup rollback returned ' + $code + ' instead of 1')
+                }
+                if ((Get-Hash $live) -eq (Get-OriginalHash)) {
+                    Pass 'rollback restored the vendor binary before the NSS startup chain'
+                } else {
+                    Fail ('rollback left the vendor binary patched: ' + (Get-Hash $live))
+                }
+                if (-not (Test-Path $managedBak)) {
+                    Pass 'rollback consumed the managed .bak before the NSS failure'
+                } else {
+                    Fail ('managed .bak survived the NSS failure: ' + $managedBak)
+                }
+                $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
+                if ($svc -ne $null -and $svc.Status -eq 'Running') {
+                    Pass 'vendor service is running after the NSS failure'
+                } else {
+                    Fail 'vendor service is not running after the NSS failure'
+                }
+                $after = Get-InstallerStatus
+                $failedStage = ''
+                $failedError = ''
+                if ($after -ne $null) {
+                    $failedStage = [string]$after.state.Stage
+                    $failedError = [string]$after.state.LastError
+                }
+                if ($failedStage -eq 'rollback-failed' -and $failedError -match 'NSS native startup task did not restore') {
+                    Pass 'the NSS failure is recorded in the rollback state'
+                } else {
+                    Fail ('rollback failure record: stage=' + $failedStage + ' error=' + $failedError)
+                }
+            }
+            catch {
+                Fail ('interrupted-startup rollback fixture: ' + $_.Exception.Message)
+            }
+            finally {
+                # 失败回滚保留状态与备份，而 Recover-Baseline 不删它们：状态文件留着会让它
+                # 再跑一次必失败的 rollback，所以先显式清掉再交给它还原其余部分。
+                if (Test-Path $statePath) { Remove-Item $statePath -Force -ErrorAction SilentlyContinue }
+                if (Test-Path ($statePath + '.tmp')) { Remove-Item ($statePath + '.tmp') -Force -ErrorAction SilentlyContinue }
+                if ($interruptedBackupDir.Length -gt 0 -and (Test-Path $interruptedBackupDir)) {
+                    Remove-Item $interruptedBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                if ($interruptedBackupDir.Length -gt 0) {
+                    $backupRoot = Split-Path $interruptedBackupDir -Parent
+                    if ((Test-Path $backupRoot) -and @(Get-ChildItem $backupRoot -Force).Count -eq 0) {
+                        Remove-Item $backupRoot -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                try { Recover-Baseline } catch { Fail ('interrupted-startup recovery: ' + $_.Exception.Message) }
+            }
+            if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the interrupted-startup rollback' } else { Fail 'gate baseline is corrupt after the interrupted-startup rollback' }
+            if (Test-Clean -Report) { Pass 'environment is clean after the interrupted-startup rollback' } else { Fail 'interrupted-startup rollback left residue' }
+        }
+    }
+
     Step 'event log'
     $crashes = 0
     $nucfixEvents = 0

@@ -635,16 +635,9 @@ namespace NUCFix.Installer
                 if (Reached(failedStage, "files") && Directory.Exists(state.InstallDir))
                     DeleteInstallDirectory(state.InstallDir);
 
-                if (Reached(failedStage, "startup"))
-                {
-                    RegistryStartup.Restore(BuildStartupBackup(state));
-                    OsdStartup.Remove();
-                    NssTaskBackup task = BuildNssTaskBackup(state);
-                    NssStartupTask.Restore(task);
-                    if (!NssStartupTask.Matches(task))
-                        throw new InvalidOperationException("NSS native startup task did not restore");
-                }
-
+                // The vendor binary comes back before the NSS startup chain, as in uninstall: a
+                // startup restore that cannot succeed must not leave the patched binary in place,
+                // because the surviving state file then makes preflight refuse every install.
                 if (Reached(failedStage, "vendor-stopped"))
                 {
                     ServiceControl.Stop(VendorService, 30000);
@@ -656,9 +649,20 @@ namespace NUCFix.Installer
                         if (!RestoreVendorBinary(options, state, out restoreError))
                             throw new InvalidOperationException("patcher restore failed: " + restoreError);
                     }
-
-                    if (state.VendorWasRunning) StartVendorAfterRestore();
                 }
+
+                if (Reached(failedStage, "startup"))
+                {
+                    RegistryStartup.Restore(BuildStartupBackup(state));
+                    OsdStartup.Remove();
+                    NssTaskBackup task = BuildNssTaskBackup(state);
+                    NssStartupTask.Restore(task);
+                    if (!NssStartupTask.Matches(task))
+                        throw new InvalidOperationException("NSS native startup task did not restore");
+                }
+
+                if (Reached(failedStage, "vendor-stopped") && state.VendorWasRunning)
+                    StartVendorAfterRestore();
 
                 // Before vendor-stopped nothing was modified, so there is no baseline to confirm.
                 // Verifying anyway turns an unreadable T0 into a permanent lockout: rollback fails,

@@ -242,13 +242,22 @@ internal static class RestoreCommand
             return 2;
         }
 
+        bool stoppedByUs = false;
         if (touchesService && running && stopService && !dryRun)
         {
+            // The normal path validates the baseline before it stops the service. Stopping first
+            // and then finding no usable .bak leaves the machine without fan control.
+            if (CountUsableBackups(targets) == 0)
+            {
+                Console.WriteLine("refused      : no usable .bak found");
+                return 2;
+            }
             if (!StopService())
             {
                 Console.WriteLine("refused      : service did not stop");
                 return 2;
             }
+            stoppedByUs = true;
         }
 
         int restored = 0;
@@ -316,6 +325,7 @@ internal static class RestoreCommand
 
         if (restored + already == 0)
         {
+            RestartAfterFailure(stoppedByUs);
             Console.WriteLine("refused      : no usable .bak found");
             return 2;
         }
@@ -328,6 +338,7 @@ internal static class RestoreCommand
 
         if (failed > 0)
         {
+            RestartAfterFailure(stoppedByUs);
             Console.WriteLine("result       : degraded restore failed (" + failed + " file(s))");
             return 1;
         }
@@ -344,6 +355,30 @@ internal static class RestoreCommand
         Console.WriteLine("restored: DEGRADED — 服务配置与设备状态未完整恢复（仅还原 " + restored
             + " 个二进制；注册表/服务配置/启动链未恢复）");
         return 4;
+    }
+
+    // Must match the restore loop exactly: a missing or foreign .bak is skipped there even when
+    // the live file already holds the original bytes, so it cannot count as usable here.
+    private static int CountUsableBackups(List<FileEntry> targets)
+    {
+        int usable = 0;
+        foreach (FileEntry entry in targets)
+        {
+            string bak = FilePlacement.BackupPathFor(entry.Path);
+            if (!File.Exists(bak)) continue;
+            if (!FilePlacement.SameHash(FilePlacement.Sha256(bak), entry.Sha256)) continue;
+            usable++;
+        }
+        return usable;
+    }
+
+    // A command that stopped the vendor service itself must not leave it stopped on a failure
+    // exit: no vendor service means no fan control. ConsumeBackup swaps directory entries, so a
+    // failed restore leaves the target as it was and the .bak in place.
+    private static void RestartAfterFailure(bool stoppedByUs)
+    {
+        if (!stoppedByUs || IsServiceRunning()) return;
+        StartService();
     }
 
     private static void AddTarget(List<FileEntry> targets, string path, string sha256)

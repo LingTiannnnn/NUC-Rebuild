@@ -66,6 +66,13 @@ namespace NUCFix.Osd
             return on ? "大写锁定 开" : "大写锁定 关";
         }
 
+        // A hotkey is system-wide and consumes the press, so an intent that never reached Core
+        // needs a visible answer. Core is the only writer, so nothing else can report this.
+        public static string DescribeCoreLost()
+        {
+            return "控制服务已断开";
+        }
+
         public static string Describe(string type, int status)
         {
             string text;
