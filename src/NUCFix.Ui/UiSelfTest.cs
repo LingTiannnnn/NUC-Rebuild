@@ -1223,17 +1223,18 @@ namespace NUCFix.Ui
 
             SettingsPage page = new SettingsPage();
             page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 7 &&
+            // The numpad row reads the real system toggle, so its current value is not asserted.
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 8 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
-                page.RowLabel(2) == "屏显提示（OSD）" && page.RowLabel(3) == "全屏时显示吐司" &&
-                page.RowLabel(4) == "全局快捷键" && page.RowLabel(5) == "切档快捷键" &&
-                page.RowLabel(6) == "狂暴模式快捷键" &&
+                page.RowLabel(2) == "屏显提示（OSD）" && page.RowLabel(3) == "数字键盘" &&
+                page.RowLabel(4) == "全屏时显示吐司" && page.RowLabel(5) == "全局快捷键" &&
+                page.RowLabel(6) == "切档快捷键" && page.RowLabel(7) == "狂暴模式快捷键" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
-                page.RowState(5) == "ready" && page.RowState(6) == "ready" &&
+                page.RowState(5) == "ready" && page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
                 page.RowCurrent(2) == "当前：关",
-                "shortcuts: the enable-space key switch, locks, OSD and preferences render live state");
+                "shortcuts: the key switches, OSD, local numpad and preferences render live state");
 
             Check(report, ref failures, page.SelectValue("keyWinLock", "true") &&
                 page.SelectValue("keyFnLock", "true") &&
@@ -1248,7 +1249,20 @@ namespace NUCFix.Ui
                 page.ApplyButton.IsEnabled,
                 "shortcuts: staged switches keep the fixed order and invert the Windows-key write");
 
+            Check(report, ref failures, SystemNumLock.NeedsPress(false, true)
+                && SystemNumLock.NeedsPress(true, false)
+                && !SystemNumLock.NeedsPress(true, true)
+                && !SystemNumLock.NeedsPress(false, false),
+                "shortcuts: the numpad press is only needed when the toggle differs from the target");
+
             // Stage the opposite of the live value: staging something equal to live is cleared.
+            string numLockTarget = SystemNumLock.IsOn() ? "false" : "true";
+            Check(report, ref failures, page.SelectValue("numLock", numLockTarget) &&
+                page.StagedNumLockPreference() == numLockTarget &&
+                page.PendingChanges().Count == 3 &&
+                page.ApplyButton.IsEnabled,
+                "shortcuts: the numpad preference stages locally without a Core write");
+
             string fullscreenTarget = SettingsPage.ReadFullscreenFlag() ? "false" : "true";
             Check(report, ref failures, page.SelectValue("osdFullscreen", fullscreenTarget) &&
                 page.StagedFullscreenPreference() == fullscreenTarget &&
@@ -1277,26 +1291,28 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 7 &&
+            Check(report, ref failures, unreadPage.RowCount == 8 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "ready" &&
                 unreadPage.RowState(4) == "ready" && unreadPage.RowState(5) == "ready" &&
-                unreadPage.RowState(6) == "ready" &&
+                unreadPage.RowState(6) == "ready" && unreadPage.RowState(7) == "ready" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(2) &&
+                unreadPage.RowEnabled(3) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
                 !unreadPage.SelectValue("keyOsd", "true") &&
                 unreadPage.PendingChanges().Count == 0,
-                "shortcuts: an unread key state stays unknown and read-only");
+                "shortcuts: an unread key state stays unknown and read-only, the local numpad does not");
 
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 7 &&
+            Check(report, ref failures, unsupported.RowCount == 8 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
                 unsupported.RowState(2) == "unsupported" && unsupported.RowState(3) == "ready" &&
                 unsupported.RowState(4) == "ready" && unsupported.RowState(5) == "ready" &&
-                unsupported.RowState(6) == "ready" &&
+                unsupported.RowState(6) == "ready" && unsupported.RowState(7) == "ready" &&
                 !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(2) &&
+                unsupported.RowEnabled(3) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
                 !unsupported.SelectValue("keyOsd", "true") &&
                 unsupported.PendingChanges().Count == 0,
@@ -1304,16 +1320,18 @@ namespace NUCFix.Ui
 
             SettingsPage disconnected = new SettingsPage();
             disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
-            Check(report, ref failures, disconnected.RowCount == 7 &&
+            Check(report, ref failures, disconnected.RowCount == 8 &&
                 disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
                 disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
                 disconnected.RowState(4) == "locked" && !disconnected.RowEnabled(4) &&
                 disconnected.RowState(5) == "locked" && !disconnected.RowEnabled(5) &&
                 disconnected.RowState(6) == "locked" && !disconnected.RowEnabled(6) &&
+                disconnected.RowState(7) == "locked" && !disconnected.RowEnabled(7) &&
+                !disconnected.SelectValue("numLock", "true") &&
                 !disconnected.SelectValue("keyOsd", "true") &&
                 !disconnected.SelectValue("hotkeyProfileNext", "Ctrl+Shift+Alt+J") &&
                 disconnected.PendingChanges().Count == 0,
-                "shortcuts: a disconnect locks the OSD switch and the local preferences");
+                "shortcuts: a disconnect locks the OSD switch and every local preference");
 
             try
             {
@@ -1325,7 +1343,7 @@ namespace NUCFix.Ui
                 page.ApplyFullscreenPreference();
                 page.ApplyCompleted(0, 0, false, "");
                 Check(report, ref failures, SettingsPage.ReadFullscreenFlag() == (fullscreenTarget == "true") &&
-                    page.RowCurrent(3) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
+                    page.RowCurrent(4) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
                     page.StagedFullscreenPreference().Length == 0,
                     "shortcuts: applying writes the fullscreen preference and clears its staging");
                 SettingsPage.WriteFullscreenFlag(originalFullscreen);
@@ -1346,6 +1364,8 @@ namespace NUCFix.Ui
 
             Check(report, ref failures, ControlSpec.CanonicalValue("keyWinLock", "True") == "true" &&
                 ControlSpec.CanonicalValue("keyFnLock", "FALSE") == "false" &&
+                ControlSpec.CanonicalValue("numLock", "TRUE") == "true" &&
+                ControlSpec.CanonicalValue("numLock", "1") == null &&
                 ControlSpec.CanonicalValue("keyOsd", "TRUE") == "true" &&
                 ControlSpec.CanonicalValue("keyOsd", "1") == null &&
                 ControlSpec.CanonicalValue("keyWinLock", "maybe") == null,
@@ -1353,8 +1373,11 @@ namespace NUCFix.Ui
 
             Check(report, ref failures, UiState.ItemText("keyOsd") == "屏显提示（OSD）" &&
                 UiState.ItemValueText("keyOsd", "true") == "开" &&
-                UiState.ItemValueText("keyOsd", "false") == "关",
-                "shortcuts: the OSD switch is labelled like the other booleans");
+                UiState.ItemValueText("keyOsd", "false") == "关" &&
+                UiState.ItemText("numLock") == "数字键盘" &&
+                UiState.ItemValueText("numLock", "true") == "开" &&
+                UiState.ItemValueText("numLock", "false") == "关",
+                "shortcuts: the OSD switch and the numpad are labelled like the other booleans");
         }
 
         private static void OsdAutostartTest(StringBuilder report, ref int failures)
@@ -1436,8 +1459,8 @@ namespace NUCFix.Ui
                 CallWindow(window, "OpenTile", "shortcuts");
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
-                    UiState.GetInt(dump, "shortcutRowCount") == 7,
-                    "osd dump: the shortcuts page renders seven rows");
+                    UiState.GetInt(dump, "shortcutRowCount") == 8,
+                    "osd dump: the shortcuts page renders eight rows");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&

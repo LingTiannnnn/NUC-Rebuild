@@ -117,6 +117,8 @@ build.cmd               csc 构建入口
 
 | P5.18 扫描核查与最小修复 | 消掉回滚锁死、热键静默失效、手动降级还原留停服务 | 回滚先还原厂商二进制再恢复 NSS、热键只重试失败项且日志去重、降级还原停服务前预校验并在失败出口拉起、断连意图弹「控制服务已断开」 | 全屏取屏与 prune 异内容 `.bak` 两条经核查为误报，不改代码只写不变量；p4 新增中断残留回滚用例；p2、p3、p4 全 PASS |
 
+| P5.19 小键盘 | 厂商 NumPad 写项实测无硬件效果，改由 UI 在用户会话控制系统 NumLock | `SystemNumLock` 读 toggle 与模拟一次 `VK_NUMLOCK`、数字键盘行改为 UI 本地效果、屏显 `NumPad` 取系统 toggle、厂商写项不进白名单与目录 | UIA 往返真的翻转系统 toggle（脚本侧独立读取）并还原；改键区出数字经人工确认；目录仍 23/17、白名单仍 29；p2、p3、p4 全 PASS |
+
 P1 的补丁范围限定在单个客户端通知边界：捕获 `CommunicationException`、`WebSocketException`，移除失效会话。不把定时器或主循环包进宽泛的 `catch (Exception)`——那样只是不再崩溃，命令会静默丢失。
 
 ## P2.1 Core 边界
@@ -804,6 +806,22 @@ Core 是 Session 0 服务收不到用户键盘，屏显进程是唯一常驻用�
 `build.cmd` 返回 0；四个自检全绿，OSD 覆盖 `TickAction` 四态、`RenderFlag` 的已知/未知/null 分支与断连文案的分段着色。p4 新增「中断残留回滚」用例：真实安装后把状态的 `NssTaskFound`/`NssTaskCreated`/`NssTaskStatePresent` 置 false、`MaxStage` 置 `startup`，NSS 恢复必然失败，断言退出 1 但厂商二进制已回原厂哈希、受管 `.bak` 已清、`UniwillService` 在跑、`LastError` 记的是 NSS 失败。该用例在改代码前先跑一次确认它失败，否则证明不了修复。p2、p3、p4 全 PASS。人工在场确认断连按键出吐司、屏显关时不出、热键被占后放开能在 1 秒内恢复。
 
 `build.cmd` 返回 0；Core 自检 368、UI 自检 306、OSD 自检 85、Installer 自检 50 全绿。p4 110 项、p3 133 项、p2 42 项全 PASS，收尾 `verify` 对仓库基线回 match。中断残留用例先在未改回滚顺序的产物上跑出 FAIL(2)（二进制停在补丁版、受管 `.bak` 残留），改后同一用例全 PASS——判别力来自这两条哈希/残留断言，其余 108 项在改前也全绿。降级还原另有真机探针：无 `.bak` 时 `restore --degraded --stop-service` 在停服务之前拒绝（退出 2），厂商服务全程 Running、二进制未变。观察窗人工确认：断连按键弹「控制服务已断开」，文案与配色正确、按一次弹一次；吐司不抢焦点、打字不中断、任务栏不闪；探针占住组合键时渲染进程只重试失败项（`ok=False` 只记一行，8 秒约 8 次轮询不刷日志），放开后 1 秒内恢复并正常轮切三档与开关狂暴。观察窗另暴露两条本轮不修的既有问题（新起渲染进程首帧前静默、强杀渲染进程后屏显管道会话卡占用），见 `docs/review-deferred.md`。
+
+## P5.19 小键盘：厂商写项无硬件效果，改由 UI 控制系统 NumLock
+
+取证原本记为「写入对硬件生效、只是确认源要退一档」，本轮人工观察窗推翻了它：经 UI 三次开关数字键盘，Core 日志每次 `confirmed=True`、`observed` 等于请求值、耗时约 110 ms，但 87 键改键区始终是字母；打开原厂 NSS 用它自己的数字键盘开关同样无效。所以 `EnableKey(NumPad)` 在本机只被接受并回调确认，不改硬件键态，厂商写项不具备接管前提。真正决定改键区的是系统 NumLock toggle：物理 Fn+NumLock 与模拟一次 `VK_NUMLOCK` 按键都能翻转它并让改键区出数字（人工确认）。
+
+- **为什么必须由 UI 承担。** Core 是 LocalSystem 服务、跑在 session 0，读不到也改不了用户会话的键态；UI 与屏显进程都在用户会话里。因此数字键盘与全屏吐司偏好、热键绑定同类，是 UI 本地效果：不进 Core 白名单、不进厂商能力目录、不进期望状态与启动回放。系统 toggle 本身就是持久态，不需要回放，也不另写注册表偏好去与用户的物理按键互相覆盖。
+- **实现。** 新增 `src/NUCFix.Ui/SystemNumLock.cs`：`IsOn()` 读 toggle，`Set(on)` 在当前态与目标态不同时模拟一次 `VK_NUMLOCK` 按键——toggle 键没有「设为某值」的 API；纯函数 `NeedsPress` 供自检。快捷开关页仍 8 行，「数字键盘」排在屏显提示之后、四个注册表偏好之前，`TryCurrent` 直接读系统态，应用走本地偏好路径（无 Core 更改时直接应用）。
+- **屏显。** `OsdCodes` 加 `case "NumPad"` 显式不信任 vendor status（实测物理按键恒报 0），文案由纯函数 `DescribeNumPad` 给出「数字键盘 开/关」，取系统 `GetKeyState(VK_NUMLOCK)`，厂商事件仅作触发——与 CapsLock 同一范式。尾部「开/关」已在着色词表里，`OsdText` 零改动。厂商对 WCF 写不上报，所以从 UI 开关该行不弹吐司。
+- **探针与读取坑。** `NumPadProbe` 的还原判据原本用不跟随写入的 getter，因此恒 FAIL；改走 `KeyStateNotification` 回调，getter 只作并列报告。新增 `staging/NumLockProbe.exe` 验证模拟按键能否翻转 toggle 并留人工观察窗，`finally` 还原原态。键态读取有三个坑：`GetKeyState` 的 toggle 位是「调用线程最后处理输入消息时」的状态，不泵消息的进程会读到旧值；`GetAsyncKeyState` 的最低位是「自上次查询以来是否按过」，不是 toggle；同步用的 `PeekMessage` 若取 `PM_NOREMOVE` 就**只能调用一次**，套 `while` 会因消息不被移除、恒返回 true 而死循环。UI 与屏显读前各做一次非消费式 peek（不抢 WPF 输入），探针与门脚本用 `PM_REMOVE` 排空。写入后也不能用 `Thread.Sleep` 等生效——阻塞 UI 线程恰好让它处理不了注入的按键，读到的仍是旧值，本轮门就是这样暴露出「系统 toggle 已翻、UI 自报仍旧值」的。
+- **厂商路径记为延后。** 白名单仍 29 项、目录仍 23/17、回放仍 28 项；`CapabilityCatalog` 与 `docs/review-deferred.md` 写明该项不进目录的原因是厂商写入无硬件效果，而不是「尚未做」。
+
+### 验收门
+
+`build.cmd` 返回 0；四个自检全绿。Core 与安装器计数回到白名单 29、目录 23/17、回放 28，并断言目录不含 `keyNumPad`。UI 覆盖 8 行与逐行标签/状态、三个 Core 项的暂存顺序与 Windows 键反转、数字键盘作为本地偏好暂存不进 Core 队列、`NeedsPress` 纯函数、未知/不支持态下本地行仍可用而断连时全部锁灰、文案与规范化。OSD 覆盖 `NumPad` 不信任 vendor status、`DescribeNumPad` 文案、分段着色与回环。p3 新增数字键盘行的 UIA 往返：点到相反值→应用→**由脚本侧独立 `GetKeyState` 读取**断言系统 toggle 真的翻转且 dump 跟随→再点回原值并断言还原；判据不取 UI 自报，否则只是自己与自己一致。p2、p3、p4 全 PASS，收尾 `verify` 回基线、厂商服务在运行。人工在场确认：写开后改键区出数字、写关后回到字母；按物理 Fn+NumLock 弹「数字键盘 开/关」且方向正确；从 UI 写不弹吐司；吐司不抢焦点。
+
+实测：`build.cmd` 返回 0，四个自检全绿（Core 368 / UI 308 / OSD 87 / 安装器 50）。p2 PASS 42 项、p3 PASS 136 项、p4 PASS 110 项。数字键盘往返由脚本侧独立 `GetKeyState` 判定，读到 `False -> true` 的真翻转、dump 跟随，再点回原值并断言还原回 `False`；人工在 p3 打开该行的窗口里按 87 键改键区确认真的出数字，吐司方向与不抢焦点在观察窗确认。收尾 `verify` 回基线 match、`UniwillService` Running、无新增厂商崩溃事件与涉及 NUCFix 的 .NET Runtime 事件。
 
 ## 补丁规格
 

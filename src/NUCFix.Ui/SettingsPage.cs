@@ -78,6 +78,10 @@ namespace NUCFix.Ui
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText)
         };
 
+        public static readonly ControlSpec NumLockPreference =
+            new ControlSpec("numLock", "shortcuts", "数字键盘",
+                new string[] { "false", "true" }, BoolLabel);
+
         public static readonly ControlSpec FullscreenPreference =
             new ControlSpec("osdFullscreen", "shortcuts", "全屏时显示吐司",
                 new string[] { "false", "true" }, BoolLabel);
@@ -100,6 +104,7 @@ namespace NUCFix.Ui
             {
                 if (All[i].Item == item) return All[i];
             }
+            if (item == NumLockPreference.Item) return NumLockPreference;
             if (item == FullscreenPreference.Item) return FullscreenPreference;
             if (item == HotkeyEnabledPreference.Item) return HotkeyEnabledPreference;
             if (item == HotkeyProfileNextSpec.Item) return HotkeyProfileNextSpec;
@@ -153,6 +158,7 @@ namespace NUCFix.Ui
 
             if (item == "benchmarkMode" || item == "passiveCooling"
                 || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
+                || item == "numLock"
                 || item == "osdFullscreen"
                 || item == "hotkeyEnabled"
                 || item == "hotkeyProfileNext"
@@ -358,6 +364,7 @@ namespace NUCFix.Ui
         private string _progressText = "";
         private string _lastWhisperFps = "60";
         private string _lastCustomLimit = "80";
+        private string _pendingNumLock = "";
         private string _pendingFullscreen = "";
         private string _pendingHotkeyEnabled = "";
         private string _pendingHotkeyProfileNext = "";
@@ -557,6 +564,11 @@ namespace NUCFix.Ui
             return changes;
         }
 
+        public string StagedNumLockPreference()
+        {
+            return StagedValue("numLock");
+        }
+
         public string StagedFullscreenPreference()
         {
             return StagedValue("osdFullscreen");
@@ -573,6 +585,16 @@ namespace NUCFix.Ui
             return StagedValue("hotkeyEnabled").Length > 0
                 || StagedValue("hotkeyProfileNext").Length > 0
                 || StagedValue("hotkeyBenchmark").Length > 0;
+        }
+
+        public void ApplyNumLockPreference()
+        {
+            string value = _pendingNumLock;
+            _pendingNumLock = "";
+            if (value.Length == 0) return;
+            SystemNumLock.Set(value == "true");
+            RemoveStaged("numLock");
+            UpdateRows();
         }
 
         public void ApplyFullscreenPreference()
@@ -817,6 +839,7 @@ namespace NUCFix.Ui
             }
             if (CurrentGroup == "shortcuts")
             {
+                AddRow(ControlSpec.NumLockPreference);
                 AddRow(ControlSpec.FullscreenPreference);
                 AddRow(ControlSpec.HotkeyEnabledPreference);
                 AddRow(ControlSpec.HotkeyProfileNextSpec);
@@ -891,7 +914,7 @@ namespace NUCFix.Ui
                 CatalogItem catalogItem = FindCatalogItem(row.Spec.Item);
                 row.Supported = catalogItem != null && catalogItem.TakenOver &&
                     (string.IsNullOrEmpty(catalogItem.Feature) ? _connected : _features.Contains(catalogItem.Feature));
-                if (row.Spec.Item == "osdFullscreen" || row.Spec.Item == "hotkeyEnabled"
+                if (row.Spec.Item == "numLock" || row.Spec.Item == "osdFullscreen" || row.Spec.Item == "hotkeyEnabled"
                     || row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
                     row.Supported = true;
 
@@ -1062,7 +1085,8 @@ namespace NUCFix.Ui
                 return;
             }
 
-            int pending = PendingChanges().Count + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0)
+            int pending = PendingChanges().Count + (StagedValue("numLock").Length > 0 ? 1 : 0)
+                + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyEnabled").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyProfileNext").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyBenchmark").Length > 0 ? 1 : 0);
@@ -1085,12 +1109,13 @@ namespace NUCFix.Ui
             // A rejected send clears _staged below, so a disconnected apply would drop the batch.
             if (!_connected) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
+            _pendingNumLock = StagedValue("numLock");
             _pendingFullscreen = StagedValue("osdFullscreen");
             _pendingHotkeyEnabled = StagedValue("hotkeyEnabled");
             _pendingHotkeyProfileNext = StagedValue("hotkeyProfileNext");
             _pendingHotkeyBenchmark = StagedValue("hotkeyBenchmark");
             // Local preferences are captured before the clear below, like the fullscreen flag.
-            if (changes.Count == 0 && _pendingFullscreen.Length == 0
+            if (changes.Count == 0 && _pendingNumLock.Length == 0 && _pendingFullscreen.Length == 0
                 && _pendingHotkeyEnabled.Length == 0 && _pendingHotkeyProfileNext.Length == 0
                 && _pendingHotkeyBenchmark.Length == 0) return;
 
@@ -1222,6 +1247,11 @@ namespace NUCFix.Ui
             {
                 if (!UiState.GetBool(snapshot, "keyFnLockKnown")) return false;
                 value = UiState.GetBool(snapshot, "keyFnLock") ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "numLock")
+            {
+                value = SystemNumLock.IsOn() ? "true" : "false";
                 return true;
             }
             if (spec.Item == "keyOsd")

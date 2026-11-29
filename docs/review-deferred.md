@@ -66,19 +66,19 @@ UI 写入 `benchmarkMode` 当下可 `confirmed/observed=true`，但 `profile` �
 
 卸载在 T0 损坏时的降级路径由 p4 门禁实测；回滚与卸载共用 `RestoreVendorBinary` 分支，但门禁没有在安装中途同时破坏安装器自己的 T0 再触发回滚。注入需要改写 snapshot 之后、失败之前的 T0，暂无独立用例。
 
-## 数字键盘不在能力目录内
-
-`EnableKey` 的 NumPad 分支走 `KeyLockSetHandler`、`GetCurrentKeyStates` 的 NumPad 项走 `KeyLockGetHandler`，两者在厂商内部都转发到 `IUniwillConsoleService` 的实现，不走 EC——与 WinKey/FnKey 的 `EcKeySetting` 路径不同。**但主端点的 `GetCurrentKeyStates` 实测确实返回 `NumPad` 项**，所以回读源存在，接管不需要连 console 端点。仍未确证的是写入是否生效：P5.1 在 KEY85 上记录为不生效，BIOS 放开小键盘后需重测。本机键盘能力仍声明 `KEY85`（无物理数字键盘），87 键经 NumLock 改键实现。极性采集需要 `keyOsd=true`。取证手段与实测结果见 `docs/recon.md` 的小键盘段；写入与极性确证前该项不进目录。
-
 ## OSD 只渲染已确定极性的类型
 
 屏显已接管：`keyOsd` 写 `EnableOnScreenDisplay`，回读走 `HKLM\SOFTWARE\Uniwill\OSD` 的 `Enable`（无 WCF getter），事件经 `OsdNotification` 进缓存并由第二条管道推给 `NUCFix.Osd.exe` 渲染。厂商服务端只做 EC 码分派与上报，没有任何渲染代码，所以接管必须自带屏显。
 
-status 的极性按类型不同，已确定的有：`WindowsKeyLock` 的 status 是启用标志（锁定写上报 0、解锁写上报 1，真机实测），渲染按反向文案；`FnLock` 反向、`TouchpadOn` 与 `DisableTouchpadToggle` 同向（`SyncTouchPadStatus`/`SyncDisableTouchpadToggleStatus` 的 `state?1:0`）、`AirplaneMode` 同向、`PerformanceMode` 的 status 是 `ProfileIndex`（1 高性能 / 2 均衡 / 3 省电）。`RGBKeyboardBrightness` 已接入（status 为三档索引 0/1/2 → 0/50/100%）；`CapsLock` 渲染改取系统键态（vendor status 实测不可靠）；`MicrophoneMute` 已接入（实测 status0=静音开）；`NumPad` 因 BIOS 关闭延后；`PowerAdapter` 厂商无上报点（见下），电源吐司由屏显进程自研电源状态检测承担。
+status 的极性按类型不同，已确定的有：`WindowsKeyLock` 的 status 是启用标志（锁定写上报 0、解锁写上报 1，真机实测），渲染按反向文案；`FnLock` 反向、`TouchpadOn` 与 `DisableTouchpadToggle` 同向（`SyncTouchPadStatus`/`SyncDisableTouchpadToggleStatus` 的 `state?1:0`）、`AirplaneMode` 同向、`PerformanceMode` 的 status 是 `ProfileIndex`（1 高性能 / 2 均衡 / 3 省电）。`RGBKeyboardBrightness` 已接入（status 为三档索引 0/1/2 → 0/50/100%）；`CapsLock` 渲染改取系统键态（vendor status 实测不可靠）；`MicrophoneMute` 已接入（实测 status0=静音开）；`NumPad` 渲染取系统 `GetKeyState(VK_NUMLOCK)`（vendor status 实测恒 0，与 CapsLock 同一类缺陷），厂商事件仅作触发；`PowerAdapter` 厂商无上报点（见下），电源吐司由屏显进程自研电源状态检测承担。
 
 ## 充电速率厂商没有实现
 
 `FeatureType.BatteryChargeRate = 21` 只是枚举成员：`GetSupportedFeatures` 两个分支的硬编码清单都是 3,4,6,8,9,10,11,12,13,14,17,22，不含 21；三个 WCF 端点没有任何充电速率操作；电池 EC 路径只有充电上限位（1977）与 `IsChargeFullOver24hrs`（1990）；注册表 `BatteryCharging` 只有 `Mode`/`Custom_ChargeLimit`。唯一带 Rate 的 `SystemInfoModel.BatteryInformation.DischargeRate` 只被 `GetBatteryDeviceInfomation` 赋值、全程序集无消费点，Battery 监控字段里也没有速率。这一项已从目录移除而不是标记延后。
+
+## 厂商 NumPad 写项无硬件效果
+
+`EnableKey(NumPad)` 被服务接受并由 `KeyStateNotification` 回调确认（实测三次 UI 开关每次 `confirmed=True`、耗时约 110 ms），但 87 键改键区始终是字母；原厂 NSS 自己的数字键盘开关同样无效。主端点 `GetCurrentKeyStates` 的 NumPad 项也不跟随写入。改键区实际由系统 NumLock toggle 决定：物理 Fn+NumLock 与模拟一次 `VK_NUMLOCK` 按键都能翻转它并让改键区出数字（人工确认）。因此数字键盘由 UI 在用户会话里直接控制该 toggle，厂商写项不进白名单与能力目录。若将来要接管厂商路径，需先确证它在什么条件下才真正落到硬件。取证见 `docs/recon.md` 的小键盘段。
 
 ## 电源适配器事件厂商没有上报点
 
@@ -173,14 +173,6 @@ Core 用 `RestoreFanCurve` 取厂商默认曲线，依据是本版本 `RestoreRa
 ## P5.17：p3 的同键间隔断言对无关耗时敏感
 
 p3 用「写回调用耗时 ≥700 ms」作为 1 秒同键间隔被执行的代理判据。该耗时等于 1000 ms 减去两次 apply 之间其它工作占掉的时间，因此键锁写入与状态文件读取只要慢约 80 ms 就会跌破阈值，而间隔机制本身仍在生效（实测调用阻塞 618 ms 而非立即返回）。`ApplyGapMs`/`IsKeyLockItem`/`WriteGap` 与 `WriteRunner` 的标记时机均未改动。真正的不变量是两次 apply 的间隔 ≥1000 ms，脚本已算出 `$keyWinIntervalMs` 但只报告不断言。收口方向是改断言间隔本身、保留调用耗时作为辅助报告，而不是放宽阈值；本轮未改，避免为了让门通过而动判据。
-
-## 小键盘接管：写入生效但确认源弱于 getter
-
-取证结论是「可以做，但确认方式要退一档」。写 `EnableKey(NumPad)` 对硬件真实生效（人工观察窗确认 87 键改键区出数字），但主端点 `GetCurrentKeyStates` 不跟随（写后 2 秒仍为 `False`），而厂商对 WCF 写不发 `OsdNotification`。唯一可用的确认源是 `KeyStateNotification` 回调——实测写入时收到 `NumPad=True`，它反映厂商接受的值而不是硬件键态，比 getter 回读弱。
-
-接管的落地方式已定：`PerformanceControls` 加 `keyNumPad`，`Apply` 调 `EnableKey(KeyType.NumPad, …)`，`Read` 走缓存（`StateCache.SetKeyStates` 补 `KeyType.NumPad`），`Engine.Set` 对该项改用缓存值做 `WriteRunner` 的确认轮询；目录 shortcuts 组加项（23/17→24/18），`SelfTest` 反转「keyNumPad 已移除」的断言，`DesiredStateStore.TryKeyFor` 加回放键，设置页加行（7→8），渲染侧 `OsdCodes` 加 `case "NumPad"` 并改取系统 `GetKeyState(VK_NUMLOCK)`（厂商 status 实测恒 0，与 CapsLock 同一类缺陷）。
-
-未做的理由是收尾时不想在当天最后一步引入一个需要全量重跑 p2/p3/p4 且确认语义更弱的新写项；方向与改动面都已在上面写清，随时可按此实施。
 
 ## P5.7：光条彩虹不接管，尽管服务接受写入
 

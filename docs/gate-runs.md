@@ -79,3 +79,13 @@
 | P5.18 | p4 | 91ea980 | RESULT: PASS | 110 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p4 |
 | P5.18 | p3 | 91ea980 | RESULT: PASS | 133 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p3 |
 | P5.18 | p2 | 91ea980 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.18 -Gate p2 |
+| P5.19 | p3 | 5af196c | RESULT: FAIL (2) | 0 | 2 | ui selftest exit 1: PASS status: connecting before any snapshot; exception: core selftest failed: exit=1, PASS count=355 (required >= 50), output: PASS coalesce: same key collapses i... | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
+| P5.19 | p2 | 5af196c | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p2 |
+| P5.19 | p3 | 5af196c | RESULT: PASS | 134 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
+| P5.19 | p4 | 5af196c | RESULT: PASS | 110 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p4 |
+| P5.19 | p2 | 5af196c | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p2 |
+| P5.19 | p3 | 5af196c | RESULT: PASS | 135 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
+| P5.19 | p3 | 5af196c | RESULT: FAIL (2) | 133 | 2 | numpad row did not flip the system toggle: live=True dump=False expected=true; numpad row left the system toggle at True expected=False | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
+| P5.19 | p3 | 5af196c | RESULT: PASS | 135 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
+| P5.19 | p4 | 5af196c | RESULT: PASS | 110 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p4 |
+| P5.19 | p3 | 5af196c | RESULT: PASS | 136 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |

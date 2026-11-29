@@ -42,6 +42,10 @@ namespace NUCFix.Core
                 Item("chassisLed", "ChassisLed", false)
             }));
 
+            // keyNumPad is absent: the vendor accepts EnableKey(NumPad) and confirms it by
+            // callback, but the remap area never changes — the vendor's own console switch fails
+            // the same way. The remap area follows the system NumLock toggle, which only a
+            // process in the user session can read or set, so the UI owns that row locally.
             groups.Add(Group("shortcuts", new object[]
             {
                 Item("keyWinLock", "KeyWinLock", true),
@@ -56,9 +60,8 @@ namespace NUCFix.Core
                 Item("vendorConsole", "", true)
             }));
 
-            // batteryChargeRate and keyNumPad are gone, not deferred: the vendor never declares
-            // FeatureType 21 and has no charge-rate operation on any endpoint, and NumPad lock is
-            // forwarded to the console endpoint, which has no client on this machine.
+            // batteryChargeRate is absent because the vendor never implements it: no FeatureType
+            // 21 declaration and no charge-rate operation on any endpoint.
             groups.Add(Group("battery", new object[]
             {
                 Item("batteryMode", "", true),

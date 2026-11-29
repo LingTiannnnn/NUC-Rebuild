@@ -67,6 +67,13 @@ namespace NUCFix.Osd
             Check(OsdCodes.DescribeCaps(true) == "大写锁定 开"
                 && OsdCodes.DescribeCaps(false) == "大写锁定 关",
                 "osd codes: caps text comes from the OS key state");
+            string numpad;
+            Check(!OsdCodes.TryDescribe("NumPad", 0, out numpad)
+                && !OsdCodes.TryDescribe("NumPad", 1, out numpad),
+                "osd codes: NumPad does not trust the vendor status either");
+            Check(OsdCodes.DescribeNumPad(true) == "数字键盘 开"
+                && OsdCodes.DescribeNumPad(false) == "数字键盘 关",
+                "osd codes: numpad text comes from the OS NumLock state");
             Check(OsdCodes.Describe("MicrophoneMute", 0) == "麦克风静音 开"
                 && OsdCodes.Describe("MicrophoneMute", 1) == "麦克风静音 关",
                 "osd codes: microphone mute status0 means muted (measured)");
@@ -101,7 +108,7 @@ namespace NUCFix.Osd
 
         private static void IgnoredTypes()
         {
-            string[] pending = { "NumPad", "PowerAdapter" };
+            string[] pending = { "PowerAdapter" };
             bool allIgnored = true;
             foreach (string type in pending)
             {
@@ -239,7 +246,9 @@ namespace NUCFix.Osd
                 && Split("麦克风静音 开", "麦克风静音 ", "开", OsdText.On)
                 && Split("麦克风静音 关", "麦克风静音 ", "关", OsdText.Off)
                 && Split("大写锁定 开", "大写锁定 ", "开", OsdText.On)
-                && Split("大写锁定 关", "大写锁定 ", "关", OsdText.Off),
+                && Split("大写锁定 关", "大写锁定 ", "关", OsdText.Off)
+                && Split("数字键盘 开", "数字键盘 ", "开", OsdText.On)
+                && Split("数字键盘 关", "数字键盘 ", "关", OsdText.Off),
                 "osd text: on/off toasts colour only the trailing state word");
             Check(Split("电源已连接", "电源", "已连接", OsdText.On)
                 && Split("电源已断开", "电源", "已断开", OsdText.Off),
@@ -260,6 +269,7 @@ namespace NUCFix.Osd
             string[] all = { "高性能", "均衡", "省电", "Win 键已锁定", "Win 键已解锁",
                 "Fn 键已锁定", "Fn 键已解锁", "触摸板 开", "触摸板 关", "飞行模式 开", "飞行模式 关",
                 "麦克风静音 开", "麦克风静音 关", "大写锁定 开", "大写锁定 关",
+                "数字键盘 开", "数字键盘 关",
                 "电源已连接", "电源已断开", "键盘亮度 0%", "键盘亮度 50%", "键盘亮度 100%",
                 "狂暴模式", "狂暴模式 关", "控制服务已断开" };
             bool roundTrip = true;

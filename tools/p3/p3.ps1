@@ -43,6 +43,10 @@ $startTime = $null
 $servicePid = 0
 $script:perfOriginals = $null
 $script:restoreCore = $null
+# The hotkey pin outlives perfOriginals, which is cleared once the final restore succeeds.
+# A separate flag is needed because $null is a legitimate original value (registry value absent).
+$script:hotkeyOriginal = $null
+$script:hotkeyPinned = $false
 
 Start-Transcript -Path $log -Force | Out-Null
 
@@ -133,6 +137,48 @@ function Normalize-Bool($value) {
     if ($text -ieq 'true') { return 'true' }
     if ($text -ieq 'false') { return 'false' }
     return $text
+}
+
+function Get-SystemNumLock {
+    if (-not ('P3NumLockWin32' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class P3NumLockWin32 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
+    [DllImport("user32.dll")] public static extern short GetKeyState(int nVirtKey);
+    [DllImport("user32.dll")] public static extern bool PeekMessage(out MSG msg, IntPtr hWnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+    // GetKeyState reports the toggle as of the last input message this thread processed, so
+    // peeking first is what makes the read current in a script host. PM_REMOVE drains the queue;
+    // PM_NOREMOVE would leave the message in place and spin here forever.
+    public static bool NumLockOn() {
+        MSG msg;
+        while (PeekMessage(out msg, IntPtr.Zero, 0, 0, 1)) { }
+        return (GetKeyState(0x90) & 1) != 0;
+    }
+    public static void Press() {
+        byte scan = (byte)MapVirtualKey(0x90, 0);
+        keybd_event(0x90, scan, 0, UIntPtr.Zero);
+        keybd_event(0x90, scan, 2, UIntPtr.Zero);
+    }
+}
+"@
+    }
+    return [P3NumLockWin32]::NumLockOn()
+}
+
+function Set-SystemNumLock([bool]$want) {
+    if ((Get-SystemNumLock) -eq $want) { return $true }
+    [P3NumLockWin32]::Press()
+    $deadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $deadline) {
+        if ((Get-SystemNumLock) -eq $want) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
 }
 
 function Get-LiveValue($snapshot, [string]$item) {
@@ -924,10 +970,10 @@ try {
     }
     # Hotkeys default on and keep the renderer resident, so the OSD lifecycle assertions need
     # them pinned off; the observed value is restored in finally.
-    $hotkeyOriginal = Get-HotkeyFlag
+    $script:hotkeyOriginal = Get-HotkeyFlag
     Set-HotkeyFlag 0
+    $script:hotkeyPinned = $true
     $script:perfOriginals = @{
-        hotkeyFlag = $hotkeyOriginal
         profile = [string]$perfBefore.profile
         benchmarkMode = Normalize-Bool $perfBefore.benchmarkMode
         passiveCooling = Normalize-Bool $perfBefore.passiveCooling
@@ -2068,10 +2114,10 @@ try {
             Fail 'could not invoke the shortcuts tile'
         }
         else {
-            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 7 } 10
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 8 } 10
             if ($ds -eq $null) {
                 $dsLast = Read-Dump $dump1
-                Fail ('shortcuts page did not open with seven rows: page=' + [string]$dsLast.page +
+                Fail ('shortcuts page did not open with eight rows: page=' + [string]$dsLast.page +
                     ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
             }
             else {
@@ -2108,6 +2154,53 @@ try {
                     Pass 'fullscreen preference off writes dword 0'
                 } else {
                     Fail 'fullscreen preference off did not reach HKCU or the dump'
+                }
+                # The numpad row is a local system effect, so the verdict is the real NumLock
+                # toggle read independently of the UI, not a vendor flag.
+                $script:numLockOriginal = Get-SystemNumLock
+                $numLockOriginal = $script:numLockOriginal
+                $numLockTarget = 'true'
+                if ($numLockOriginal) { $numLockTarget = 'false' }
+                $numLockWant = ($numLockTarget -eq 'true')
+                $nlClick = Invoke-UiElement $ui1.Id ('Setting.numLock.' + $numLockTarget)
+                $nlApply = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $nlDone = $false
+                $deadline = (Get-Date).AddSeconds(10)
+                while ((Get-Date) -lt $deadline) {
+                    if ((Get-SystemNumLock) -eq $numLockWant) { $nlDone = $true; break }
+                    Start-Sleep -Milliseconds 200
+                }
+                $nlDumpOk = $false
+                $deadline = (Get-Date).AddSeconds(5)
+                while ((Get-Date) -lt $deadline) {
+                    $nlDump = Read-Dump $dump1
+                    if ((Normalize-Bool $nlDump.numLock) -eq $numLockTarget) { $nlDumpOk = $true; break }
+                    Start-Sleep -Milliseconds 200
+                }
+                if ($nlClick -and $nlApply -and $nlDone -and $nlDumpOk) {
+                    Pass ('numpad row flips the system NumLock toggle: ' + $numLockOriginal + ' -> ' + $numLockTarget)
+                } else {
+                    Fail ('numpad row did not flip the system toggle: click=' + $nlClick + ' apply=' + $nlApply +
+                        ' live=' + (Get-SystemNumLock) + ' dump=' + [string]$nlDump.numLock +
+                        ' dumpOk=' + $nlDumpOk + ' expected=' + $numLockTarget)
+                }
+                $numLockBack = 'false'
+                if ($numLockOriginal) { $numLockBack = 'true' }
+                $null = Invoke-UiElement $ui1.Id ('Setting.numLock.' + $numLockBack)
+                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $nlBack = $false
+                $deadline = (Get-Date).AddSeconds(10)
+                while ((Get-Date) -lt $deadline) {
+                    if ((Get-SystemNumLock) -eq $numLockOriginal) { $nlBack = $true; break }
+                    Start-Sleep -Milliseconds 200
+                }
+                # A missed click must not leave the machine's toggle flipped for the rest of the run.
+                if (-not $nlBack) { $nlBack = Set-SystemNumLock $numLockOriginal }
+                if ($nlBack) {
+                    Pass ('numpad row restored the system NumLock toggle to ' + $numLockOriginal)
+                } else {
+                    Fail ('numpad row left the system toggle at ' + (Get-SystemNumLock) +
+                        ' expected=' + $numLockOriginal)
                 }
                 if (Capture-Ui $ui1.Id $shotShortcuts) { Pass ('screenshot saved (shortcuts page): ' + $shotShortcuts) } else { Fail 'shortcuts page screenshot failed' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
@@ -2804,12 +2897,17 @@ catch {
     Fail ("exception: " + $_.Exception.Message)
 }
 finally {
-    if ($script:perfOriginals -ne $null -and $script:perfOriginals.ContainsKey('hotkeyFlag')) {
-        # Indexer into a local: a scoped property access in argument mode binds as a string,
-        # which made the int cast throw and the old empty catch swallow the restore.
-        $hotkeyRestore = $script:perfOriginals['hotkeyFlag']
+    if ($script:numLockOriginal -ne $null) {
+        if (-not (Set-SystemNumLock ([bool]$script:numLockOriginal))) {
+            Fail ('system NumLock toggle not restored: live=' + (Get-SystemNumLock) +
+                ' expected=' + $script:numLockOriginal)
+        }
+    }
+    if ($script:hotkeyPinned) {
+        $hotkeyRestore = $script:hotkeyOriginal
         try { Set-HotkeyFlag $hotkeyRestore }
         catch { Fail ('hotkey preference restore failed: ' + $_.Exception.Message) }
+        $script:hotkeyPinned = $false
         # Verify after the pin is lifted: during the run the gate holds it at 0 on purpose.
         $hotkeyAfter = Get-HotkeyFlag
         if (($hotkeyAfter -eq $null -and $hotkeyRestore -eq $null) -or

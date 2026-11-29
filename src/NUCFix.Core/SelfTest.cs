@@ -341,7 +341,7 @@ namespace NUCFix.Core
             }
             Check(osdItemCount == 23 && osdTakenOver == 17, "catalog: 23 items / 17 taken over");
             Check(!osdShortcutsHasNumPad && !osdBatteryHasRate,
-                "catalog: keyNumPad and batteryChargeRate are removed, not deferred");
+                "catalog: neither keyNumPad nor batteryChargeRate is a vendor write item");
             Check(CapabilityCatalog.TakenOverItems.Length == 17, "catalog: taken-over list has 17 entries");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)

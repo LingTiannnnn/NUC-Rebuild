@@ -4,9 +4,9 @@ using System.Globalization;
 namespace NUCFix.Osd
 {
     // The vendor reports a raw status whose meaning differs per type: WindowsKeyLock carries
-    // the enable flag (0 = blocked), FnLock is inverted. CapsLock is rendered from the OS key
-    // state because its vendor status measured unreliable. Types without a measured or
-    // unambiguous IL source are ignored rather than drawn wrong.
+    // the enable flag (0 = blocked), FnLock is inverted. CapsLock and NumPad are rendered from
+    // the OS key state because their vendor status measured unreliable. Types without a measured
+    // or unambiguous IL source are ignored rather than drawn wrong.
     internal static class OsdCodes
     {
         public static bool TryDescribe(string type, int status, out string text)
@@ -25,6 +25,8 @@ namespace NUCFix.Osd
                     text = status == 0 ? "Fn 键已锁定" : "Fn 键已解锁";
                     return true;
                 case "CapsLock":
+                    return false;
+                case "NumPad":
                     return false;
                 case "MicrophoneMute":
                     if (status == 0) { text = "麦克风静音 开"; return true; }
@@ -64,6 +66,11 @@ namespace NUCFix.Osd
         public static string DescribeCaps(bool on)
         {
             return on ? "大写锁定 开" : "大写锁定 关";
+        }
+
+        public static string DescribeNumPad(bool on)
+        {
+            return on ? "数字键盘 开" : "数字键盘 关";
         }
 
         // A hotkey is system-wide and consumes the press, so an intent that never reached Core

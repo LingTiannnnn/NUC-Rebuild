@@ -323,6 +323,7 @@ namespace NUCFix.Ui
                 case "batteryChargeLimit": return "自定义充电上限";
                 case "keyWinLock": return "Windows 键";
                 case "keyFnLock": return "Fn 锁定";
+                case "numLock": return "数字键盘";
                 case "keyOsd": return "屏显提示（OSD）";
                 case "displayMode": return "显示模式";
                 case "displayModeConfig": return "显示色彩";
@@ -360,6 +361,7 @@ namespace NUCFix.Ui
                 case "benchmarkMode":
                 case "passiveCooling":
                 case "keyFnLock":
+                case "numLock":
                 case "keyOsd":
                 case "keyboardLedsEnabled":
                 case "displayModeManagement":

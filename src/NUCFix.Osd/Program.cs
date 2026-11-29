@@ -107,10 +107,11 @@ namespace NUCFix.Osd
                     lastSeq = seq;
 
                     string type = frame.ContainsKey("type") ? frame["type"] as string : null;
-                    string text = type == "CapsLock"
-                        ? OsdCodes.DescribeCaps(OsdKeyState.CapsOn())
-                        : OsdCodes.Describe(type, OsdCodes.ParseStatus(
-                            frame.ContainsKey("status") ? frame["status"] : null));
+                    string text;
+                    if (type == "CapsLock") text = OsdCodes.DescribeCaps(OsdKeyState.CapsOn());
+                    else if (type == "NumPad") text = OsdCodes.DescribeNumPad(OsdKeyState.NumPadOn());
+                    else text = OsdCodes.Describe(type, OsdCodes.ParseStatus(
+                        frame.ContainsKey("status") ? frame["status"] : null));
                     if (text.Length == 0) return;
                     PresentIfAllowed(overlay, text);
                 });

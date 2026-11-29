@@ -823,9 +823,11 @@ namespace NUCFix.Ui
 
         private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
         {
-            if (writes.Count == 0 && (_settingsPage.StagedFullscreenPreference().Length > 0
+            if (writes.Count == 0 && (_settingsPage.StagedNumLockPreference().Length > 0
+                || _settingsPage.StagedFullscreenPreference().Length > 0
                 || _settingsPage.HasPendingHotkeys()))
             {
+                _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, false, "");
@@ -836,6 +838,7 @@ namespace NUCFix.Ui
             string error;
             if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
             {
+                _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
@@ -1091,6 +1094,7 @@ namespace NUCFix.Ui
                 _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
                 if (_writePage == _settingsPage)
                 {
+                    _settingsPage.ApplyNumLockPreference();
                     _settingsPage.ApplyFullscreenPreference();
                     _settingsPage.ApplyHotkeyPreferences();
                 }
@@ -1330,6 +1334,7 @@ namespace NUCFix.Ui
                 state["keyWinLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLockKnown");
                 state["keyFnLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLock");
                 state["keyFnLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLockKnown");
+                state["numLock"] = SystemNumLock.IsOn();
                 state["keyOsd"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsd");
                 state["keyOsdKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsdKnown");
                 state["osdSeq"] = _snapshot != null ? UiState.GetInt(_snapshot, "osdSeq") : 0;
