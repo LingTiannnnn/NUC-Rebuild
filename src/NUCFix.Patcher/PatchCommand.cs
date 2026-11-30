@@ -13,6 +13,7 @@ internal sealed class PatchSpec
     public int ExpectedSites { get; set; }
     public List<string> TargetInterfaces { get; set; }
     public List<string> CatchTypes { get; set; }
+    public PowerWallSpec PowerWall { get; set; }
 }
 
 internal static class PatchCommand
@@ -210,6 +211,29 @@ internal static class PatchCommand
             return 2;
         }
 
+        // The two patch kinds are counted separately: merging them would trip the catch-site
+        // assertion above, and a silent wall pass would ship a binary that looks patched but
+        // still writes factory walls.
+        int wallSites = 0;
+        bool wallRan = spec != null && spec.PowerWall != null;
+        if (wallRan)
+        {
+            string wallError;
+            if (!PowerWallPatch.Apply(mod, spec.PowerWall, out wallSites, out wallError))
+            {
+                Console.WriteLine("refused   : power wall pass failed: " + wallError);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+            if (spec.PowerWall.ExpectedSites > 0 && wallSites != spec.PowerWall.ExpectedSites)
+            {
+                Console.WriteLine("refused   : wall site count mismatch, expected "
+                    + spec.PowerWall.ExpectedSites + " got " + wallSites);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+        }
+
         string temp = output + ".tmp";
         try
         {
@@ -238,6 +262,7 @@ internal static class PatchCommand
         Console.WriteLine();
         Console.WriteLine("methods   : " + methodsPatched + " patched, " + methodsSkipped + " already guarded");
         Console.WriteLine("sites     : " + sitesPatched);
+        if (wallRan) Console.WriteLine("wallSites : " + wallSites);
         if (placement.BackupCreated)
         {
             Console.WriteLine("backup    : " + placement.BackupPath + " sha256 " + placement.BackupSha256);

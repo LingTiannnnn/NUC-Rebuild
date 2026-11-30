@@ -12,5 +12,12 @@
     "System.ServiceModel.CommunicationException",
     "System.TimeoutException",
     "System.ObjectDisposedException"
-  ]
+  ],
+  "PowerWall": {
+    "Field": "UniwillManager.UWPowerModeData",
+    "ExpectedSites": 8,
+    "HelperType": "UniwillManager.NucFixPowerWall",
+    "RegistryKey": "HKEY_LOCAL_MACHINE\\SOFTWARE\\NUCFix\\PowerWall",
+    "RegistryValue": "Walls"
+  }
 }
