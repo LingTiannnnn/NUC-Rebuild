@@ -39,10 +39,18 @@ namespace NUCFix.Core
         private DateTime _nextConnectAttemptUtc = DateTime.MinValue;
         private DateTime _lastServiceStartUtc = DateTime.MinValue;
 
+        private long _sysMonCount = -1;
+        private DateTime _sysMonChangedUtc = DateTime.MinValue;
+        private DateTime _sysMonResubscribedUtc = DateTime.MinValue;
+
         internal const int SetWaitMs = 5000;
         private const int SetBodyBudgetMs = 4500;
         private const int ConfirmWindowMs = 2000;
         private const int ConfirmPollMs = 100;
+        // The vendor pushes each channel about every two seconds. StopMonitoring is a
+        // vendor-wide switch, so any other client can stop the push for this one too.
+        private const int SysMonSilenceMs = 15000;
+        private const int SysMonRecoverMs = 15000;
 
         public Engine(string address, string pipeName, bool autoStartService, Logger log)
             : this(address, pipeName, autoStartService, log, null)
@@ -447,6 +455,7 @@ namespace NUCFix.Core
             if (_running) TickReplay(connected);
             if (connected) TickVendorConsole();
             if (connected) TickPerformanceProfile();
+            if (connected) TickSysMonWatchdog();
 
             WorkItem item = _queue.Take(250);
             if (item == null) return;
@@ -503,6 +512,52 @@ namespace NUCFix.Core
             {
                 _log.Error("vendor console tick", ex);
             }
+        }
+
+        // The WCF channel stays healthy when the vendor's monitoring timer dies, so connected
+        // and lastReadUtc both keep looking fine while every metric ages. Count the pushes.
+        private void TickSysMonWatchdog()
+        {
+            UniwillClient client = _client;
+            if (client == null) return;
+
+            DateTime now = DateTime.UtcNow;
+            long count = _cache.Notifications;
+            if (count != _sysMonCount)
+            {
+                _sysMonCount = count;
+                _sysMonChangedUtc = now;
+                _sysMonResubscribedUtc = DateTime.MinValue;
+                return;
+            }
+            if (_sysMonChangedUtc == DateTime.MinValue)
+            {
+                _sysMonChangedUtc = now;
+                return;
+            }
+            if ((now - _sysMonChangedUtc).TotalMilliseconds < SysMonSilenceMs) return;
+
+            if (_sysMonResubscribedUtc == DateTime.MinValue)
+            {
+                string error;
+                bool ok = client.Subscribe(out error);
+                _sysMonResubscribedUtc = now;
+                _log.Write("sysmon silent " + ((long)(now - _sysMonChangedUtc).TotalMilliseconds)
+                    + "ms; resubscribed ok=" + ok + (string.IsNullOrEmpty(error) ? "" : " error=" + error));
+                return;
+            }
+            if ((now - _sysMonResubscribedUtc).TotalMilliseconds < SysMonRecoverMs) return;
+
+            _log.Write("sysmon still silent after resubscribe; dropping the backend session");
+            _sysMonResubscribedUtc = DateTime.MinValue;
+            _sysMonCount = -1;
+            _sysMonChangedUtc = DateTime.MinValue;
+            try { client.Dispose(); } catch { }
+            _client = null;
+            _cache.SetConnected(false, 0);
+            _cache.SetError("sysmon push did not recover");
+            _nextConnectAttemptUtc = DateTime.UtcNow;
+            _stableSinceUtc = DateTime.MinValue;
         }
 
         // The performance hotkey changes the vendor profile without a Core write, so the
@@ -716,6 +771,9 @@ namespace NUCFix.Core
             // service immediately instead of waiting out a window from the previous one.
             _lastServiceStartUtc = DateTime.MinValue;
             _stableSinceUtc = DateTime.UtcNow;
+            _sysMonCount = -1;
+            _sysMonChangedUtc = DateTime.MinValue;
+            _sysMonResubscribedUtc = DateTime.MinValue;
             _cache.SetConnected(true, ServicePid());
             if (partial != null) _cache.SetError(partial);
             _log.Write("backend connected pid=" + ServicePid());

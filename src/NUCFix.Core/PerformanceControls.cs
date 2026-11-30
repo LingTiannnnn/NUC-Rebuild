@@ -38,7 +38,7 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
+            "profileConfig", "cpuPower", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
             "displayModeConfig", "displayModeRecover", "displayModeManagement",
             "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
@@ -223,6 +223,19 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "cpuPower")
+            {
+                string text = raw as string;
+                PowerWallValue wall;
+                if (text == null || !PowerWallState.TryParse(text, out wall))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = PowerWallState.Format(wall);
+                return true;
+            }
+
             if (item == "displayModeConfig")
             {
                 string text = raw as string;
@@ -404,6 +417,19 @@ namespace NUCFix.Core
                 return "";
             }
 
+            if (item == "cpuPower")
+            {
+                // Whisper writes its own hardcoded pairs straight to EC and bypasses the mode
+                // cache, so a commit here could never take effect. Benchmark owns Mode 4 only;
+                // the other three rows cannot be re-applied while it holds the hardware.
+                if (client.ReadWhisperMode() != WhisperModeType.Off) return "whisper mode is on";
+                PowerWallValue wall;
+                if (!PowerWallState.TryParse(canonical, out wall)) return "invalid power wall";
+                if (client.ReadPerformanceState().BenchmarkMode && wall.Mode != "Benchmark")
+                    return "benchmark mode is on";
+                return "";
+            }
+
             if (item == "profile" || item == "passiveCooling" || item == "whisperMode"
                 || item == "whisperFps" || item == "profileConfig")
             {
@@ -494,6 +520,21 @@ namespace NUCFix.Core
                 PerformanceState state = client.ReadPerformanceState();
                 client.UpdateProfile(config.Index, Mode(config.AcCpu, config.AcFan), Mode(config.DcCpu, config.DcFan));
                 if (state.SelectedProfileIndex == config.Index) client.ApplyProfile(config.Index);
+                return;
+            }
+
+            if (item == "cpuPower")
+            {
+                PowerWallValue wall;
+                if (!PowerWallState.TryParse(canonical, out wall)) throw new PowerWallCommitException();
+                if (!PowerWallState.TryWrite(wall.Mode, wall.Pl1, wall.Pl2)) throw new PowerWallCommitException();
+                client.ReadPowerWalls();
+                // The patched service reads the blob on every wall write, so re-applying the
+                // active path is what carries the new value to EC now instead of at the next
+                // switch. Benchmark re-applies Mode 4; Whisper was already refused by Guard.
+                PerformanceState state = client.ReadPerformanceState();
+                if (state.BenchmarkMode) client.ApplyBenchmark(true);
+                else client.ApplyProfile(state.SelectedProfileIndex);
                 return;
             }
 
@@ -655,6 +696,15 @@ namespace NUCFix.Core
                 if (!TryParseProfileConfig(client.ReadProfiles(), canonical, out requested))
                     throw new ProfileNotFoundException();
                 return FormatProfileConfig(requested);
+            }
+
+            if (item == "cpuPower")
+            {
+                PowerWallValue requested;
+                if (!PowerWallState.TryParse(canonical, out requested)) return "";
+                int pl1, pl2;
+                if (!PowerWallState.TryRead(requested.Mode, out pl1, out pl2)) return "";
+                return PowerWallState.Format(new PowerWallValue { Mode = requested.Mode, Pl1 = pl1, Pl2 = pl2 });
             }
 
             if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "false" : "true";
@@ -822,6 +872,10 @@ namespace NUCFix.Core
 
         private sealed class ProfileNotFoundException : Exception { }
         private sealed class ProfileConfigInvalidException : Exception { }
+
+        // The wall lives in the registry the patched service reads; a failed commit means the
+        // value never reached the channel, so the write must not be confirmed.
+        private sealed class PowerWallCommitException : Exception { }
 
         private static bool TryParseProfileConfig(string text, out ProfileConfigValue config)
         {

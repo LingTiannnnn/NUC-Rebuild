@@ -227,6 +227,10 @@ namespace NUCFix.Core
             bool managementEnabled;
             TryReadDisplayManagement(out managementEnabled);
 
+            // No WCF operation reports PL1/PL2. The blob the patched service reads is both the
+            // value channel and the only readback; without it the service writes factory pairs.
+            ReadPowerWalls();
+
             try
             {
                 Tuple<int, int> timers = _proxy.GetIdleTimerValue();
@@ -460,6 +464,14 @@ namespace NUCFix.Core
             if (!DisplayColorState.TryReadManagement(out enabled)) return false;
             _cache.SetDisplayModeManagement(enabled);
             return true;
+        }
+
+        // No vendor notification carries the walls, so the write path calls this too: otherwise
+        // the reply snapshot and every watch frame keep serving the pre-commit pair.
+        public void ReadPowerWalls()
+        {
+            byte[] walls;
+            _cache.SetPowerWalls(PowerWallState.TryReadBlob(out walls) ? walls : null);
         }
 
         // Writes are addressed by the index the vendor service assigned to each saved mode, so

@@ -19,16 +19,19 @@ namespace NUCFix.Core
     {
         public const string ProfileConfigPrefix = "profileConfig.";
         public const string DisplayModeConfigPrefix = "displayModeConfig.";
+        public const string CpuPowerPrefix = "cpuPower.";
 
-        // Replay order is fixed: configurations first, then the active profile, then the
-        // settings that a profile application can reset. Key locks follow because they are
-        // independent of the profile and also belong to the cross-process desired state; the
-        // display mode is independent of the profile in the same way. Keyboard lighting is
-        // last: the switch goes first so an off state can suppress the color/brightness items.
-        // The lightbar follows the keyboard; it has no separate switch, so an extinguished
-        // color is replayed as the color 0|0|0 and needs no suppression rule.
+        // Replay order is fixed: power walls first, because applying a profileConfig re-applies
+        // the active profile and the patched service reads the wall blob during that write; then
+        // configurations, then the active profile, then the settings that a profile application
+        // can reset. Key locks follow because they are independent of the profile and also belong
+        // to the cross-process desired state; the display mode is independent in the same way.
+        // Keyboard lighting is last: the switch goes first so an off state can suppress the
+        // color/brightness items. The lightbar follows the keyboard; it has no separate switch,
+        // so an extinguished color is replayed as the color 0|0|0 and needs no suppression rule.
         public static readonly string[] Order =
         {
+            "cpuPower.Performance", "cpuPower.Balanced", "cpuPower.BatterySaver", "cpuPower.Benchmark",
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
             "keyOsd", "displayMode", "displayModeManagement",
@@ -46,6 +49,8 @@ namespace NUCFix.Core
                 return "profileConfig";
             if (key != null && key.StartsWith(DisplayModeConfigPrefix, StringComparison.Ordinal))
                 return "displayModeConfig";
+            if (key != null && key.StartsWith(CpuPowerPrefix, StringComparison.Ordinal))
+                return "cpuPower";
             return key;
         }
 
@@ -60,6 +65,10 @@ namespace NUCFix.Core
             if (key.StartsWith(DisplayModeConfigPrefix, StringComparison.Ordinal))
             {
                 return PerformanceControls.IsDisplayModeName(key.Substring(DisplayModeConfigPrefix.Length));
+            }
+            if (key.StartsWith(CpuPowerPrefix, StringComparison.Ordinal))
+            {
+                return PowerWallState.IsModeName(key.Substring(CpuPowerPrefix.Length));
             }
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
@@ -91,6 +100,14 @@ namespace NUCFix.Core
                 if (parts.Length != 5) return false;
                 if (parts[0] != "Performance" && parts[0] != "Balanced" && parts[0] != "BatterySaver") return false;
                 key = ProfileConfigPrefix + parts[0];
+                return true;
+            }
+
+            if (item == "cpuPower")
+            {
+                PowerWallValue wall;
+                if (!PowerWallState.TryParse(canonical, out wall)) return false;
+                key = CpuPowerPrefix + wall.Mode;
                 return true;
             }
 
@@ -130,7 +147,7 @@ namespace NUCFix.Core
             string error;
             if (!PerformanceControls.TryCanonicalize(item, value, out canonical, out error)) return false;
             if (canonical != value) return false;
-            if (item == "profileConfig")
+            if (item == "profileConfig" || item == "cpuPower")
             {
                 string expected;
                 if (!TryKeyFor(item, canonical, out expected)) return false;

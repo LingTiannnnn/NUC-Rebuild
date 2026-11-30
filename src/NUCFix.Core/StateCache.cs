@@ -79,6 +79,8 @@ namespace NUCFix.Core
         private readonly List<Dictionary<string, object>> _displayModes = new List<Dictionary<string, object>>();
         private readonly List<Dictionary<string, object>> _fanCurveDefaults = new List<Dictionary<string, object>>();
         private bool _fanCurveDefaultsKnown;
+        private readonly List<Dictionary<string, object>> _powerWalls = new List<Dictionary<string, object>>();
+        private bool _powerWallsKnown;
         private bool _auroraEnabled;
         private bool _auroraEnabledKnown;
         private long _notifications;
@@ -97,6 +99,13 @@ namespace NUCFix.Core
         private void MarkRead()
         {
             _lastReadUtc = DateTime.UtcNow;
+        }
+
+        // SysMon pushes are the only proof the vendor's monitoring timer is alive; lastReadUtc
+        // also advances from the five-second component read, so it cannot stand in for this.
+        public long Notifications
+        {
+            get { lock (_gate) return _notifications; }
         }
 
         public void SetConnected(bool connected, int pid)
@@ -579,6 +588,50 @@ namespace NUCFix.Core
             }
         }
 
+        // The wall blob is registry state, not device data, so it deliberately does not touch
+        // lastReadUtc. A missing or short blob stays unknown rather than falling back to factory.
+        public void SetPowerWalls(byte[] blob)
+        {
+            lock (_gate)
+            {
+                _powerWalls.Clear();
+                // No blob means no override, and the patched service then falls through to the
+                // vendor's own factory pair. That pair is the effective wall, not an unknown.
+                _powerWallsKnown = true;
+                for (int i = 0; i < PowerWallState.ModeNames.Length; i++)
+                {
+                    int pl1 = blob == null ? PowerWallState.DefaultPl1[i] : blob[i * 2];
+                    int pl2 = blob == null ? PowerWallState.DefaultPl2[i] : blob[i * 2 + 1];
+                    _powerWalls.Add(PowerWallMap(PowerWallState.ModeNames[i], pl1, pl2));
+                }
+            }
+        }
+
+        private static Dictionary<string, object> PowerWallMap(string mode, int pl1, int pl2)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["mode"] = mode;
+            map["pl1"] = pl1;
+            map["pl2"] = pl2;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> CopyPowerWalls(List<Dictionary<string, object>> source)
+        {
+            List<Dictionary<string, object>> copy = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> entry in source)
+                copy.Add(new Dictionary<string, object>(entry));
+            return copy;
+        }
+
+        private static List<Dictionary<string, object>> PowerWallDefaults()
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            for (int i = 0; i < PowerWallState.ModeNames.Length; i++)
+                list.Add(PowerWallMap(PowerWallState.ModeNames[i], PowerWallState.DefaultPl1[i], PowerWallState.DefaultPl2[i]));
+            return list;
+        }
+
         private static Dictionary<string, object> FanCurveMap(FanCurveSetting curve)
         {
             int count = curve.FanCurve == null ? 0 : curve.FanCurve.Count;
@@ -827,6 +880,9 @@ namespace NUCFix.Core
                 snap["lightbarLastColorDc"] = _lightbarLastColorDc;
                 snap["fanCurveDefaults"] = CopyFanCurveDefaults(_fanCurveDefaults);
                 snap["fanCurveDefaultsKnown"] = _fanCurveDefaultsKnown;
+                snap["cpuPower"] = CopyPowerWalls(_powerWalls);
+                snap["cpuPowerKnown"] = _powerWallsKnown;
+                snap["cpuPowerDefaults"] = PowerWallDefaults();
                 snap["powerPluggedIn"] = powerPluggedIn;
                 snap["powerKnown"] = powerKnown;
                 snap["batteryCharge"] = _batteryCharge;
