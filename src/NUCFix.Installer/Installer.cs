@@ -197,6 +197,7 @@ namespace NUCFix.Installer
                 string restoreError;
                 if (!RestoreVendorBinary(options, state, out restoreError))
                     throw new InvalidOperationException("restore failed: " + restoreError);
+                RemovePowerWallBlob();
 
                 DeleteInstallDirectory(state.InstallDir);
                 Shortcut.Delete(state.ShortcutPath);
@@ -430,6 +431,14 @@ namespace NUCFix.Installer
             }
         }
 
+        // The vendor restore only reimports SOFTWARE\Uniwill, so the override blob the patched
+        // service reads has to be removed explicitly or a later install inherits stale walls.
+        private static void RemovePowerWallBlob()
+        {
+            try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\NUCFix\PowerWall", false); }
+            catch (Exception ex) { InstallerLog.Write("power wall blob: " + ex.Message); }
+        }
+
         private static void LogOutput(string prefix, string output)
         {
             if (string.IsNullOrEmpty(output)) return;
@@ -648,6 +657,7 @@ namespace NUCFix.Installer
                         string restoreError;
                         if (!RestoreVendorBinary(options, state, out restoreError))
                             throw new InvalidOperationException("patcher restore failed: " + restoreError);
+                        RemovePowerWallBlob();
                     }
                 }
 
