@@ -207,6 +207,10 @@ function Get-FanRpm($snapshot) {
     return $value
 }
 
+function Get-Notifications([string]$pipe = '') {
+    try { return [long](Get-Snap $pipe).snapshot.notifications } catch { return -1 }
+}
+
 function Get-VendorPower {
     try {
         $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
@@ -345,6 +349,52 @@ function Get-DisplayManagement {
     } catch {
         return $null
     }
+}
+
+function Invoke-CoreRefresh([string]$pipe = '') {
+    if ($pipe) { $null = @(& $cli refresh $pipe) } else { $null = @(& $cli refresh) }
+}
+
+function Get-PowerWallBlob {
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\PowerWall', $false)
+        if ($key -eq $null) { return $null }
+        $value = $key.GetValue('Walls')
+        if ($value -is [byte[]] -and $value.Length -eq 8) { return [byte[]]$value }
+        return $null
+    } catch {
+        return $null
+    }
+}
+
+function Set-PowerWallBlob($blob) {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    if ($blob -eq $null) {
+        $base.DeleteSubKeyTree('SOFTWARE\NUCFix\PowerWall', $false)
+        return
+    }
+    $key = $base.CreateSubKey('SOFTWARE\NUCFix\PowerWall')
+    $key.SetValue('Walls', [byte[]]$blob, [Microsoft.Win32.RegistryValueKind]::Binary)
+    $key.Close()
+}
+
+function Format-PowerWallBlob($blob) {
+    if ($blob -eq $null) { return '<absent>' }
+    return ([BitConverter]::ToString([byte[]]$blob)).Replace('-', ' ')
+}
+
+function Get-PowerWallValue($snapshot, [string]$mode) {
+    foreach ($entry in @($snapshot.cpuPower)) {
+        if ($entry -ne $null -and [string]$entry.mode -eq $mode) {
+            return ($mode + '|' + [int]$entry.pl1 + '|' + [int]$entry.pl2)
+        }
+    }
+    return ''
 }
 
 function Get-SavedMode($snapshot, [string]$type) {
@@ -522,6 +572,13 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
         if ($mode -eq $null) { return $false }
         return ((Format-DisplayConfig $mode) -eq $value)
     }
+    if ($key.StartsWith('cpuPower.')) {
+        $wallMode = $key.Substring('cpuPower.'.Length)
+        $wallIndex = @('Performance', 'Balanced', 'BatterySaver', 'Benchmark').IndexOf($wallMode)
+        $wallBlob = Get-PowerWallBlob
+        if ($wallIndex -lt 0 -or $wallBlob -eq $null) { return $false }
+        return (($wallMode + '|' + [int]$wallBlob[$wallIndex * 2] + '|' + [int]$wallBlob[$wallIndex * 2 + 1]) -eq $value)
+    }
     return $false
 }
 
@@ -552,6 +609,9 @@ function Test-PerfRestored($snapshot) {
     $expected = [string]$script:perfOriginals.batteryCharge
     $live = Get-LiveValue $snapshot 'batteryChargeLimit'
     if ($live -ne $expected) { $mismatch += ('batteryChargeLimit live=' + $live + ' expected=' + $expected) }
+    $wallExpected = Format-PowerWallBlob $script:perfOriginals.powerWallBlob
+    $wallLive = Format-PowerWallBlob (Get-PowerWallBlob)
+    if ($wallLive -ne $wallExpected) { $mismatch += ('powerWall blob live=' + $wallLive + ' expected=' + $wallExpected) }
     if ([string]$script:perfOriginals.whisperMode -ne 'Off') {
         $expected = [string]$script:perfOriginals.whisperFps
         $live = Get-LiveValue $snapshot 'whisperFps'
@@ -571,6 +631,11 @@ function Restore-Perf([string]$pipe = '') {
         if ($targetBenchmark -eq 'true' -and ($targetWhisper -ne 'Off' -or $targetPassive -eq 'true')) {
             throw 'original benchmark mode conflicts with whisper/passive cooling'
         }
+
+        # The blob has to be back before any profile write: the patched service reads it while
+        # it writes the shared EC pair, so a later restore would leave the wrong wall in EC.
+        Set-PowerWallBlob $script:perfOriginals.powerWallBlob
+        Write-Host ('restored powerWall blob=' + (Format-PowerWallBlob $script:perfOriginals.powerWallBlob))
 
         if ((Get-LiveValue $snap 'benchmarkMode') -eq 'true' -and $targetBenchmark -ne 'true') {
             $null = Invoke-PerfSet benchmarkMode false $pipe
@@ -1000,6 +1065,7 @@ try {
         lightbarBreathing = Normalize-Bool $perfBefore.lightbarBreathing
         lightbarIdleTimerAc = [string]$perfBefore.lightbarIdleTimerAc
         lightbarIdleTimerDc = [string]$perfBefore.lightbarIdleTimerDc
+        powerWallBlob = Get-PowerWallBlob
         profiles = $profileOriginals
     }
 
@@ -1111,6 +1177,85 @@ try {
         if ((Get-ProfileValue (Get-Snap).snapshot 'Balanced') -ne $pcTarget) { throw 'profileConfig did not update the Balanced table' }
         Pass ('profileConfig=' + $pcTarget + ' confirmed')
 
+        Step 'core commits per-mode power walls'
+        $wallDefaultSnap = (Get-Snap).snapshot
+        $wallExpectedDefaults = @{ Performance = '65|90'; Balanced = '45|65'; BatterySaver = '30|60'; Benchmark = '100|110' }
+        $wallDefaultRows = @($wallDefaultSnap.cpuPowerDefaults)
+        if ($wallDefaultRows.Count -ne 4) { throw ('power wall default rows ' + $wallDefaultRows.Count + ' != 4') }
+        foreach ($row in $wallDefaultRows) {
+            $rowMode = [string]$row.mode
+            $rowPair = '' + [int]$row.pl1 + '|' + [int]$row.pl2
+            if (-not $wallExpectedDefaults.ContainsKey($rowMode) -or $wallExpectedDefaults[$rowMode] -ne $rowPair) {
+                throw ('power wall default ' + $rowMode + '=' + $rowPair + ' is not the measured factory pair')
+            }
+        }
+        Pass 'core reports the four measured factory wall pairs'
+
+        $wallRejects = @(
+            'BatterySaver|60|45', 'BatterySaver|14|60', 'BatterySaver|101|110',
+            'BatterySaver|30|111', 'BatterySaver|30|14', 'BatterySaver|abc|60',
+            'BatterySaver|30', 'BatterySaver|30|60|1', 'Whisper|30|60', 'batterySaver|30|60')
+        $wallBad = @()
+        foreach ($case in $wallRejects) {
+            try { $null = Invoke-PerfSetExpectError cpuPower $case ('invalid value: ' + $case) }
+            catch { $wallBad += $_.Exception.Message }
+        }
+        if ($wallBad.Count -ne 0) { throw ('power wall canonicalization: ' + ($wallBad -join '; ')) }
+        Pass 'power wall rejects pl2 below pl1, out-of-range, non-integer, wrong arity and unknown modes'
+
+        # Commit a non-active row first: the other three pairs must survive byte for byte.
+        $wallBefore = Get-PowerWallBlob
+        $response = Invoke-PerfSet cpuPower 'BatterySaver|35|65'
+        if ([string]$response.observed -ne 'BatterySaver|35|65') {
+            throw ('cpuPower observed ' + [string]$response.observed + ' != BatterySaver|35|65')
+        }
+        $wallAfter = Get-PowerWallBlob
+        if ($wallAfter -eq $null) { throw 'cpuPower commit did not create the eight-byte blob' }
+        # The set reply carries a snapshot, and the UI renders it right after the write. If the
+        # commit does not land in the cache here, the page snaps back to the pre-write pair.
+        if ((Get-PowerWallValue $response.snapshot 'BatterySaver') -eq 'BatterySaver|35|65') {
+            Pass 'the cpuPower set reply already carries the committed pair'
+        }
+        else {
+            Fail ('cpuPower set reply snapshot: ' + (Get-PowerWallValue $response.snapshot 'BatterySaver') +
+                ' expected=BatterySaver|35|65')
+        }
+        $wallSeed = $wallBefore
+        if ($wallSeed -eq $null) { $wallSeed = [byte[]]@(65, 90, 45, 65, 30, 60, 100, 110) }
+        $wallExpectedBytes = [byte[]]$wallSeed.Clone()
+        $wallExpectedBytes[4] = 35
+        $wallExpectedBytes[5] = 65
+        if ((Format-PowerWallBlob $wallAfter) -ne (Format-PowerWallBlob $wallExpectedBytes)) {
+            throw ('cpuPower blob ' + (Format-PowerWallBlob $wallAfter) + ' != ' + (Format-PowerWallBlob $wallExpectedBytes))
+        }
+        # status serves the cached snapshot; only a refresh request re-reads the blob, which
+        # is what the UI does on its own tick.
+        $wallReadBack = $null
+        for ($i = 0; $i -lt 5; $i++) {
+            Invoke-CoreRefresh
+            $wallSample = (Get-Snap).snapshot
+            if ((Get-PowerWallValue $wallSample 'BatterySaver') -eq 'BatterySaver|35|65') { $wallReadBack = $wallSample; break }
+            Start-Sleep -Milliseconds 300
+        }
+        if ($wallReadBack -eq $null) {
+            $wallDiag = (Get-Snap).snapshot
+            throw ('cpuPower readback did not reach the snapshot: known=' + [string]$wallDiag.cpuPowerKnown +
+                ' rows=' + @($wallDiag.cpuPower).Count + ' json=' + ($wallDiag.cpuPower | ConvertTo-Json -Compress) +
+                ' blob=' + (Format-PowerWallBlob (Get-PowerWallBlob)))
+        }
+        Pass 'cpuPower commits one pair, leaves the other three untouched and reads back from the registry'
+
+        $wallActive = [string](Get-Snap).snapshot.profile
+        $wallActiveTarget = $wallActive + '|40|70'
+        $response = Invoke-PerfSet cpuPower $wallActiveTarget
+        if ([string]$response.observed -ne $wallActiveTarget) {
+            throw ('active-row cpuPower observed ' + [string]$response.observed)
+        }
+        if ([string](Get-Snap).snapshot.profile -ne $wallActive) {
+            throw 'the cpuPower re-apply changed the active profile'
+        }
+        Pass ('cpuPower re-applies the active path ' + $wallActive + ' without switching profiles')
+
         Step 'core writes a fan mode on a non-active profile'
         $fanIndex = 'Performance'
         if ([string]$script:perfOriginals.profile -eq 'Performance') { $fanIndex = 'BatterySaver' }
@@ -1152,6 +1297,63 @@ try {
         if ($fanRpmBefore -gt 0 -and $curveFanRpm -le 0) { throw 'fan stalled after the fan mode write and default curve read' }
         Pass ('fan rpm continuous across the fan write and default curve read: ' + $fanRpmBefore + ' -> ' + $curveFanRpm)
 
+        Step 'a foreign StopMonitoring kills the push and the watchdog restores it'
+        # StopMonitoring is vendor-wide: any client calling it stops the push for every
+        # subscriber, including this Core. The WCF channel stays healthy, so connected and
+        # lastReadUtc both keep looking fine while every metric ages.
+        $pushBefore = Get-Notifications
+        Start-Sleep -Seconds 4
+        $pushAlive = Get-Notifications
+        if ($pushBefore -lt 0 -or $pushAlive -le $pushBefore) {
+            Fail ('sysmon push is not flowing before the fault: ' + $pushBefore + ' -> ' + $pushAlive)
+        }
+        else {
+            $repro = Join-Path $root 'tools\repro\ReproClient.exe'
+            $stopOut = @(& $repro stopmon 2>&1)
+            if ($LASTEXITCODE -ne 0) {
+                Fail ('foreign stopmon failed: ' + ($stopOut -join ' '))
+            }
+            else {
+                Start-Sleep -Seconds 4
+                $frozen = Get-Notifications
+                Start-Sleep -Seconds 4
+                $stillFrozen = Get-Notifications
+                if ($frozen -lt 0 -or $stillFrozen -ne $frozen) {
+                    Fail ('the foreign StopMonitoring did not stop the push: ' + $frozen + ' -> ' + $stillFrozen)
+                }
+                else {
+                    Pass ('foreign StopMonitoring froze the push at ' + $frozen + ' notifications')
+                    $recovered = -1
+                    for ($i = 0; $i -lt 20; $i++) {
+                        Start-Sleep -Seconds 3
+                        $recovered = Get-Notifications
+                        if ($recovered -gt $frozen) { break }
+                    }
+                    if ($recovered -gt $frozen) {
+                        Pass ('watchdog restored the push: ' + $frozen + ' -> ' + $recovered)
+                    }
+                    else {
+                        Fail ('push stayed frozen after the watchdog window: ' + $frozen + ' -> ' + $recovered)
+                    }
+                    $watchLog = (Get-Content $coreLog -Raw)
+                    if ($watchLog -match 'resubscribed ok=True' -and $watchLog -notmatch 'still silent after resubscribe') {
+                        Pass 'a resubscribe on the live channel was enough; no session drop'
+                    }
+                    else {
+                        Fail ('watchdog path: resubscribed=' + ($watchLog -match 'resubscribed ok=True') +
+                            ' dropped=' + ($watchLog -match 'still silent after resubscribe'))
+                    }
+                    $pushSnap = (Get-Snap).snapshot
+                    if ([long]$pushSnap.metrics.Cpu.ageMs -lt 10000) {
+                        Pass 'metric ages are fresh again after the recovery'
+                    }
+                    else {
+                        Fail ('cpu metric age after recovery: ' + [string]$pushSnap.metrics.Cpu.ageMs)
+                    }
+                }
+            }
+        }
+
         $null = Invoke-PerfSet whisperMode Balanced
         $response = Invoke-PerfSet whisperFps 45
         $whisperSnap = (Get-Snap).snapshot
@@ -1162,6 +1364,10 @@ try {
 
         $null = Invoke-PerfSetExpectError benchmarkMode true 'whisper mode is on'
         Pass 'benchmark enable is rejected while whisper is on'
+
+        $null = Invoke-PerfSetExpectError cpuPower 'BatterySaver|35|65' 'whisper mode is on'
+        $null = Invoke-PerfSetExpectError cpuPower 'Benchmark|100|110' 'whisper mode is on'
+        Pass 'power wall commits are rejected while whisper owns the EC pair'
 
         $null = Invoke-PerfSet whisperMode Off
         $null = Invoke-PerfSet passiveCooling true
@@ -1176,14 +1382,23 @@ try {
             @('passiveCooling', 'true', 'benchmark mode is on'),
             @('whisperMode', 'Balanced', 'benchmark mode is on'),
             @('whisperFps', '60', 'benchmark mode is on'),
-            @('profileConfig', $altPcTarget, 'benchmark mode is on')
+            @('profileConfig', $altPcTarget, 'benchmark mode is on'),
+            @('cpuPower', 'Performance|50|80', 'benchmark mode is on'),
+            @('cpuPower', 'Balanced|50|80', 'benchmark mode is on'),
+            @('cpuPower', 'BatterySaver|35|65', 'benchmark mode is on')
         )
         foreach ($case in $guardCases) {
             try { $null = Invoke-PerfSetExpectError $case[0] $case[1] $case[2] }
             catch { $guardFailures += $_.Exception.Message }
         }
-        if ($guardFailures.Count -eq 0) { Pass 'benchmark mode guards profile, passive cooling, whisper and profile config' }
+        if ($guardFailures.Count -eq 0) { Pass 'benchmark mode guards profile, passive cooling, whisper, profile config and the three profile walls' }
         else { throw ('benchmark guards failed: ' + ($guardFailures -join '; ')) }
+        $response = Invoke-PerfSet cpuPower 'Benchmark|95|105'
+        if ([string]$response.observed -ne 'Benchmark|95|105') {
+            throw ('benchmark-row cpuPower observed ' + [string]$response.observed)
+        }
+        if (-not (Get-Snap).snapshot.benchmarkMode) { throw 'the benchmark wall commit left benchmark mode' }
+        Pass 'benchmark mode still accepts its own wall row and stays on'
         $null = Invoke-PerfSet benchmarkMode false
 
         $null = Invoke-PerfSetExpectError batteryChargeLimit 80 'battery mode is not custom'
@@ -1792,12 +2007,15 @@ try {
     $displayConfigTarget = $displayTarget + '|' + (([int]$uiColorLive.brightnessAc + 1) % 101) + '|' +
         [int]$uiColorLive.brightnessDc + '|' + [int]$uiColorLive.contrast + '|' + [int]$uiColorLive.colorTemp + '|' +
         [int]$uiColorLive.red + '|' + [int]$uiColorLive.green + '|' + [int]$uiColorLive.blue
+    # A non-active row, so the commit also proves the other three pairs survive untouched.
+    $wallTarget = 'BatterySaver|35|65'
     $uiTargets = [ordered]@{
         profileConfig = $pcTarget
         profile = $nextProfile
         profileNext = 'true'
         benchmarkToggle = 'true'
         benchmarkMode = 'false'
+        cpuPower = $wallTarget
         whisperMode = 'Balanced'
         whisperFps = '45'
         batteryMode = 'Custom'
@@ -1822,7 +2040,8 @@ try {
     }
     # profileNext runs before the profile target so the batch still ends on the expected profile;
     # benchmarkToggle turns benchmark on and the benchmarkMode write right after turns it back off.
-    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
+    # cpuPower sits between benchmarkMode and whisperMode because its guard refuses both states.
+    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'cpuPower', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -1909,6 +2128,7 @@ try {
     $uiWrite = $null
 
     Start-Sleep -Seconds 1
+    Invoke-CoreRefresh
     $uiSnap = (Get-Snap).snapshot
     $desiredOk = $true
     $liveOk = $true
@@ -1922,6 +2142,7 @@ try {
     if ((Get-LiveValue $uiSnap 'batteryMode') -ne [string]$uiTargets.batteryMode) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'batteryChargeLimit') -ne [string]$uiTargets.batteryChargeLimit) { $liveOk = $false }
     if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
+    if ((Get-PowerWallValue $uiSnap 'BatterySaver') -ne [string]$uiTargets.cpuPower) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyWinLock') -ne [string]$uiTargets.keyWinLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyFnLock') -ne [string]$uiTargets.keyFnLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyOsd') -ne [string]$uiTargets.keyOsd) { $liveOk = $false }
@@ -1967,7 +2188,9 @@ try {
         if ([int]$d1.servicePid -eq $servicePid) { Pass 'ui shows the live service pid' } else { Fail ('ui pid ' + $d1.servicePid + ' != ' + $servicePid) }
         if ([string]::IsNullOrEmpty([string]$d1.lastError) -and $d1.errorSource -eq 'none') { Pass 'ui lastError is empty and errorSource is none' }
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 17 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
+        else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 18 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
@@ -2310,6 +2533,98 @@ try {
         }
     }
 
+    Step 'ui opens the power wall page from the performance group'
+    if ($ui1 -eq $null) {
+        Fail 'power wall page navigation skipped: no ui'
+    }
+    else {
+        # A non-default pair on one row, planted behind the running UI: the pipe slot belongs to
+        # the UI here, so the page can only learn about it by refreshing when it opens.
+        Set-PowerWallBlob ([byte[]]@(55, 85, 45, 65, 30, 60, 100, 110))
+        if (-not (Invoke-UiElement $ui1.Id 'Tile.performance')) {
+            Fail 'could not invoke the performance tile'
+        }
+        else {
+            $dperf = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'performance' } 10
+            if ($dperf -eq $null) {
+                Fail 'performance group did not open'
+            }
+            elseif (-not (Invoke-UiElement $ui1.Id 'Setting.cpuPower.Config')) {
+                Fail 'could not invoke the power wall config button'
+            }
+            else {
+                $dwall = Wait-Dump $dump1 { param($d) $d.page -eq 'powerWall' -and $d.group -eq 'performance' -and [int]$d.powerWallRows -eq 4 } 10
+                if ($dwall -eq $null) {
+                    $dwLast = Read-Dump $dump1
+                    Fail ('power wall page did not open with four rows: page=' + [string]$dwLast.page +
+                        ' group=' + [string]$dwLast.group + ' rows=' + [string]$dwLast.powerWallRows)
+                }
+                else {
+                    $wallLabels = @('性能', '平衡', '省电', '狂暴')
+                    $wallEnterExpected = @('55/85', '45/65', '30/60', '100/110')
+                    $wallRowsOk = $true
+                    $wallDetail = @()
+                    for ($i = 0; $i -lt 4; $i++) {
+                        $row = @($dwall.powerWallRowDetail)[$i]
+                        $wallDetail += ([string]$row.label + '=' + [string]$row.values)
+                        if ([string]$row.label -ne $wallLabels[$i] -or [string]$row.values -ne $wallEnterExpected[$i] -or
+                            $row.changed -ne $false -or $row.locked -ne $false) { $wallRowsOk = $false }
+                    }
+                    if ($wallRowsOk -and (Normalize-Bool $dwall.powerWallLocked) -eq 'false' -and
+                        [int]$dwall.powerWallStaged -eq 0) {
+                        Pass ('power wall page enters at the committed pairs, not the factory table: ' + ($wallDetail -join ' '))
+                    }
+                    else {
+                        Fail ('power wall page state: rows=' + ($wallDetail -join ' ') +
+                            ' locked=' + [string]$dwall.powerWallLocked + ' staged=' + [string]$dwall.powerWallStaged +
+                            ' expected=' + ($wallEnterExpected -join ' '))
+                    }
+                    if (-not (Invoke-UiElement $ui1.Id 'PowerWallReset')) {
+                        Fail 'could not invoke the power wall reset button'
+                    }
+                    else {
+                        $dreset = Wait-Dump $dump1 { param($d) [int]$d.powerWallStaged -ge 1 } 5
+                        if ($dreset -eq $null) {
+                            Fail 'reset did not stage the factory pairs'
+                        }
+                        else {
+                            $resetRow = @($dreset.powerWallRowDetail)[0]
+                            if ([string]$resetRow.values -eq '65/90' -and $resetRow.changed -eq $true) {
+                                Pass ('reset stages the factory pairs without writing: staged=' + [string]$dreset.powerWallStaged)
+                            }
+                            else {
+                                Fail ('reset staged row: values=' + [string]$resetRow.values + ' changed=' + [string]$resetRow.changed)
+                            }
+                            $null = Invoke-UiElement $ui1.Id 'PowerWallApply'
+                            $dapplied = Wait-Dump $dump1 { param($d) $d.writeState -eq 'done' -and [int]$d.powerWallStaged -eq 0 } 20
+                            if ($dapplied -eq $null) {
+                                $daLast = Read-Dump $dump1
+                                Fail ('reset apply did not finish: writeState=' + [string]$daLast.writeState +
+                                    ' staged=' + [string]$daLast.powerWallStaged)
+                            }
+                            else {
+                                $appliedRow = @($dapplied.powerWallRowDetail)[0]
+                                if ([string]$appliedRow.values -eq '65/90' -and $appliedRow.changed -eq $false) {
+                                    Pass 'the sliders stay on the committed pair after apply instead of snapping back'
+                                }
+                                else {
+                                    Fail ('post-apply row: values=' + [string]$appliedRow.values +
+                                        ' changed=' + [string]$appliedRow.changed + ' expected=65/90/false')
+                                }
+                            }
+                        }
+                    }
+                    $null = Invoke-UiElement $ui1.Id 'PowerWallBack'
+                    $backToSettings = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'performance' } 5
+                    if ($backToSettings -ne $null) { Pass 'power wall back returns to the performance group' }
+                    else { Fail 'power wall back did not return to the performance group' }
+                    $null = Invoke-UiElement $ui1.Id 'SettingsBack'
+                    $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
+                }
+            }
+        }
+    }
+
     Step 'second ui retries while the pipe is busy'
     if (Test-Path $dump2) { Remove-Item $dump2 -Force }
     $ui2 = Start-Process -FilePath $ui -ArgumentList ('--dump-state "' + $dump2 + '"') -PassThru
@@ -2560,6 +2875,10 @@ try {
         $state3 = Join-Path $replayDir 'state-3.json'
         if (Test-Path $state3) { Remove-Item $state3 -Force }
         Write-ReplayState $state3 @(
+            @{ key = 'cpuPower.Performance'; value = 'Performance|55|85' }
+            @{ key = 'cpuPower.Balanced'; value = 'Balanced|40|70' }
+            @{ key = 'cpuPower.BatterySaver'; value = 'BatterySaver|25|55' }
+            @{ key = 'cpuPower.Benchmark'; value = 'Benchmark|90|100' }
             @{ key = 'profileConfig.Performance'; value = $altConfigs.Performance }
             @{ key = 'profileConfig.Balanced'; value = $altConfigs.Balanced }
             @{ key = 'profileConfig.BatterySaver'; value = $altConfigs.BatterySaver }
@@ -2678,6 +2997,31 @@ try {
             else {
                 Fail ('resumed replay kept running: state=' + [string]$again.restore.state +
                     ' attempts=' + [string]$again.restore.attempts)
+            }
+
+            # profileConfig re-applies the active profile, and the patched service reads the
+            # blob during that write, so every wall pair has to be in place first.
+            $lastWall = -1
+            $firstProfileConfig = -1
+            $wallKeysSeen = 0
+            for ($i = 0; $i -lt @($r3Done.restore.items).Count; $i++) {
+                $key = [string]@($r3Done.restore.items)[$i].key
+                if ($key.StartsWith('cpuPower.')) { $lastWall = $i; $wallKeysSeen++ }
+                if ($key.StartsWith('profileConfig.') -and $firstProfileConfig -lt 0) { $firstProfileConfig = $i }
+            }
+            if ($wallKeysSeen -eq 4 -and $firstProfileConfig -ge 0 -and $lastWall -lt $firstProfileConfig) {
+                Pass 'replay puts all four power wall pairs before the profile config writes'
+            }
+            else {
+                Fail ('replay order: wallKeys=' + $wallKeysSeen + ' lastWall=' + $lastWall +
+                    ' firstProfileConfig=' + $firstProfileConfig)
+            }
+            $wallReplayBlob = Get-PowerWallBlob
+            if ((Format-PowerWallBlob $wallReplayBlob) -eq (Format-PowerWallBlob ([byte[]]@(55, 85, 40, 70, 25, 55, 90, 100)))) {
+                Pass 'replay rebuilt the whole eight-byte blob from the four desired keys'
+            }
+            else {
+                Fail ('replay blob: ' + (Format-PowerWallBlob $wallReplayBlob))
             }
         }
 
@@ -2816,6 +3160,36 @@ try {
     finally {
         Stop-Proc $replay5
         $replay5 = $null
+        Ensure-ServiceRunning
+    }
+
+    Step 'a desired state carrying one unreplayable key is discarded whole'
+    # This is the rollback hazard: an older Core that does not know cpuPower.* reads a newer
+    # desired.json and loses every item, not just the unknown one.
+    $pipe6 = 'NUCFix.P33Replay6.v1'
+    $replay6 = $null
+    try {
+        $state6 = Join-Path $replayDir 'state-6.json'
+        if (Test-Path $state6) { Remove-Item $state6 -Force }
+        Write-ReplayState $state6 @(
+            @{ key = 'cpuPower.Performance'; value = 'Performance|55|85' }
+            @{ key = 'keyWinLock'; value = $keyWinTarget }
+            @{ key = 'cpuPower.NoSuchMode'; value = 'NoSuchMode|55|85' }
+        )
+        $replay6 = Start-ReplayCore $pipe6 $state6 (Join-Path $staging 'p3-replay6.log')
+        $r6 = (Get-Snap $pipe6).snapshot
+        if ([int]$r6.restore.total -eq 0 -and @($r6.restore.items).Count -eq 0 -and
+            ([string]$r6.restore.error).IndexOf('state file is invalid') -ge 0) {
+            Pass 'one unreplayable key discards the whole desired state, including the valid keys'
+        }
+        else {
+            Fail ('foreign-key desired state: total=' + [string]$r6.restore.total +
+                ' items=' + @($r6.restore.items).Count + ' error=' + [string]$r6.restore.error)
+        }
+    }
+    finally {
+        Stop-Proc $replay6
+        $replay6 = $null
         Ensure-ServiceRunning
     }
 

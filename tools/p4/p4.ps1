@@ -113,6 +113,20 @@ function Get-ConsoleOriginalHash {
     return ''
 }
 
+function Test-PowerWallKey {
+    return (Test-Path 'HKLM:\SOFTWARE\NUCFix\PowerWall')
+}
+
+function Set-PowerWallFixture {
+    $key = 'HKLM:\SOFTWARE\NUCFix\PowerWall'
+    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    Set-ItemProperty -LiteralPath $key -Name 'Walls' -Value ([byte[]]@(55, 85, 40, 70, 25, 55, 90, 100)) -Type Binary
+}
+
+function Remove-PowerWallFixture {
+    Remove-Item -LiteralPath 'HKLM:\SOFTWARE\NUCFix\PowerWall' -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Get-InstallerStatus {
     $text = @(& $installer status 2>&1)
     $code = $LASTEXITCODE
@@ -322,6 +336,10 @@ function Test-Clean([switch]$Report) {
         if ($Report) { Fail ('driver store copy changed: ' + (Get-Hash $driverStore)) }
         $ok = $false
     }
+    if (Test-PowerWallKey) {
+        if ($Report) { Fail 'the power wall registry key survived' }
+        $ok = $false
+    }
     return $ok
 }
 
@@ -383,6 +401,7 @@ function Recover-Baseline {
         }
     }
     if (-not $restoreFailed) { Remove-ManagedBak }
+    Remove-PowerWallFixture
     Set-Nss $manifest
     if ($script:nssTaskStateAtStart -ne $null) {
         try { Set-NssTaskState $script:nssTaskStateAtStart } catch { Write-Host ('recover: nss task: ' + $_.Exception.Message) }
@@ -627,7 +646,31 @@ try {
         $fixtureForeign = Join-Path $fixture 'foreign.exe'
         Copy-Item $live $fixtureLive -Force
 
-        & $patcher patch --in $fixtureLive --to $fixtureStaged --spec $specPath | Out-Null
+        $fixturePatchText = @(& $patcher patch --in $fixtureLive --to $fixtureStaged --spec $specPath 2>&1)
+        $fixturePatchCode = $LASTEXITCODE
+        $fixturePatchJoined = $fixturePatchText -join "`n"
+        if ($fixturePatchCode -eq 0 -and $fixturePatchJoined -match '(?m)^sites\s*:\s*29\s*$' -and
+            $fixturePatchJoined -match '(?m)^wallSites\s*:\s*8\s*$') {
+            Pass 'patch reports both passes separately: 29 catch sites and 8 power wall sites'
+        } else {
+            Fail ('patch dual counts: exit ' + $fixturePatchCode + ' output=' + $fixturePatchJoined)
+        }
+
+        # The wall count is its own gate: a spec that disagrees with the binary must refuse
+        # rather than ship a service that still writes factory walls.
+        $wallSpecObject = Get-Content $specPath -Raw | ConvertFrom-Json
+        $wallSpecObject.PowerWall.ExpectedSites = 9
+        $badWallSpec = Join-Path $fixture 'bad-wall-spec.json'
+        [IO.File]::WriteAllText($badWallSpec, ($wallSpecObject | ConvertTo-Json -Depth 12))
+        $badWallText = @(& $patcher patch --in $fixtureLive --to (Join-Path $fixture 'bad-wall.exe') --spec $badWallSpec 2>&1)
+        $badWallCode = $LASTEXITCODE
+        if ($badWallCode -eq 2 -and (($badWallText -join "`n") -match 'wall site count mismatch') -and
+            -not (Test-Path (Join-Path $fixture 'bad-wall.exe'))) {
+            Pass 'patch refuses a power wall site count that disagrees with the spec'
+        } else {
+            Fail ('wall count gate: exit ' + $badWallCode + ' output=' + ($badWallText -join "`n"))
+        }
+
         & $patcher place --in $fixtureStaged --to $fixtureLive --spec $specPath | Out-Null
         if ($LASTEXITCODE -eq 0 -and (Test-Path ($fixtureLive + '.bak')) -and (Get-Hash ($fixtureLive + '.bak')) -eq (Get-OriginalHash)) {
             Pass 'place creates the managed .bak with the original hash'
@@ -824,6 +867,10 @@ try {
     } else {
         Fail 'could not plant the osd run value and process'
     }
+    # The vendor restore only reimports SOFTWARE\Uniwill, so this key is the one artifact
+    # uninstall has to delete on its own.
+    Set-PowerWallFixture
+    if (Test-PowerWallKey) { Pass 'power wall blob planted before uninstall' } else { Fail 'could not plant the power wall blob' }
 
     Step 'uninstall'
     $code = Run-Installer @('uninstall')
@@ -851,6 +898,7 @@ try {
             Fail 'uninstall vendor binary hash mismatch'
         }
         if (-not (Test-Path $managedBak)) { Pass 'uninstall removed the managed .bak' } else { Fail 'managed .bak survived uninstall' }
+        if (-not (Test-PowerWallKey)) { Pass 'uninstall removed the power wall registry key' } else { Fail 'power wall registry key survived uninstall' }
     } else {
         Fail ('uninstall returned ' + $code)
     }
@@ -1087,6 +1135,7 @@ try {
                 $state.MaxStage = 'startup'
                 $state.Stage = 'startup'
                 [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8 -Compress), [System.Text.UTF8Encoding]::new($false))
+                Set-PowerWallFixture
 
                 $code = Run-Installer @('rollback')
                 if ($code -eq 1) {
@@ -1103,6 +1152,11 @@ try {
                     Pass 'rollback consumed the managed .bak before the NSS failure'
                 } else {
                     Fail ('managed .bak survived the NSS failure: ' + $managedBak)
+                }
+                if (-not (Test-PowerWallKey)) {
+                    Pass 'rollback removed the power wall registry key before the NSS failure'
+                } else {
+                    Fail 'power wall registry key survived the failed rollback'
                 }
                 $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
                 if ($svc -ne $null -and $svc.Status -eq 'Running') {

@@ -81,6 +81,11 @@ internal static class Program
             return ReadProbe(args.Length > 1 ? args[1] : DefaultAddress);
         }
 
+        if (mode == "stopmon")
+        {
+            return StopMon(args.Length > 1 ? args[1] : DefaultAddress);
+        }
+
         bool selfKill = mode == "kill";
         bool freeze = mode == "freeze";
         bool race = mode == "race";
@@ -226,6 +231,33 @@ internal static class Program
         catch (Exception ex)
         {
             Console.WriteLine("read fail : " + ex.GetType().Name + ": " + ex.Message);
+            return 2;
+        }
+    }
+
+    // StopMonitoring is a vendor-wide switch, not a per-session one: any client calling it
+    // stops the push for every other subscriber. The gates use this to reproduce that fault.
+    private static int StopMon(string address)
+    {
+        NetHttpBinding binding = new NetHttpBinding();
+        binding.Security.Mode = BasicHttpSecurityMode.None;
+        binding.OpenTimeout = TimeSpan.FromSeconds(10);
+        binding.SendTimeout = TimeSpan.FromSeconds(10);
+        binding.ReceiveTimeout = TimeSpan.FromSeconds(10);
+
+        try
+        {
+            DuplexChannelFactory<IUniwillService> factory = new DuplexChannelFactory<IUniwillService>(
+                new InstanceContext(new Callback()), binding, new EndpointAddress(address));
+            IUniwillService proxy = factory.CreateChannel();
+            proxy.StopMonitoring();
+            Console.WriteLine("stopmon ok: monitoring stopped for every subscriber");
+            ((IClientChannel)proxy).Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("stopmon fail : " + ex.GetType().Name + ": " + ex.Message);
             return 2;
         }
     }
