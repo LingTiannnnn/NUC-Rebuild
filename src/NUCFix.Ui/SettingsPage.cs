@@ -465,6 +465,13 @@ namespace NUCFix.Ui
             return _rows[index].Current.Text;
         }
 
+        public string RowSelected(int index)
+        {
+            if (index < 0 || index >= _rows.Count) return "";
+            RowView row = _rows[index];
+            return row.Staged.Length > 0 ? row.Staged : row.Live;
+        }
+
         public bool RowEnabled(int index)
         {
             return _rows[index].Enabled;
@@ -612,7 +619,8 @@ namespace NUCFix.Ui
             _pendingNumLock = "";
             if (value.Length == 0) return;
             SystemNumLock.Set(value == "true");
-            RemoveStaged("numLock");
+            // The row keeps showing the requested value until a later frame reads the toggle
+            // as equal; clearing staged here would paint the pre-press read immediately.
             UpdateRows();
         }
 
@@ -742,7 +750,11 @@ namespace NUCFix.Ui
             _staged.Clear();
             for (int i = 0; i < _rows.Count; i++)
             {
-                _rows[i].Staged = "";
+                // Every other row's live value arrives with the confirmation snapshot, so
+                // clearing its staging lands on the new value. The numpad row reads a system
+                // toggle that reacts to the injected key off-frame; clearing it here would
+                // snap the row back to the pre-press read and flicker.
+                if (_rows[i].Spec.Item != "numLock") _rows[i].Staged = "";
                 _rows[i].RenderKey = "";
             }
             UpdateRows();

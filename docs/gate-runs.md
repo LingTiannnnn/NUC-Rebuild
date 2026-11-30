@@ -35,3 +35,6 @@
 | P6 | p4 | 2b3f345 | RESULT: PASS | 115 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p4 |
 | P6 | p2 | 2b3f345 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p2 |
 | P6 | e2e | 2b3f345 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P6 -Gate e2e |
+| P5.20 | p2 | 6982838 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.20 -Gate p2 |
+| P5.20 | p3 | 6982838 | RESULT: FAIL (1) | 151 | 1 | sysmon push is not flowing before the fault: 22 -> 22 | tools/gate/launch.ps1 -Phase P5.20 -Gate p3 |
+| P5.20 | p3 | 6982838 | RESULT: PASS | 155 | 0 | - | tools/gate/launch.ps1 -Phase P5.20 -Gate p3 |

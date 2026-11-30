@@ -1285,6 +1285,8 @@ namespace NUCFix.Ui
                 page.PendingChanges().Count == 3 &&
                 page.ApplyButton.IsEnabled,
                 "shortcuts: the numpad preference stages locally without a Core write");
+            Check(report, ref failures, page.RowSelected(3) == numLockTarget,
+                "shortcuts: the numpad row renders the staged value before applying");
 
             string fullscreenTarget = SettingsPage.ReadFullscreenFlag() ? "false" : "true";
             Check(report, ref failures, page.SelectValue("osdFullscreen", fullscreenTarget) &&
@@ -1369,6 +1371,15 @@ namespace NUCFix.Ui
                     page.RowCurrent(4) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
                     page.StagedFullscreenPreference().Length == 0,
                     "shortcuts: applying writes the fullscreen preference and clears its staging");
+                // The numpad row reads a system toggle that reacts to the injected key off-frame,
+                // so completion must not snap it back to a read that has not caught up yet.
+                Check(report, ref failures, page.RowSelected(3) == numLockTarget &&
+                    page.StagedNumLockPreference().Length == 0,
+                    "shortcuts: a completed apply keeps the numpad row on the requested value");
+                string numLockLive = SystemNumLock.IsOn() ? "true" : "false";
+                Check(report, ref failures, page.SelectValue("numLock", numLockLive) &&
+                    page.RowSelected(3) == numLockLive,
+                    "shortcuts: reselecting the numpad live value hands the row back to the toggle read");
                 SettingsPage.WriteFullscreenFlag(originalFullscreen);
             }
             finally
