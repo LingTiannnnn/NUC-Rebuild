@@ -31,6 +31,7 @@ namespace NUCFix.Ui
         }
 
         public static readonly string[] DisplayModeNames = { "Standard", "Gaming", "Video", "Reading", "Custom" };
+        public static readonly string[] PowerWallModes = { "Performance", "Balanced", "BatterySaver", "Benchmark" };
 
         public static readonly ControlSpec[] All = new ControlSpec[]
         {
@@ -44,6 +45,8 @@ namespace NUCFix.Ui
                 new string[] { "Off", "Balanced", "Quiet", "Quieter" }, UiState.WhisperModeText),
             new ControlSpec("whisperFps", "performance", "目标最低帧率",
                 new string[] { "60", "45", "30" }, UiState.WhisperFpsText),
+            new ControlSpec("cpuPower", "performance", "功耗墙",
+                new string[0], UiState.CpuPowerLabel),
             new ControlSpec("batteryMode", "battery", "充电上限",
                 new string[] { "BestBattery", "Custom", "AcMode" }, UiState.BatteryModeText),
             new ControlSpec("batteryChargeLimit", "battery", "自定义充电上限",
@@ -126,6 +129,7 @@ namespace NUCFix.Ui
         {
             if (item == null || value == null) return null;
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
+            if (item == "cpuPower") return CanonicalCpuPower(value);
             if (item == "displayModeConfig") return CanonicalDisplayConfig(value);
             if (item == "hotkeyEnabled")
             {
@@ -289,6 +293,20 @@ namespace NUCFix.Ui
             return true;
         }
 
+        // Mirrors Core's PowerWallState.TryParse. Core stays the authority; this only rejects
+        // early, so the two rule sets must change together.
+        public static string CanonicalCpuPower(string value)
+        {
+            string[] parts = value.Split('|');
+            if (parts.Length != 3) return null;
+            if (Array.IndexOf(PowerWallModes, parts[0]) < 0) return null;
+            int pl1, pl2;
+            if (!int.TryParse(parts[1], out pl1) || !int.TryParse(parts[2], out pl2)) return null;
+            if (pl1 < 15 || pl1 > 100 || pl2 < 15 || pl2 > 110 || pl2 < pl1) return null;
+            return parts[0] + "|" + pl1.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + pl2.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // Mirrors Core's TryParseDisplayModeConfig. Core stays the authority; this only rejects
         // early, so the two rule sets must change together.
         public static string CanonicalDisplayConfig(string value)
@@ -373,6 +391,7 @@ namespace NUCFix.Ui
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
         public event Action ProfileConfigRequested;
+        public event Action PowerWallRequested;
 
         public FrameworkElement Root { get; private set; }
         public string CurrentGroup { get; private set; }
@@ -1074,6 +1093,18 @@ namespace NUCFix.Ui
                 AutomationProperties.SetAutomationId(config, "Setting.profile.Config");
                 row.Options.Children.Add(config);
             }
+
+            if (row.Spec.Item == "cpuPower")
+            {
+                Button wall = Theme.OutlinedButton("配置 ›", delegate { RequestPowerWall(); });
+                wall.MinWidth = 80;
+                wall.MinHeight = 32;
+                wall.Padding = new Thickness(12, 5, 12, 5);
+                wall.Margin = new Thickness(0, 0, 8, 6);
+                wall.IsEnabled = row.Enabled;
+                AutomationProperties.SetAutomationId(wall, "Setting.cpuPower.Config");
+                row.Options.Children.Add(wall);
+            }
         }
 
         private void UpdateStatus()
@@ -1274,6 +1305,11 @@ namespace NUCFix.Ui
                 value = level.ToString();
                 return true;
             }
+            if (spec.Item == "cpuPower")
+            {
+                value = UiState.CpuPowerSummary(snapshot);
+                return !string.IsNullOrEmpty(value);
+            }
             if (spec.Item == "profile") value = UiState.GetString(snapshot, "profile");
             else if (spec.Item == "whisperMode") value = UiState.GetString(snapshot, "whisperMode");
             else if (spec.Item == "batteryMode") value = UiState.GetString(snapshot, "batteryMode");
@@ -1291,6 +1327,12 @@ namespace NUCFix.Ui
         private void RequestProfileConfig()
         {
             Action handler = ProfileConfigRequested;
+            if (handler != null) handler();
+        }
+
+        private void RequestPowerWall()
+        {
+            Action handler = PowerWallRequested;
             if (handler != null) handler();
         }
     }

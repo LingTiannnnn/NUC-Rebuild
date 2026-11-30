@@ -1,0 +1,584 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+
+namespace NUCFix.Ui
+{
+    internal sealed class PowerWallPage : IWriteProgress
+    {
+        private sealed class WallRow
+        {
+            public string Mode;
+            public string Title;
+            public int LivePl1;
+            public int LivePl2;
+            public int Pl1;
+            public int Pl2;
+            public int DefaultPl1;
+            public int DefaultPl2;
+            public bool Changed;
+            public TextBlock Note;
+            public Slider Pl1Slider;
+            public Slider Pl2Slider;
+            public TextBlock Pl1Value;
+            public TextBlock Pl2Value;
+        }
+
+        private static readonly string[] Modes = { "Performance", "Balanced", "BatterySaver", "Benchmark" };
+        private static readonly string[] Labels = { "性能", "平衡", "省电", "狂暴" };
+
+        // Anchored to the extremes the vendor itself writes: Whisper Quieter's PL1 of 15 and
+        // benchmark Mode 4's 100/110. The EC does not clamp, so the console must.
+        private const int MinPl1 = 15;
+        private const int MaxPl1 = 100;
+        private const int MinPl2 = 15;
+        private const int MaxPl2 = 110;
+
+        private TextBlock _title;
+        private TextBlock _summary;
+        private StackPanel _rowsPanel;
+        private TextBlock _status;
+        private Button _resetButton;
+        private Button _applyButton;
+        private readonly List<WallRow> _rows = new List<WallRow>();
+        private Dictionary<string, object> _snapshot;
+        private bool _connected;
+        private bool _benchmarkOn;
+        private bool _whisperOn;
+        private bool _wallsKnown;
+        private bool _applying;
+        private bool _syncing;
+        private string _progressText = "";
+
+        public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
+        public event Action BackRequested;
+
+        public FrameworkElement Root { get; private set; }
+        public Button ApplyButton { get { return _applyButton; } }
+        public Button ResetButton { get { return _resetButton; } }
+        public int RowCount { get { return _rows.Count; } }
+        public bool IsLocked { get { return _whisperOn || !_connected || !_wallsKnown; } }
+        public string StatusText { get { return _status.Text; } }
+
+        public PowerWallPage()
+        {
+            BuildLayout();
+        }
+
+        public void Show(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn, bool whisperOn)
+        {
+            _snapshot = snapshot;
+            _connected = connected;
+            _benchmarkOn = benchmarkOn;
+            _whisperOn = whisperOn;
+            _applying = false;
+            _progressText = "";
+            BuildRows();
+            UpdateStatus();
+        }
+
+        public void Update(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn, bool whisperOn)
+        {
+            _snapshot = snapshot;
+            _connected = connected;
+            if ((benchmarkOn && !_benchmarkOn) || (whisperOn && !_whisperOn)) ClearStaged();
+            _benchmarkOn = benchmarkOn;
+            _whisperOn = whisperOn;
+
+            Dictionary<string, int[]> live = ParseWalls(snapshot, "cpuPower");
+            _wallsKnown = UiState.GetBool(snapshot, "cpuPowerKnown") && live.Count > 0;
+            Dictionary<string, int[]> defaults = ParseWalls(snapshot, "cpuPowerDefaults");
+
+            if (_rows.Count == 0)
+            {
+                BuildRows();
+            }
+            else
+            {
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    WallRow row = _rows[i];
+                    int[] pair;
+                    if (live.TryGetValue(row.Mode, out pair))
+                    {
+                        row.LivePl1 = pair[0];
+                        row.LivePl2 = pair[1];
+                    }
+                    if (defaults.TryGetValue(row.Mode, out pair))
+                    {
+                        row.DefaultPl1 = pair[0];
+                        row.DefaultPl2 = pair[1];
+                    }
+                    if (!row.Changed)
+                    {
+                        row.Pl1 = row.LivePl1;
+                        row.Pl2 = row.LivePl2;
+                    }
+                    else
+                    {
+                        NormalizeRow(row);
+                    }
+                }
+                RenderRows();
+            }
+            UpdateStatus();
+        }
+
+        public string RowLabel(int index)
+        {
+            return _rows[index].Title;
+        }
+
+        public string RowValues(int index)
+        {
+            WallRow row = _rows[index];
+            return row.Pl1.ToString(CultureInfo.InvariantCulture) + "/" + row.Pl2.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public bool RowChanged(int index)
+        {
+            return _rows[index].Changed;
+        }
+
+        public bool RowLocked(int index)
+        {
+            return IsLocked || (_benchmarkOn && _rows[index].Mode != "Benchmark");
+        }
+
+        public bool SetWall(string mode, bool pl2, int value)
+        {
+            if (_applying) return false;
+            WallRow row = FindRow(mode);
+            if (row == null || RowLocked(Index(mode))) return false;
+
+            if (pl2) row.Pl2 = Clamp(value, MinPl2, MaxPl2);
+            else row.Pl1 = Clamp(value, MinPl1, MaxPl1);
+
+            NormalizeRow(row);
+            UpdateChanged(row);
+            RenderRows();
+            UpdateStatus();
+            return true;
+        }
+
+        public List<KeyValuePair<string, string>> PendingChanges()
+        {
+            List<KeyValuePair<string, string>> changes = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                WallRow row = _rows[i];
+                if (!row.Changed || RowLocked(i)) continue;
+                string value = row.Mode + "|" + row.Pl1.ToString(CultureInfo.InvariantCulture)
+                    + "|" + row.Pl2.ToString(CultureInfo.InvariantCulture);
+                changes.Add(new KeyValuePair<string, string>("cpuPower", value));
+            }
+            return changes;
+        }
+
+        public void SetApplyingProgress(int index, int total, string itemLabel)
+        {
+            if (!_applying) return;
+            _progressText = "正在应用 " + (index + 1).ToString() + "/" + total.ToString() + "：" + itemLabel + "…";
+            _status.Text = _progressText;
+        }
+
+        public void ApplyCompleted(int confirmed, int failed, bool stopped, string reason)
+        {
+            _applying = false;
+            _progressText = "";
+            ClearStaged();
+            RenderRows();
+            string text = "已应用 " + confirmed.ToString() + " 项";
+            if (failed > 0) text += "，失败 " + failed.ToString() + " 项";
+            if (stopped && !string.IsNullOrEmpty(reason)) text += "；" + reason;
+            _status.Text = text;
+        }
+
+        private void BuildLayout()
+        {
+            Grid root = new Grid();
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Border card = new Border();
+            card.Background = Theme.White;
+            card.BorderBrush = Theme.Line;
+            card.BorderThickness = new Thickness(1);
+            card.Margin = new Thickness(18, 14, 18, 0);
+            card.Padding = new Thickness(20);
+
+            Grid cardGrid = new Grid();
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            DockPanel header = new DockPanel();
+            header.LastChildFill = false;
+            _title = new TextBlock();
+            _title.Text = "功耗墙";
+            _title.FontSize = 20;
+            _title.FontWeight = FontWeights.Bold;
+            _title.Foreground = Theme.Ink;
+            _title.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_title, Dock.Left);
+            header.Children.Add(_title);
+
+            Border badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
+            DockPanel.SetDock(badge, Dock.Right);
+            header.Children.Add(badge);
+
+            Grid.SetRow(header, 0);
+            cardGrid.Children.Add(header);
+
+            _summary = new TextBlock();
+            _summary.Text = "设定各档位的长时功耗墙 PL1 与短时功耗墙 PL2（瓦特）。墙跟随 CPU 档位，外接电源与电池共用同一对寄存器；Whisper 期间由厂商接管。";
+            _summary.FontSize = 11;
+            _summary.Foreground = Theme.Muted;
+            _summary.TextWrapping = TextWrapping.Wrap;
+            _summary.Margin = new Thickness(0, 10, 0, 14);
+            Grid.SetRow(_summary, 1);
+            cardGrid.Children.Add(_summary);
+
+            _rowsPanel = new StackPanel();
+            ScrollViewer scroll = new ScrollViewer();
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.Content = _rowsPanel;
+            Grid.SetRow(scroll, 2);
+            cardGrid.Children.Add(scroll);
+
+            card.Child = cardGrid;
+            Grid.SetRow(card, 0);
+            root.Children.Add(card);
+
+            Grid footer = new Grid();
+            footer.Margin = new Thickness(18, 10, 18, 14);
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Button back = Theme.OutlinedButton("返回性能", delegate { RequestBack(); });
+            AutomationProperties.SetAutomationId(back, "PowerWallBack");
+            Grid.SetColumn(back, 0);
+            footer.Children.Add(back);
+
+            _status = new TextBlock();
+            _status.FontSize = 11;
+            _status.Foreground = Theme.Muted;
+            _status.VerticalAlignment = VerticalAlignment.Center;
+            _status.TextTrimming = TextTrimming.CharacterEllipsis;
+            _status.Margin = new Thickness(12, 0, 12, 0);
+            AutomationProperties.SetAutomationId(_status, "PowerWallStatus");
+            Grid.SetColumn(_status, 1);
+            footer.Children.Add(_status);
+
+            _resetButton = Theme.OutlinedButton("恢复原厂默认", delegate { ResetToDefaults(); });
+            _resetButton.MinWidth = 100;
+            _resetButton.Margin = new Thickness(0, 0, 8, 0);
+            _resetButton.IsEnabled = false;
+            AutomationProperties.SetAutomationId(_resetButton, "PowerWallReset");
+            Grid.SetColumn(_resetButton, 2);
+            footer.Children.Add(_resetButton);
+
+            _applyButton = Theme.PrimaryButton("应用更改", delegate { Apply(); });
+            _applyButton.MinWidth = 100;
+            _applyButton.IsEnabled = false;
+            AutomationProperties.SetAutomationId(_applyButton, "PowerWallApply");
+            Grid.SetColumn(_applyButton, 3);
+            footer.Children.Add(_applyButton);
+
+            Grid.SetRow(footer, 1);
+            root.Children.Add(footer);
+
+            Root = root;
+        }
+
+        private void BuildRows()
+        {
+            _rowsPanel.Children.Clear();
+            _rows.Clear();
+
+            Dictionary<string, int[]> live = ParseWalls(_snapshot, "cpuPower");
+            _wallsKnown = UiState.GetBool(_snapshot, "cpuPowerKnown") && live.Count > 0;
+            Dictionary<string, int[]> defaults = ParseWalls(_snapshot, "cpuPowerDefaults");
+
+            for (int i = 0; i < Modes.Length; i++)
+            {
+                WallRow row = new WallRow();
+                row.Mode = Modes[i];
+                row.Title = Labels[i];
+                int[] pair;
+                if (defaults.TryGetValue(row.Mode, out pair))
+                {
+                    row.DefaultPl1 = pair[0];
+                    row.DefaultPl2 = pair[1];
+                }
+                if (live.TryGetValue(row.Mode, out pair))
+                {
+                    row.LivePl1 = pair[0];
+                    row.LivePl2 = pair[1];
+                }
+                else
+                {
+                    row.LivePl1 = row.DefaultPl1;
+                    row.LivePl2 = row.DefaultPl2;
+                }
+                row.Pl1 = row.LivePl1;
+                row.Pl2 = row.LivePl2;
+
+                StackPanel block = new StackPanel();
+                block.Margin = new Thickness(0, 0, 0, 14);
+
+                TextBlock heading = new TextBlock();
+                heading.Text = row.Title;
+                heading.FontSize = 13;
+                heading.FontWeight = FontWeights.Bold;
+                heading.Foreground = Theme.Ink;
+                AutomationProperties.SetAutomationId(heading, "PowerWall." + row.Mode + ".Title");
+                block.Children.Add(heading);
+
+                row.Note = new TextBlock();
+                row.Note.FontSize = 10;
+                row.Note.Foreground = Theme.Muted;
+                row.Note.TextWrapping = TextWrapping.Wrap;
+                row.Note.Margin = new Thickness(0, 2, 0, 6);
+                AutomationProperties.SetAutomationId(row.Note, "PowerWall." + row.Mode + ".Note");
+                block.Children.Add(row.Note);
+
+                row.Pl1Slider = AddSlider(block, row.Mode, "Pl1", "长时 PL1", MinPl1, MaxPl1, out row.Pl1Value);
+                row.Pl2Slider = AddSlider(block, row.Mode, "Pl2", "短时 PL2", MinPl2, MaxPl2, out row.Pl2Value);
+
+                _rows.Add(row);
+                _rowsPanel.Children.Add(block);
+            }
+            RenderRows();
+        }
+
+        // Same idiom as DisplayPage.AddSlider, kept local so the display page stays untouched.
+        private Slider AddSlider(StackPanel section, string mode, string field, string label, int min, int max,
+            out TextBlock value)
+        {
+            StackPanel line = new StackPanel();
+            line.Orientation = Orientation.Horizontal;
+            line.Margin = new Thickness(0, 0, 0, 4);
+
+            TextBlock name = new TextBlock();
+            name.Text = label;
+            name.FontSize = 12;
+            name.Foreground = Theme.Muted;
+            name.Width = 110;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(name);
+
+            Slider slider = new Slider();
+            slider.Minimum = min;
+            slider.Maximum = max;
+            slider.SmallChange = 1;
+            slider.LargeChange = 10;
+            slider.TickFrequency = 5;
+            slider.IsSnapToTickEnabled = false;
+            slider.Width = 220;
+            slider.VerticalAlignment = VerticalAlignment.Center;
+            string capturedMode = mode;
+            bool capturedPl2 = field == "Pl2";
+            slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
+            {
+                if (_syncing) return;
+                SetWall(capturedMode, capturedPl2, (int)Math.Round(e.NewValue));
+            };
+            AutomationProperties.SetAutomationId(slider, "PowerWall." + mode + "." + field);
+            line.Children.Add(slider);
+
+            value = new TextBlock();
+            value.FontFamily = Theme.MonoFont;
+            value.FontSize = 12;
+            value.Foreground = Theme.Ink;
+            value.Width = 60;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            value.Margin = new Thickness(8, 0, 0, 0);
+            line.Children.Add(value);
+
+            section.Children.Add(line);
+            return slider;
+        }
+
+        private void RenderRows()
+        {
+            _syncing = true;
+            try
+            {
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    WallRow row = _rows[i];
+                    bool locked = RowLocked(i);
+                    row.Pl1Slider.IsEnabled = !locked;
+                    row.Pl2Slider.IsEnabled = !locked;
+                    row.Pl1Slider.Value = row.Pl1;
+                    row.Pl2Slider.Value = row.Pl2;
+                    row.Pl1Value.Text = row.Pl1.ToString(CultureInfo.InvariantCulture) + " W";
+                    row.Pl2Value.Text = row.Pl2.ToString(CultureInfo.InvariantCulture) + " W";
+
+                    string note = "原厂 " + row.DefaultPl1.ToString(CultureInfo.InvariantCulture)
+                        + "/" + row.DefaultPl2.ToString(CultureInfo.InvariantCulture) + " W";
+                    if (!_wallsKnown) note = "状态未知，暂不可改";
+                    else if (row.Changed) note += " · 未应用";
+                    if (_benchmarkOn && row.Mode != "Benchmark") note += " · 狂暴开启时不可改";
+                    row.Note.Text = note;
+                }
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+
+        private void UpdateStatus()
+        {
+            if (_applying)
+            {
+                _applyButton.IsEnabled = false;
+                _resetButton.IsEnabled = false;
+                if (!string.IsNullOrEmpty(_progressText)) _status.Text = _progressText;
+                return;
+            }
+
+            int pending = PendingChanges().Count;
+            _applyButton.IsEnabled = !IsLocked && pending > 0;
+            _resetButton.IsEnabled = !IsLocked;
+            if (!_connected)
+            {
+                _status.Text = "控制服务未连接";
+            }
+            else if (!_wallsKnown)
+            {
+                _status.Text = "功耗墙状态未知";
+            }
+            else if (_whisperOn)
+            {
+                _status.Text = "Whisper 已开启，功耗墙由厂商接管";
+            }
+            else if (_benchmarkOn)
+            {
+                _status.Text = pending > 0
+                    ? "有 " + pending.ToString() + " 项未应用（狂暴开启，仅狂暴档可改）"
+                    : "狂暴开启，仅狂暴档可改";
+            }
+            else if (pending > 0)
+            {
+                _status.Text = "有 " + pending.ToString() + " 项未应用";
+            }
+            else if (string.IsNullOrEmpty(_status.Text) || _status.Text.StartsWith("有 ", StringComparison.Ordinal))
+            {
+                _status.Text = "调整后点击应用更改";
+            }
+        }
+
+        private void Apply()
+        {
+            if (_applying || IsLocked) return;
+            List<KeyValuePair<string, string>> changes = PendingChanges();
+            if (changes.Count == 0) return;
+
+            _applying = true;
+            _progressText = "正在应用…";
+            _status.Text = _progressText;
+            _applyButton.IsEnabled = false;
+            Action<List<KeyValuePair<string, string>>> handler = ApplyRequested;
+            if (handler != null) handler(changes);
+        }
+
+        // Stages the factory pairs the same way a slider drag does; nothing reaches the hardware
+        // until 应用更改, matching the display page's recover action.
+        private void ResetToDefaults()
+        {
+            if (_applying || IsLocked) return;
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (RowLocked(i)) continue;
+                WallRow row = _rows[i];
+                row.Pl1 = row.DefaultPl1;
+                row.Pl2 = row.DefaultPl2;
+                NormalizeRow(row);
+                UpdateChanged(row);
+            }
+            RenderRows();
+            UpdateStatus();
+        }
+
+        private void ClearStaged()
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                WallRow row = _rows[i];
+                row.Pl1 = row.LivePl1;
+                row.Pl2 = row.LivePl2;
+                row.Changed = false;
+            }
+        }
+
+        private static void UpdateChanged(WallRow row)
+        {
+            row.Changed = row.Pl1 != row.LivePl1 || row.Pl2 != row.LivePl2;
+        }
+
+        private static void NormalizeRow(WallRow row)
+        {
+            if (row.Pl2 < row.Pl1) row.Pl2 = row.Pl1;
+        }
+
+        private static int Clamp(int value, int min, int max)
+        {
+            return value < min ? min : (value > max ? max : value);
+        }
+
+        private static int Index(string mode)
+        {
+            for (int i = 0; i < Modes.Length; i++) if (Modes[i] == mode) return i;
+            return -1;
+        }
+
+        private WallRow FindRow(string mode)
+        {
+            for (int i = 0; i < _rows.Count; i++) if (_rows[i].Mode == mode) return _rows[i];
+            return null;
+        }
+
+        private static Dictionary<string, int[]> ParseWalls(Dictionary<string, object> snapshot, string field)
+        {
+            Dictionary<string, int[]> map = new Dictionary<string, int[]>();
+            if (snapshot == null) return map;
+            object value;
+            if (!snapshot.TryGetValue(field, out value)) return map;
+            IList list = value as IList;
+            if (list == null) return map;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Dictionary<string, object> entry = list[i] as Dictionary<string, object>;
+                if (entry == null) continue;
+                string mode = Convert.ToString(entry.ContainsKey("mode") ? entry["mode"] : "", CultureInfo.InvariantCulture);
+                if (mode.Length == 0) continue;
+                map[mode] = new int[] { ReadInt(entry, "pl1"), ReadInt(entry, "pl2") };
+            }
+            return map;
+        }
+
+        private static int ReadInt(Dictionary<string, object> map, string key)
+        {
+            object value;
+            if (map == null || !map.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToInt32(value, CultureInfo.InvariantCulture); }
+            catch { return 0; }
+        }
+
+        private void RequestBack()
+        {
+            Action handler = BackRequested;
+            if (handler != null) handler();
+        }
+    }
+}

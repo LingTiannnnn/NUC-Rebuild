@@ -283,6 +283,48 @@ namespace NUCFix.Ui
                 + " · 电池 " + PowerModeText(dcCpu) + "/" + FanModeText(dcFan);
         }
 
+        // The wall row summarizes all four modes at once, so the live value is already display
+        // text and the labeler only passes it through.
+        public static string CpuPowerLabel(string value)
+        {
+            return value ?? "";
+        }
+
+        public static string PowerWallModeText(string value)
+        {
+            switch (value)
+            {
+                case "Performance": return "性能";
+                case "Balanced": return "平衡";
+                case "BatterySaver": return "省电";
+                case "Benchmark": return "狂暴";
+                default: return "—";
+            }
+        }
+
+        public static string CpuPowerSummary(Dictionary<string, object> snapshot)
+        {
+            if (snapshot == null || !GetBool(snapshot, "cpuPowerKnown")) return "";
+            object value;
+            if (!snapshot.TryGetValue("cpuPower", out value)) return "";
+            IList list = value as IList;
+            if (list == null || list.Count == 0) return "";
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < list.Count; i++)
+            {
+                Dictionary<string, object> entry = list[i] as Dictionary<string, object>;
+                if (entry == null) continue;
+                string mode = Convert.ToString(entry.ContainsKey("mode") ? entry["mode"] : "");
+                if (mode.Length == 0) continue;
+                if (text.Length > 0) text.Append(" · ");
+                text.Append(PowerWallModeText(mode)).Append(' ')
+                    .Append(Convert.ToString(entry.ContainsKey("pl1") ? entry["pl1"] : ""))
+                    .Append('/')
+                    .Append(Convert.ToString(entry.ContainsKey("pl2") ? entry["pl2"] : ""));
+            }
+            return text.Length == 0 ? "" : text.Append(" W").ToString();
+        }
+
         public static string DisplayConfigLabel(string value)
         {
             string[] parts = value == null ? new string[0] : value.Split('|');
@@ -518,6 +560,30 @@ namespace NUCFix.Ui
             if (milliseconds < 60000) return (milliseconds / 1000) + " 秒前";
             if (milliseconds < 3600000) return (milliseconds / 60000) + " 分钟前";
             return (milliseconds / 3600000) + " 小时前";
+        }
+
+        // StopMonitoring is a vendor-wide switch, so another client can stop the push while the
+        // WCF channel stays healthy. lastReadUtc keeps advancing and cannot signal this; the
+        // newest channel age can, because the periodic channels push about every two seconds.
+        public static string MetricsStaleNote(Dictionary<string, object> snapshot)
+        {
+            if (snapshot == null) return "";
+            object metricsValue;
+            if (!snapshot.TryGetValue("metrics", out metricsValue)) return "";
+            Dictionary<string, object> metrics = metricsValue as Dictionary<string, object>;
+            if (metrics == null || metrics.Count == 0) return "";
+
+            long newest = long.MaxValue;
+            foreach (KeyValuePair<string, object> pair in metrics)
+            {
+                Dictionary<string, object> entry = pair.Value as Dictionary<string, object>;
+                if (entry == null) continue;
+                long age = GetLong(entry, "ageMs");
+                if (age >= 0 && age < newest) newest = age;
+            }
+            if (newest == long.MaxValue || newest <= 10000) return "";
+            return "监控推送已停止，最新数据 " + FormatAge(newest)
+                + "；控制服务正在尝试恢复。厂商的监控开关是全局的，其它客户端停止监控会一并打断本机推送。";
         }
 
         public static bool GetBool(Dictionary<string, object> values, string key)

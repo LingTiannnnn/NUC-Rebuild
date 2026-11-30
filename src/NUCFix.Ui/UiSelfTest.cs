@@ -108,6 +108,28 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.FirstMetricValue(missingFields) == "",
                 "metrics: missing fields yields no rendered value");
 
+            Dictionary<string, object> staleMetrics = Snapshot(true, true, "");
+            staleMetrics["lastReadUtc"] = "2026-01-01T12:34:56Z";
+            staleMetrics["metrics"] = new Dictionary<string, object>
+            {
+                { "SystemInfo", new Dictionary<string, object> { { "ageMs", 900000L } } },
+                { "Cpu", new Dictionary<string, object> { { "ageMs", 680000L } } }
+            };
+            Check(report, ref failures, UiState.MetricsStaleNote(staleMetrics).IndexOf("监控推送已停止", StringComparison.Ordinal) >= 0,
+                "metrics: a frozen push is called out even though lastReadUtc is fresh");
+            Check(report, ref failures, UiState.MetricsStaleNote(connected) == "" &&
+                UiState.MetricsStaleNote(null) == "",
+                "metrics: a live push and an absent snapshot carry no stale note");
+
+            Dictionary<string, object> mixedMetrics = Snapshot(true, true, "");
+            mixedMetrics["metrics"] = new Dictionary<string, object>
+            {
+                { "SystemInfo", new Dictionary<string, object> { { "ageMs", 900000L } } },
+                { "Cpu", new Dictionary<string, object> { { "ageMs", 600L } } }
+            };
+            Check(report, ref failures, UiState.MetricsStaleNote(mixedMetrics) == "",
+                "metrics: a rarely pushed channel does not make the panel look stale");
+
             Check(report, ref failures, UiState.Field(unknown, "profile") == "—",
                 "fields: unknown is rendered as blank");
             DateTime footerTime = new DateTime(2026, 1, 1, 12, 34, 56);
@@ -279,6 +301,7 @@ namespace NUCFix.Ui
             LightingPageTest(report, ref failures);
             LightbarPageTest(report, ref failures);
             ProfileConfigPageTest(report, ref failures);
+            PowerWallPageTest(report, ref failures);
             FanPageTest(report, ref failures);
             FanNavigationTest(report, ref failures);
             SetOnceTest(report, ref failures);
@@ -2127,6 +2150,126 @@ namespace NUCFix.Ui
             Check(report, ref failures, page.IsLocked && !page.SelectMode("Balanced", false, false, 2) &&
                 page.PendingChanges().Count == 0,
                 "profile config: benchmark mode locks the page");
+        }
+
+        private static Dictionary<string, object> PowerWallSnapshot()
+        {
+            Dictionary<string, object> snapshot = DefaultsSnapshot();
+            snapshot["cpuPowerKnown"] = true;
+            snapshot["cpuPower"] = WallList(65, 90, 45, 65, 30, 60, 100, 110);
+            snapshot["cpuPowerDefaults"] = WallList(65, 90, 45, 65, 30, 60, 100, 110);
+            return snapshot;
+        }
+
+        private static List<object> WallList(int p1, int p2, int b1, int b2, int s1, int s2, int m1, int m2)
+        {
+            return new List<object>
+            {
+                new Dictionary<string, object> { { "mode", "Performance" }, { "pl1", p1 }, { "pl2", p2 } },
+                new Dictionary<string, object> { { "mode", "Balanced" }, { "pl1", b1 }, { "pl2", b2 } },
+                new Dictionary<string, object> { { "mode", "BatterySaver" }, { "pl1", s1 }, { "pl2", s2 } },
+                new Dictionary<string, object> { { "mode", "Benchmark" }, { "pl1", m1 }, { "pl2", m2 } }
+            };
+        }
+
+        private static void PowerWallPageTest(StringBuilder report, ref int failures)
+        {
+            PowerWallPage page = new PowerWallPage();
+            List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
+            page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
+            page.Show(PowerWallSnapshot(), true, false, false);
+
+            Check(report, ref failures, page.RowCount == 4 &&
+                page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" &&
+                page.RowLabel(2) == "省电" && page.RowLabel(3) == "狂暴" &&
+                page.RowValues(0) == "65/90" && page.PendingChanges().Count == 0,
+                "power wall: four modes render with their committed pair");
+
+            Check(report, ref failures, page.SetWall("Balanced", false, 50) &&
+                page.RowChanged(1) && page.RowValues(1) == "50/65" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "cpuPower" &&
+                page.PendingChanges()[0].Value == "Balanced|50|65",
+                "power wall: a PL1 change stages one composite for that mode only");
+
+            Check(report, ref failures, page.SetWall("BatterySaver", false, 80) &&
+                page.RowValues(2) == "80/80",
+                "power wall: PL2 is raised so it never sits below PL1");
+
+            Check(report, ref failures, page.SetWall("Performance", false, 500) &&
+                page.RowValues(0) == "100/100",
+                "power wall: PL1 clamps to the highest value the vendor writes");
+
+            Check(report, ref failures, page.SetWall("Performance", false, 1) &&
+                page.RowValues(0) == "15/100",
+                "power wall: PL1 clamps to the lowest value the vendor writes");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            page.SetWall("Balanced", false, 50);
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, applied.Count == 1 &&
+                applied[0].Key == "cpuPower" && applied[0].Value == "Balanced|50|65",
+                "power wall: apply sends only the changed mode");
+            page.ApplyCompleted(1, 0, false, "");
+
+            page.Show(PowerWallSnapshot(), true, true, false);
+            Check(report, ref failures, !page.IsLocked && page.RowLocked(0) && page.RowLocked(1) &&
+                page.RowLocked(2) && !page.RowLocked(3) &&
+                !page.SetWall("Balanced", false, 50) && page.SetWall("Benchmark", false, 95) &&
+                page.RowValues(3) == "95/110",
+                "power wall: benchmark locks the three profile rows but not its own");
+
+            page.Show(PowerWallSnapshot(), true, false, true);
+            Check(report, ref failures, page.IsLocked && !page.SetWall("Performance", false, 70) &&
+                page.PendingChanges().Count == 0,
+                "power wall: whisper locks the whole page because the vendor owns the pair");
+
+            Dictionary<string, object> unknown = PowerWallSnapshot();
+            unknown["cpuPowerKnown"] = false;
+            page.Show(unknown, true, false, false);
+            Check(report, ref failures, page.IsLocked && page.PendingChanges().Count == 0,
+                "power wall: an unreadable blob stays unknown and locked");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            page.SetWall("Balanced", false, 50);
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.ApplyCompleted(1, 0, false, "");
+            Dictionary<string, object> committed = PowerWallSnapshot();
+            committed["cpuPower"] = WallList(65, 90, 50, 65, 30, 60, 100, 110);
+            page.Update(committed, true, false, false);
+            Check(report, ref failures, page.RowValues(1) == "50/65" && !page.RowChanged(1) &&
+                page.PendingChanges().Count == 0,
+                "power wall: after apply the row keeps the committed pair instead of snapping back");
+
+            Dictionary<string, object> custom = PowerWallSnapshot();
+            custom["cpuPower"] = WallList(55, 85, 45, 65, 30, 60, 100, 110);
+            page.Show(custom, true, false, false);
+            int dispatches = applied.Count;
+            page.ResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.RowValues(0) == "65/90" && page.RowChanged(0) &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Value == "Performance|65|90" && applied.Count == dispatches,
+                "power wall: reset stages the factory pair without writing");
+
+            page.Show(custom, true, false, true);
+            page.ResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.PendingChanges().Count == 0 && page.RowValues(0) == "55/85",
+                "power wall: reset does nothing while whisper owns the pair");
+
+            Dictionary<string, object> benchmarkCustom = PowerWallSnapshot();
+            benchmarkCustom["cpuPower"] = WallList(55, 85, 45, 65, 30, 60, 95, 105);
+            page.Show(benchmarkCustom, true, true, false);
+            page.ResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Value == "Benchmark|100|110" && page.RowValues(0) == "55/85",
+                "power wall: reset only stages the row benchmark leaves editable");
+
+            Check(report, ref failures, ControlSpec.CanonicalValue("cpuPower", "Balanced|50|70") == "Balanced|50|70"
+                && ControlSpec.CanonicalValue("cpuPower", "Balanced|70|50") == null
+                && ControlSpec.CanonicalValue("cpuPower", "Quiet|30|60") == null
+                && ControlSpec.CanonicalValue("cpuPower", "Performance|101|110") == null
+                && ControlSpec.CanonicalValue("cpuPower", "Performance|70|111") == null,
+                "power wall: the console canonicalizer mirrors the Core bounds");
         }
 
         private static void FanPageTest(StringBuilder report, ref int failures)

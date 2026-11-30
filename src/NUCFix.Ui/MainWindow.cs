@@ -24,6 +24,7 @@ namespace NUCFix.Ui
         private readonly PlaceholderPage _placeholderPage;
         private readonly SettingsPage _settingsPage;
         private readonly ProfileConfigPage _profileConfigPage;
+        private readonly PowerWallPage _powerWallPage;
         private readonly LightingPage _lightingPage;
         private readonly FanPage _fanPage;
         private readonly DisplayPage _displayPage;
@@ -140,6 +141,7 @@ namespace NUCFix.Ui
             _placeholderPage = new PlaceholderPage();
             _settingsPage = new SettingsPage();
             _profileConfigPage = new ProfileConfigPage();
+            _powerWallPage = new PowerWallPage();
             _lightingPage = new LightingPage();
             _fanPage = new FanPage();
             _displayPage = new DisplayPage();
@@ -155,6 +157,9 @@ namespace NUCFix.Ui
             _settingsPage.ProfileConfigRequested += delegate { OpenProfileConfig(); };
             _profileConfigPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
             _profileConfigPage.BackRequested += delegate { BackToSettings(); };
+            _settingsPage.PowerWallRequested += delegate { OpenPowerWall(); };
+            _powerWallPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartPowerWallApply(writes); };
+            _powerWallPage.BackRequested += delegate { BackToSettings(); };
             _lightingPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartLightingApply(writes); };
             _lightingPage.BackRequested += delegate { BackToControl(); };
             _fanPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
@@ -312,6 +317,14 @@ namespace NUCFix.Ui
                 _groupState = "ready";
                 _subtitleText.Text = "控制台 · 性能档位高级设置";
             }
+            else if (page == "powerWall" && _settingsPage.CurrentGroup == "performance")
+            {
+                _host.Content = _powerWallPage.Root;
+                _page = "powerWall";
+                _group = "performance";
+                _groupState = "ready";
+                _subtitleText.Text = "控制台 · 功耗墙";
+            }
             else if (page == "placeholder" && _group.Length > 0)
             {
                 ControlGroup group = ControlPage.FindGroup(_group);
@@ -389,6 +402,17 @@ namespace NUCFix.Ui
             NavigateTo("profileConfig");
         }
 
+        private void OpenPowerWall()
+        {
+            if (_settingsPage.CurrentGroup != "performance") return;
+            _powerWallPage.Show(_snapshot,
+                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), WhisperOn());
+            NavigateTo("powerWall");
+            // The walls live in a registry blob that only a refresh re-reads, so the watch stream
+            // alone can be behind the hardware when this page opens.
+            RequestRefresh();
+        }
+
         private void BackToSettings()
         {
             if (_settingsPage.CurrentGroup.Length == 0)
@@ -404,6 +428,17 @@ namespace NUCFix.Ui
             return _snapshot != null
                 && UiState.GetBool(_snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(_snapshot, "benchmarkMode");
+        }
+
+        // Whisper writes its own hardcoded walls straight to EC, so the page must lock rather
+        // than let a commit look confirmed while the vendor owns the register pair.
+        private bool WhisperOn()
+        {
+            if (_snapshot == null) return false;
+            object value;
+            if (!_snapshot.TryGetValue("whisperMode", out value) || value == null) return false;
+            string text = Convert.ToString(value);
+            return text.Length > 0 && text != "Off" && text != "Unknown";
         }
 
         private bool LightingSupported()
@@ -606,11 +641,13 @@ namespace NUCFix.Ui
             }
             _lightingPage.Update(snapshot, connected, LightingSupported(), LightbarSupported());
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
+            _powerWallPage.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
             _fanPage.Update(snapshot, connected, BenchmarkOn());
             _displayPage.Update(snapshot, connected);
 
             _monitorPage.SetSnapshot(snapshot);
             _monitorPage.SetMetrics(UiState.MetricsText(snapshot));
+            _monitorPage.SetMetricsNote(UiState.MetricsStaleNote(snapshot));
 
             UpdateErrorPanel();
             _lastFooter = UiState.FooterText(_lastReadUtc, _snapshots);
@@ -869,6 +906,17 @@ namespace NUCFix.Ui
             }
         }
 
+        private void StartPowerWallApply(List<KeyValuePair<string, string>> writes)
+        {
+            string error;
+            if (!StartWriteSequence(writes, "settings", _powerWallPage, out error))
+            {
+                _powerWallPage.ApplyCompleted(0, 0, true, error);
+                AppendMessage(StatusLevel.Error, "应用未开始：" + error);
+                Dump();
+            }
+        }
+
         private void StartFanApply(List<KeyValuePair<string, string>> writes)
         {
             string error;
@@ -1091,6 +1139,7 @@ namespace NUCFix.Ui
 
             if (_writePage != null)
             {
+                bool wallPage = _writePage == _powerWallPage;
                 _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
                 if (_writePage == _settingsPage)
                 {
@@ -1099,6 +1148,7 @@ namespace NUCFix.Ui
                     _settingsPage.ApplyHotkeyPreferences();
                 }
                 _writePage = null;
+                if (wallPage) RequestRefresh();
             }
 
             if (_writeSource == "defaults")
@@ -1175,6 +1225,11 @@ namespace NUCFix.Ui
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+            object whisperValue;
+            string whisperText = snapshot != null && snapshot.TryGetValue("whisperMode", out whisperValue)
+                ? Convert.ToString(whisperValue) : "";
+            bool whisperOn = whisperText.Length > 0 && whisperText != "Off" && whisperText != "Unknown";
+            _powerWallPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
             _fanPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
         }
 
@@ -1294,6 +1349,7 @@ namespace NUCFix.Ui
                 state["notifications"] = _snapshot != null ? UiState.GetLong(_snapshot, "notifications") : 0;
                 state["metrics"] = UiState.MetricCount(_snapshot);
                 state["firstMetricValue"] = UiState.FirstMetricValue(_snapshot);
+                state["metricsStaleNote"] = _monitorPage.MetricsNote;
                 state["lastRefreshOutcome"] = _lastRefreshOutcome;
                 state["lastRefreshUtc"] = _lastRefreshUtc == DateTime.MinValue
                     ? ""
@@ -1422,6 +1478,20 @@ namespace NUCFix.Ui
                 state["profileConfigRows"] = _profileConfigPage.RowCount;
                 state["profileConfigStaged"] = _profileConfigPage.PendingChanges().Count;
                 state["profileConfigLocked"] = _profileConfigPage.IsLocked;
+                state["powerWallRows"] = _powerWallPage.RowCount;
+                state["powerWallStaged"] = _powerWallPage.PendingChanges().Count;
+                state["powerWallLocked"] = _powerWallPage.IsLocked;
+                List<object> wallRows = new List<object>();
+                for (int i = 0; i < _powerWallPage.RowCount; i++)
+                {
+                    Dictionary<string, object> wallRow = new Dictionary<string, object>();
+                    wallRow["label"] = _powerWallPage.RowLabel(i);
+                    wallRow["values"] = _powerWallPage.RowValues(i);
+                    wallRow["changed"] = _powerWallPage.RowChanged(i);
+                    wallRow["locked"] = _powerWallPage.RowLocked(i);
+                    wallRows.Add(wallRow);
+                }
+                state["powerWallRowDetail"] = wallRows;
                 state["fanRowCount"] = _fanPage.RowCount;
                 state["fanStaged"] = _fanPage.StagedCount;
                 state["fanLocked"] = _fanPage.IsLocked;

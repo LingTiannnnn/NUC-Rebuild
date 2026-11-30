@@ -23,6 +23,7 @@ namespace NUCFix.Ui
         private TextBlock _lastErrorText;
         private TextBlock _errorDetailText;
         private TextBlock _metricsText;
+        private TextBlock _metricsNote;
         private TextBlock _footerText;
 
         public event Action BackRequested;
@@ -56,6 +57,14 @@ namespace NUCFix.Ui
         {
             _metricsText.Text = text;
         }
+
+        public void SetMetricsNote(string text)
+        {
+            _metricsNote.Text = text;
+            _metricsNote.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        public string MetricsNote { get { return _metricsNote.Text; } }
 
         public void SetFooter(string text)
         {
@@ -174,6 +183,16 @@ namespace NUCFix.Ui
             title.Margin = new Thickness(0, 0, 0, 6);
             DockPanel.SetDock(title, Dock.Top);
             panel.Children.Add(title);
+
+            _metricsNote = new TextBlock();
+            _metricsNote.FontSize = 11;
+            _metricsNote.Foreground = Theme.Red;
+            _metricsNote.TextWrapping = TextWrapping.Wrap;
+            _metricsNote.Margin = new Thickness(0, 0, 0, 6);
+            _metricsNote.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetAutomationId(_metricsNote, "MetricsStale");
+            DockPanel.SetDock(_metricsNote, Dock.Top);
+            panel.Children.Add(_metricsNote);
 
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
