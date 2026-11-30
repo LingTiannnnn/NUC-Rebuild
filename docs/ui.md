@@ -19,7 +19,7 @@
 
 | 一级格 | 进入页 | 内容 |
 |---|---|---|
-| 性能 | 设置页 `performance` | 狂暴、性能配置、被动散热、Whisper；`配置 ›` 进三级页 |
+| 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、默认曲线只读 |
 | 灯效 | `lighting` | 键盘灯 6 行、光条 7 行 |
 | 快捷开关 | `shortcuts` | 8 行：3 个 Core 写项 + 5 个 UI 本地项 |
@@ -28,7 +28,7 @@
 
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 目录未知；本机 6/0/0/0。
 - 一级格显示标题、态徽标、一行范围摘要与进入/查看；占位页只显示原因，不出现控件、不发写请求。
-- 窗口标题「NUC控制台」；页头副标题按页切换：一级「控制台总览」、监控「监控面板」、设置/占位「控制台 · 分组名」、三级「控制台 · 性能档位高级设置」。
+- 窗口标题「NUC控制台」；页头副标题按页切换：一级「控制台总览」、监控「监控面板」、设置/占位「控制台 · 分组名」、三级「控制台 · 性能档位高级设置」或「控制台 · 功耗墙」。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
 
 ## 性能与电池
@@ -37,6 +37,7 @@
 |---|---|---|
 | 狂暴模式 | 开/关 | `benchmarkMode`；开启时其他性能项锁灰 |
 | 性能配置 | `Performance`/`Balanced`/`BatterySaver` | `profile`；`配置 ›` 进三级页 |
+| 功耗墙 | 四档 PL1/PL2 | `cpuPower`；`配置 ›` 进三级页 |
 | 被动散热 | 开/关 | `passiveCooling` |
 | Whisper 风量 | 关闭/平衡/低噪声/更低噪声 | `whisperMode`；切风量会重置后端帧率 |
 | Whisper 帧率 | 60/45/30 | `whisperFps`；风量关闭时锁灰；应用时先风量后帧率 |
@@ -48,6 +49,19 @@
 - 电源模式性能（CPU=1）时风扇不能选噪声低，选择会被强制回到性能；dGPU 模式跟随 CPU。
 - 自定义上限只显示后端存档值，不是 EC 生效阈值；切到 65%/100% 时该行锁灰、暂存清除、不发送自定义上限。
 - 页面只提供 70/80/90；后端存档值不在三档内时只读显示，不自动改写。
+
+## 功耗墙页
+
+- 三级页，从性能组「功耗墙」行的 `配置 ›` 进入；副标题「控制台 · 功耗墙」，`page` 是 `powerWall`、`group` 是 `performance`；返回回性能组而不是总览。
+- 四行（性能/平衡/省电/狂暴），每行 PL1、PL2 两个滑条，共 8 个；PL1 范围 15–100、PL2 范围 15–110，单位瓦特。
+- 页内强制 PL2 ≥ PL1：抬高 PL1 会把 PL2 顶上去，Core 写入口再拒一次。
+- 值来自快照 `cpuPower`；进页时与本页写序列结束后各发一次 `refresh`，因为 watch 帧只服务缓存，可能落后于注册表里的墙值。
+- 「恢复原厂默认」把四行暂存到 `cpuPowerDefaults`（65/90、45/65、30/60、100/110）并标记未应用，仍要点「应用更改」才写硬件——与显示页「恢复该模式出厂色彩」同为暂存式；锁灰行跳过。
+- 应用完成后滑条停在刚提交的配对，不复位到写入前的值。
+- 锁灰：Whisper 开启、断连时整页锁灰；狂暴开启时三档行锁灰、狂暴行可改。
+- 拖动只改本地暂存，应用时按档位写 `cpuPower`，走与设置页相同的写序列。
+- 摘要口径：墙跟随 CPU 档位，AC/DC 共用同一对 EC 寄存器，Whisper 期间由厂商接管；应用确认表示注册表已提交，不是 EC 物理读数。
+- AutomationId：`PowerWall.<档位>.Pl1`/`.Pl2`/`.Title`/`.Note`、`PowerWallBack`/`PowerWallStatus`/`PowerWallReset`/`PowerWallApply`；设置页入口是 `Setting.cpuPower.Config`。
 
 ## 风扇页
 
@@ -161,6 +175,7 @@
 | 快捷开关 | Windows 键 → Fn 锁定 → 屏显提示；全屏偏好与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
+| 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位一条 `cpuPower`；写序列结束后发一次 `refresh` |
 | 灯效 | 键盘段（开关→颜色→AC/DC 亮度→AC/DC 空闲→关闭）→ 光条段（AC/DC 颜色→呼吸→AC/DC 空闲） |
 
 - 性能页 `profile` 确认后等待 3 秒再写后续项。
@@ -213,6 +228,7 @@ batteryChargeLimit=80
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」。
 - 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、全部运行数据。
+- 运行数据区在最新通道年龄超过 10 秒时显示红色停滞横幅（`MetricsStale`）：厂商监控开关是全局的，别的客户端停掉推送后通道仍健康、页脚"上次读取"仍在推进，只有通道年龄能暴露这件事。取各通道**最小**年龄，避免只推一次的 `SystemInfo` 造成误报。
 - 启动恢复只读快照 `restore`：无需恢复/等待稳定/等待旧控制台退出/正在恢复 n/m/已完成/部分失败 n/m（带最后错误）。
 - 页脚「上次读取 — · 快照 0 条」；`lastReadUtc` 来自 Core；watch 帧增「快照 N 条」；后端不可达时上次读取不前进。
 - 错误主行排序：请求错误 > 设备错误 > 刷新注记 > 无；dump `errorSource` 为 `request`/`backend`/`stale`/`none`。
@@ -250,8 +266,8 @@ batteryChargeLimit=80
 
 | 组 | 字段 |
 |---|---|
-| 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`lighting`/`fan`/`display`）、`group`、`groupState` |
-| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/17 |
+| 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`）、`group`、`groupState` |
+| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/18 |
 | 键锁/OSD | `keyWinLock`/`keyWinLockKnown`、`keyFnLock`/`keyFnLockKnown`、`keyOsd`/`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdRunKeyPresent`、`osdProcessRunning`、`osdSyncError`、`shortcutRowCount`、`osdShowInFullscreen` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
@@ -260,12 +276,13 @@ batteryChargeLimit=80
 | 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarSwitchAc`/`Dc` |
 | 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
+| 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`changed`/`locked`，`values` 为 `PL1/PL2`） |
 | 风扇 | `fanRowCount`、`fanStaged`、`fanLocked`、`fanRpm`、`fanPower`、`fanCurveDefaultsKnown`、`fanCurveTableCount`、`fanCurveRowCount`、`fanCurveMode`、`fanCurveType`、`fanCurveSide`、`fanCurveNote`、`fanRows` |
 | 写/默认值 | `desired`、`lastWriteItem`、`lastWriteRequested`、`lastWriteObserved`、`lastWriteConfirmed`、`lastWriteError`、`lastWriteAtUtc`、`defaultsState`、`defaultsEntries`、`defaultsConfirmations`、`lastDefaultsUtc`、`defaultsApplied`、`defaultsFailed`、`defaultsSkipped`、`defaultsLastError`、`defaultsPath` |
 | 写进度 | `writeActive`、`writeSource`（`settings`/`defaults`/`set-once`）、`writeState`、`writeTotal`、`writeDone`、`writeConfirmed`、`writeFailed`、`writeLastError`、`writeCurrentItem` |
 | 测试写入 | `setOnceTotal`、`setOnceDone`、`setOnceConfirmed`、`setOnceFailed`、`setOnceLastError`、`setOnceResults`（逐项 `item`/`requested`/`observed`/`confirmed`/`error`/`timedOut`） |
 | 消息 | `messageCount`、`lastMessage`、`lastMessageLevel`（`Ok`/`Wait`/`Error`） |
-| 刷新/监控 | `lastReadUtc`、`lastRefreshOutcome`、`lastRefreshUtc`、`errorSource`、`refreshCount`、`requestError`、`firstMetricValue` |
+| 刷新/监控 | `lastReadUtc`、`lastRefreshOutcome`、`lastRefreshUtc`、`errorSource`、`refreshCount`、`requestError`、`firstMetricValue`、`metricsStaleNote` |
 | 启动恢复 | `restoreState`、`restoreError`、`restoreTotal`、`restoreDone`、`restoreFailed`、`restorePending`、`restoreAttempts`、`restoreSavedUtc`、`restoreStartedUtc`、`restoreFinishedUtc`、`restoreItems` |
 
 - dump 字段直接来自最新快照或 UI 本地状态；`restore*` 只展示，不触发回放。
@@ -281,7 +298,7 @@ batteryChargeLimit=80
 
 ## 边界
 
-- UI 只发意图：写请求经 Core 27 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
+- UI 只发意图：写请求经 Core 28 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
 - 六格全部可用；设备不支持与目录未知不渲染控件、不发写请求。
 - 风扇只接管三档 AC/DC 风扇模式、实时转速与默认曲线只读；曲线编辑、逐点占空、自定义曲线未接管（厂商曲线表恒 null）。
 - 快捷开关接管 Windows 键、Fn 锁定、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。

@@ -10,3 +10,28 @@
 | P5.19 | p3 | 5af196c | RESULT: PASS | 136 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p3 |
 | P5.19 | p4 | 5af196c | RESULT: PASS | 110 | 0 | - | tools/gate/launch.ps1 -Phase P5.19 -Gate p4 |
 | P5.7 | e2e | d0460f1 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P5.7 -Gate e2e |
+| P6 | p2 | 2b3f345 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p2 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 13 | 1 | exception: 无法将值 "/" 转换为类型 "System.Int32"。错误:“The input string '/' was not in a correct format.” | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 15 | 1 | exception: cpuPower readback did not reach the snapshot | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 15 | 1 | exception: cpuPower readback did not reach the snapshot: | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 15 | 1 | exception: cpuPower readback did not reach the snapshot: known=False rows=0 json= blob=41 5A 2D 41 23 41 64 6E | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 145 | 1 | could not invoke the power wall config button | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: PASS | 147 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p4 | 2b3f345 | RESULT: FAIL (3) | 24 | 3 | native startup install returned 1; full install failed: exit 1; exception: full install failed | tools/gate/launch.ps1 -Phase P6 -Gate p4 |
+| P6 | p4 | 2b3f345 | RESULT: PASS | 115 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p4 |
+| P6 | e2e | 2b3f345 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P6 -Gate e2e |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (4) | 100 | 4 | cpuPower set reply snapshot: BatterySaver/30/60 expected=BatterySaver/35/65; exception: set cpuPower response is not json (exit 2): FAIL IOException: 绠￠亾宸蹭腑鏂€?; core unavailable; cannot restore performance settings; restore core exit code 4 | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (4) | 145 | 4 | cpuPower set reply snapshot: BatterySaver/30/60 expected=BatterySaver/35/65; osd autostart restore: runValue= expected="E:\S.H.I.T\NUC Rebuild\src\NUCFix.Ui\bin\NUCFix.Osd.exe" process=False exp...; power wall page state: rows=性能=65/90 平衡=45/65 省电=30/60 狂暴=100/110 locked=False staged=0 expected=55/85 45/65 30/60 10...; could not invoke the power wall reset button | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: PASS | 150 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p2 | 2b3f345 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p2 |
+| P6 | p4 | 2b3f345 | RESULT: PASS | 115 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p4 |
+| P6 | e2e | 2b3f345 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P6 -Gate e2e |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 151 | 1 | the foreign EC read did not stop the push: 111 -> 133 | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (1) | 151 | 1 | the foreign EC reads never stopped the push in 8 rounds | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: FAIL (4) | 151 | 4 | push stayed frozen after the watchdog window: 78 -> 78; watchdog path: resubscribed=False dropped=False; cpu metric age after recovery: 73577; stale banner on a live push: 监控推送已停止，最新数据 2 分钟前；控制服务正在尝试恢复。外部工具读 EC（如 AIDA64）会打断厂商推送。 | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p3 | 2b3f345 | RESULT: PASS | 155 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p2 | 2b3f345 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p2 |
+| P6 | p3 | 2b3f345 | RESULT: PASS | 155 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p3 |
+| P6 | p4 | 2b3f345 | RESULT: PASS | 115 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p4 |
+| P6 | p2 | 2b3f345 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P6 -Gate p2 |
+| P6 | e2e | 2b3f345 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P6 -Gate e2e |

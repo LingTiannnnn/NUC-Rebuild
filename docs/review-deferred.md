@@ -164,9 +164,6 @@ AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零�
 ### 狂暴模式与曲线写入的互斥未实测 [不修]
 `SetRamFanTable` 只写 EC RAM 索引，IL 看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式；曲线不可写，当前无需该守卫。若后续接管曲线，按最严互斥并补真机取证。
 
-### 功耗墙没有参数面，自定义需要扩大补丁规格 [取证]
-PL1/PL2 是 EC 字节：写 `ACPICtrl::Write(1923/1924)`，默认值从 EC 1841/1845/1960 读回，缓存在 `UWPowerModeData`，由 `UWPerformance::Init` 一次灌入；WCF 三端点都没有功耗墙操作。自定义需改厂商 IL（`Init` 8 处 `stfld` 或 getter 包层），生成器要先加插入能力；还需补 EC 单位、上下限、夹取与最后写者取证。
-
 ### 光条彩虹不接管，尽管服务接受写入 [不修]
 能力清单只声明 `LightbarSingleColor`，不含 `LightbarMultiColor`；NSS 默认把 AC 设为 Rainbow，真机写 `Effect=Rainbow` 被服务接受并落注册表 `Effect_AC=1`。无法判断完整支持还是未声明残留；当前只接管单色，UI 不暴露彩虹，厂商为彩虹时提示应用后改单色。
 
@@ -177,6 +174,9 @@ PL1/PL2 是 EC 字节：写 `ACPICtrl::Write(1923/1924)`，默认值从 EC 1841/
 `IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关，但该端点客户端是服务拉起的 `UniwillConsole.exe`（本机默认改名屏蔽，端点无客户端），Core 只连主端点。当前用全 `0|0|0` 表达关闭；真正开关语义需先取证多客户端、`ReportUniwillConsoleReady` 前置与 OSD/热键干扰。
 
 ## 已定取舍
+
+### Whisper 三组功耗墙不接管 [不修]
+Whisper 的 Quieter 15/60、Quiet 20/60、Balanced 30/60 是绕过 `UWPowerModeData` 缓存的硬编码对，不在 8 个写回点里。功耗墙只接管 CpuMode 1/2/3 与狂暴 Mode 4；Whisper 开启期间 Core 拒绝 `cpuPower` 写入、UI 整页锁灰，退出 Whisper 时厂商自己重套当前档位墙。
 
 ### 色温滑条范围是产品决定 [不修]
 厂商不夹取色温，3000–12000 全部原样保存；滑条定为 4000–10000、步长 100，覆盖厂商 5000/6500 默认。这是产品决定而非厂商契约。

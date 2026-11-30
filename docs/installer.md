@@ -62,6 +62,7 @@ NSS 有两条自启链：
 2. 用 T0 还原文件与服务注册表；T0 缺失/校验失败改 `restore --degraded`，只换受管 `.bak` 目录项并输出 DEGRADED 报告，状态记 `Degraded` 与 `uninstalled-degraded`，保留状态与备份；删除安装目录与快捷方式。
 3. 恢复 NSS Run/Approved 原值与原生任务 `State`/键存在性；启动服务；`patcher verify`（降级时核对原厂哈希）、启动项逐值比对、无残留服务/进程；删除受管 `.bak`。
 4. 完整卸载删除安装状态、T0、`desired.json` 与 staging，保留日志；降级卸载保留状态与 T0。
+5. 厂商二进制还原成功后立刻删 `HKLM\SOFTWARE\NUCFix\PowerWall`（卸载与回滚共用一处，降级路径同样执行）；删键失败只记日志，不阻断还原。
 
 ## 状态与回滚
 
@@ -72,7 +73,8 @@ NSS 有两条自启链：
 - 回滚顺序：停服务/进程、删服务与安装目录、按 T0 还原厂商侧、恢复 NSS、启动服务、`patcher verify` 与启动项比对复核；厂商二进制先于 NSS 启动链还原。
 - 成功回滚删除状态与备份；失败保留两者并报告。NSS 恢复失败时设备仍在基线，只需手工清状态文件。
 - 降级：T0 缺失/校验失败时回滚与卸载改走 `restore --degraded`，只消费受管 `.bak` 还原厂商二进制；状态记 `Degraded=true`、`DegradedReason`、阶段 `uninstalled-degraded`/`rollback-degraded`，保留状态与备份；只有降级也失败才维持原异常语义。
-- `restore` 只整键导入服务键与 `HKLM\SOFTWARE\Uniwill`；Run/StartupApproved 四份导出始终 deferred，由安装器按状态逐值恢复。
+- `restore` 只整键导入服务键与 `HKLM\SOFTWARE\Uniwill`；Run/StartupApproved 四份导出始终 deferred，由安装器按状态逐值恢复。功耗墙键不在 `SOFTWARE\Uniwill` 下，restore 不会碰它，必须显式删。
+- **回滚风险**：回滚不删 `desired.json`。旧 Core 读到含 `cpuPower.*` 的新状态文件时，`DesiredStateStore.Load` 对不可回放键抛异常并丢弃**整份**状态，不是只丢那一项。降级安装旧版本前要先手工删该文件。
 - 可整键导入的 `.reg` 缺失（apply 前置校验）或 `reg import` 非 0 都使 restore 非 0 退出，安装器据此不删除受管 `.bak`；`--dry-run` 只报告缺失项并保持退出 0。
 - 完整卸载删除安装状态、T0、`desired.json`，保留日志；降级卸载保留状态与 T0。
 - 回滚只在动过厂商侧之后比对基线：`snapshot` 及更早阶段跳过 `patcher verify`，避免读不出的 T0 让回滚必然失败。
@@ -101,7 +103,7 @@ NUCFix.Installer.exe selftest
 ## 验收
 
 - `NUCFix.Installer.exe selftest`：50 项，覆盖选项默认值、状态文件往返/损坏/版本、启动项字节格式、NSS 任务状态判定、按最远阶段回滚、落位与受管 `.bak` 规则、改名对双向识别、NSS 边界文案与载荷完整性。
-- `tools/p4/p4.ps1`（提权，110 项）：九个阶段逐一注入失败均回滚到门禁 T0；落位夹具、完整安装/卸载、启用态 T0、T0 损坏降级、NSS 两条链模拟、事件日志与基线复核；最近一次 PASS 见 `docs/gate-runs.md`。
+- `tools/p4/p4.ps1`（提权，115 项）：九个阶段逐一注入失败均回滚到门禁 T0；落位夹具与两类补丁计数、完整安装/卸载、启用态 T0、T0 损坏降级、NSS 两条链模拟、功耗墙键清理、事件日志与基线复核；最近一次 PASS 见 `docs/gate-runs.md`。
 - 默认安装路径（不带 `--no-start-ui`）另行验证 shell 拉起 UI；门禁用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
 
 ## 不变量
@@ -114,5 +116,8 @@ NUCFix.Installer.exe selftest
 - 启动项范围单点：`StartupScope.IsTrackedName` 只跟踪值名含 `Nss` 前缀、`Uniwill` 或 `NucSoftwareStudio` 的开机自启；Snapshot/Verify/.reg 过滤三处共用；管理别的 Run 值必须扩名单；名单外第三方不进基线、不被 restore；`NUCFixOsd` 刻意不在名单内。
 - `patcher verify` 不比对 `registry/*.reg`；这些导出只服务 restore；`HKLM\SOFTWARE\Uniwill` 下随使用变化的值（`Mode`、`CpuMode_AC`/`CpuMode_DC`、`WhisperMode`、`Custom_ChargeLimit` 等）冻进基线，restore 时整体写回。
 - `CatchTypes` 必须与生成器支持集合逐项同序相等（`WebSocketException`、`CommunicationException`、`TimeoutException`、`ObjectDisposedException`），否则 `patcher patch` 退出 2、不产生输出。
+- 规格两类补丁各自计数、各自幂等：`ExpectedSites: 29` 是异常边界 catch pass，`PowerWall.ExpectedSites: 8` 是功耗墙功能 pass；`patch` 日志分别输出 `sites` 与 `wallSites`，任一计数不符即退出 2、不产生输出。
+- `PowerWall` 段字段：`Field`（`UniwillManager.UWPowerModeData`）、`ExpectedSites`、`HelperType`（`UniwillManager.NucFixPowerWall`）、`RegistryKey`（`HKEY_LOCAL_MACHINE\SOFTWARE\NUCFix\PowerWall`，`Registry.GetValue` 要全路径）、`RegistryValue`（`Walls`）。
+- 功耗墙 pass 是纯插入：保留原 `ldfld`，其后插 `ldloc.X; ldfld Mode; ldc.i4.<0|1>; call Resolve`，所以 `data` 为 null 时仍在原位抛 NRE，不会把 0 写进 EC。helper 只引 BCL，任何异常/缺失/长度不符都返回原值。
 - NSS 主程序不备份：`AppUp.IntelNUCSoftwareStudio` 是 WindowsApps MSIX、ACL 受限；NSS 是否安装不影响驱动侧还原。
 - 不做 MSI/MSIX、签名、自动更新或静默升级；安装器包保留到卸载；不重装驱动、不改 `UniwillService` 失败恢复策略；卸载只恢复 T0 记录的 NSS 启动链。

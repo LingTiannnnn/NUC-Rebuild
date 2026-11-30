@@ -9,7 +9,7 @@
 - `System32\UniwillService` 与 DriverStore 的厂商二进制共享数据块（链接计数 2）；补丁只能替换目录项，不能原地写。
 - 崩溃是整层回调转发缺少异常边界：`IUniwillService` 19 个回调 + `IUniwillConsoleService` 9 个转发点同一模式；补丁规格覆盖 29 个转发点。
 - `GetFanCurve`/`SetFanTable` 在 1.0.3.11 解引用恒 null 的 AC/DC 曲线表，必然故障；`RestoreFanCurve` 是纯读。
-- 功耗墙在 EC 路径可达，但 WCF 契约没有参数面；自定义需要改厂商 IL。
+- 功耗墙在 EC 路径可达，但 WCF 契约没有参数面；自定义走 8 点功能补丁 + 注册表值通道，厂商仍是唯一 EC 写者。
 - 显示色彩数据面全通，物理生效链断在被改名屏蔽的 `UniwillConsole.exe` 上。
 - 光条四操作可达；profile 回调零调用，空闲定时器回调可达；档位 0–100，服务不夹取。
 - 基线是屏蔽态、Win 键开启（`keyWinLock=false`）、Fn 锁开启（`keyFnLock=true`）。
@@ -53,6 +53,9 @@
 
 - 契约覆盖：性能档位、风扇曲线、键盘与灯条、电池充电、显示模式与色彩、Whisper、Benchmark、OSD、系统监控订阅。
 - `IUniwillService` 的监控操作是 `SysMonitorSubscribe(List<SysMonType>)` 与 `StopMonitoring()`。
+- **`StopMonitoring()` 是厂商全局开关，不是按会话的**：任一客户端调它，所有订阅者的推送一起停，且不会自行恢复。实测另一客户端调用后 Core 的 `notifications` 立刻冻结并保持不变；WCF 通道仍健康、`connected` 仍 true、`lastReadUtc` 仍被每 5 秒的组件重读推进，所以只看这三个量察觉不到。
+- 恢复只需在**现有通道**上重调 `SysMonitorSubscribe`，推送即回来，不必断链重连（实测冻结后约 15 秒恢复爬升）。Core 自己断连时也会调 `StopMonitoring`，所以多个 Core 实例并存时后来者退出会打断前者的推送。
+- 第二进程只读 EC（反射 `ACPICtrl::Read`，不碰 WCF）**不会**打断推送：40 次调用、320 次读均未冻结。归因要落在 `StopMonitoring`，不是 EC 争用。
 
 ## 崩溃点
 
@@ -160,12 +163,19 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 功耗墙
 
-- 契约面没有功耗墙操作：`IUniwillService` 的 41 个操作没有 PL1/PL2/TDP 参数面，`PerformanceMode` 只有 `CpuMode`/`DGpuMode`/`FanMode`；功耗墙在厂商内部是 EC 字节值，读写路径完整，缺的是参数面。IL 证据在 `staging/p57-all.il`。
+- 契约面没有功耗墙操作：`IUniwillService` 的 41 个操作没有 PL1/PL2/TDP 参数面，`PerformanceMode` 只有 `CpuMode`/`DGpuMode`/`FanMode`；功耗墙在厂商内部是 EC 字节值，读写路径完整，缺的是参数面。IL 证据在 `staging/p57-all.il`，实测记录在 `staging/p60-*.txt`（探针 `staging/PowerWallProbe.exe`，默认只读，写项 `finally` 无条件还原）。
 - 写路径：`PerfMode::SetEcPowerMode` → `SetEcPL1Value` → `ACPICtrl::Write(1923,byte)`，`SetEcPL2Value` → `Write(1924,byte)`；PL1/PL2 共用这对寄存器，不按档位分；「各档位功耗墙」是切档时把该档缓存值写回同一对寄存器。
-- 默认值：`GetEcDefaultPL1/PL2(PowerMode)` 按档位选 EC 地址 {1841,1845,1960} 后 `ACPICtrl::Read`，按 `mode-1` 三路 switch；`UWPerformance::Init` 建四个 `UWPowerModeData`：Mode=4 硬编码 100/110，Mode=1/2/3 从 EC 读；`stfld PL1/PL2` 各 4 处全在 `Init`，无 setter 调用点。
-- 写回与 Whisper：`ldfld PL1` 各 4 处取缓存值写回；另有 3 处硬编码 30/60、15/60、20/60，都在同一 Whisper 处理方法内，即 Whisper 覆盖功耗墙并绕过档位缓存。
-- 可达性：自定义各档位功耗墙必须改厂商 IL；最小注入面是 `Init` 里 8 处 `stfld PL1/PL2`，或把两个 getter 包一层（只覆盖 Mode 1/2/3）。现有生成器只改 catch handler，需要新生成能力。
-- 待取证：Mode=4 对应哪个产品档位；EC 1923/1924 的单位与上下限；EC 是否夹取；切档与 Whisper 退出时谁最后写；未实测前不实施。
+- 默认值地址分两组，不是同一组：`GetEcDefaultPL1` 取 **1959(Mode1)/1840(Mode2)/1844(Mode3)**，`GetEcDefaultPL2` 取 **1960(Mode1)/1841(Mode2)/1845(Mode3)**，都按 `mode-1` 三路 switch 后 `ACPICtrl::Read`。本机实测默认：性能 65/90、平衡 45/65、省电 30/60。Mode=4 没有 EC 默认寄存器，`UWPerformance::Init` 硬编码 100/110。
+- 单位是瓦特，EC 不夹取：写 1923/1924 为 60/85 与 70/95 都原样读回。厂商自己写过的取值范围是 15（Whisper Quieter 的 PL1）到 110（Mode4 的 PL2），自定义夹取以此为锚。
+- 物理生效已实测：定负载下 65/90 墙持续 4033 MHz、90 °C、`CpuFanDuty` 60；30/60 墙持续 2837 MHz、82 °C、duty 32。`metrics.Cpu.fields` 只有 `Usage`/`Temperature`/`HostClockFrequency`/`MaxTurboFrequency`，**没有封装功耗字段**，物理判据只能用持续频率加温度/风扇旁证。
+- Mode=4 就是狂暴（benchmark）：`ApplyBenchmarkMode(true)` 后 live pair 变 100/110，关闭后回到当前档位墙。
+- 最后写者：切档、狂暴关闭、Whisper 退出都会重套当前档位墙，Core 不需要在 Whisper 退出后补写。Whisper 三档硬编码 Quieter=15/60、Quiet=20/60、Balanced=30/60，绕过档位缓存，不接管。
+- 写回点恰好 8 处 `ldfld PL1/PL2`（四对），分布在 `UWPerformance::_LlMOCmkFArrhjHG0KIZ2VewWVXt`（狂暴，1 对）与 `_ZwxbWGvwcWMNvm7DUVlcP0RLo8l`（3 对）；四对各绑定 Mode 4/1/2/3 的 `Find` 谓词，四档各覆盖一次、无重复无遗漏。这两个方法无 exception handler、无转发点调用，与 29 点 catch pass 互不干扰。`stfld PL1/PL2` 8 处全在 `Init`，改那里需重启厂商服务才生效，所以注入点选写回点。
+- 注入契约：保留原 `ldfld`，其后插入 `ldloc; ldfld Mode; ldc.i4.<0|1>; call`；helper 是新类型 `UniwillManager.NucFixPowerWall::Resolve(Byte original, Int32 mode, Boolean pl2)`，只引 BCL，`MaxStackSize` 加 2。原 `ldfld` 先执行，`List.Find` 返回 null 时 NRE 仍在原位抛出，不会退化成向 EC 写 0。
+- 值通道：`HKLM\SOFTWARE\NUCFix\PowerWall` 的 REG_BINARY `Walls`，8 字节 `[M1PL1,M1PL2,M2PL1,M2PL2,M3PL1,M3PL2,M4PL1,M4PL2]`。helper 每次写墙都读它，所以改值不需要重启厂商服务，厂商自发的切档也带自定义值；缺失、长度不符、mode 越界或任何异常都回退到缓存值。真机实测覆写后切档得 70/95、50/70、35/65，狂暴得 95/105，服务 PID 全程不变。
+- **`Registry.GetValue` 必须传完整基项路径**（`HKEY_LOCAL_MACHINE\SOFTWARE\...`）；相对子键路径抛 `ArgumentException`，会被 helper 的 catch-all 吞成静默回退。
+- EC 第二进程可达：探针反射调用厂商 `ACPICtrl::Read/Write` 即可读写，无需提权；`ACPICtrl.cctor` 自建单例，每次调用自己 `CreateFile(shareMode=3)`。
+- 落位约束：`patch --in X --to X` 会因 Cecil 持有输入句柄而共享冲突；`File.Replace` 不能跨卷。必须 staged/live 两步，且暂存目录与 System32 同卷（安装器用 `%ProgramData%\NUCFix\staging`）。`restore --prune` 在没有文件需要还原时会保留受管 `.bak`，探针收尾要按「基名 + 原厂哈希」显式删除。
 
 ## 光条
 
