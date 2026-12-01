@@ -1487,7 +1487,10 @@ namespace NUCFix.Ui
                     Dictionary<string, object> wallRow = new Dictionary<string, object>();
                     wallRow["label"] = _powerWallPage.RowLabel(i);
                     wallRow["values"] = _powerWallPage.RowValues(i);
+                    wallRow["gpuValues"] = _powerWallPage.RowGpuValues(i);
                     wallRow["changed"] = _powerWallPage.RowChanged(i);
+                    wallRow["cpuChanged"] = _powerWallPage.RowCpuChanged(i);
+                    wallRow["gpuChanged"] = _powerWallPage.RowGpuChanged(i);
                     wallRow["locked"] = _powerWallPage.RowLocked(i);
                     wallRows.Add(wallRow);
                 }

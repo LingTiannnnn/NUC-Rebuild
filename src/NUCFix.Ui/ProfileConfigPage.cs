@@ -35,7 +35,6 @@ namespace NUCFix.Ui
         private static readonly string[] FanLabels = new string[] { "性能", "标准", "噪声低" };
 
         private TextBlock _title;
-        private TextBlock _summary;
         private StackPanel _rowsPanel;
         private TextBlock _status;
         private Button _applyButton;
@@ -217,21 +216,8 @@ namespace NUCFix.Ui
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
 
-            Border badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
-            DockPanel.SetDock(badge, Dock.Right);
-            header.Children.Add(badge);
-
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
-
-            _summary = new TextBlock();
-            _summary.Text = "调整各档位在外接电源与电池下的电源模式与风扇模式。";
-            _summary.FontSize = 11;
-            _summary.Foreground = Theme.Muted;
-            _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 10, 0, 14);
-            Grid.SetRow(_summary, 1);
-            cardGrid.Children.Add(_summary);
 
             _rowsPanel = new StackPanel();
             ScrollViewer scroll = new ScrollViewer();

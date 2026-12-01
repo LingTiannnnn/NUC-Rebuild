@@ -54,8 +54,8 @@ namespace NUCFix.Osd
                     return false;
                 case "PerformanceMode":
                     // Osd_Event reports SwitchNextProfileIndex(), so status is a ProfileIndex.
-                    if (status == 1) { text = "高性能"; return true; }
-                    if (status == 2) { text = "均衡"; return true; }
+                    if (status == 1) { text = "性能"; return true; }
+                    if (status == 2) { text = "平衡"; return true; }
                     if (status == 3) { text = "省电"; return true; }
                     return false;
                 default:

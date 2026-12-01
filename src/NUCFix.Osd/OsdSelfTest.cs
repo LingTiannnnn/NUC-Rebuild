@@ -94,8 +94,8 @@ namespace NUCFix.Osd
             Check(OsdCodes.Describe("AirplaneMode", 1) == "飞行模式 开"
                 && OsdCodes.Describe("AirplaneMode", 0) == "飞行模式 关",
                 "osd codes: airplane mode is same-direction");
-            Check(OsdCodes.Describe("PerformanceMode", 1) == "高性能"
-                && OsdCodes.Describe("PerformanceMode", 2) == "均衡"
+            Check(OsdCodes.Describe("PerformanceMode", 1) == "性能"
+                && OsdCodes.Describe("PerformanceMode", 2) == "平衡"
                 && OsdCodes.Describe("PerformanceMode", 3) == "省电",
                 "osd codes: performance status is a ProfileIndex");
             Check(OsdCodes.Describe("BenchmarkMode", 1) == "狂暴模式"
@@ -231,7 +231,7 @@ namespace NUCFix.Osd
 
         private static void TextSegments()
         {
-            Check(Whole("高性能", OsdText.On) && Whole("均衡", OsdText.Plain) && Whole("省电", OsdText.Eco),
+            Check(Whole("性能", OsdText.On) && Whole("平衡", OsdText.Plain) && Whole("省电", OsdText.Eco),
                 "osd text: the three profiles are one bold segment in their own colour");
 
             Check(Split("Win 键已锁定", "Win 键", "已锁定", OsdText.Off)
@@ -266,7 +266,7 @@ namespace NUCFix.Osd
             Check(OsdText.Segment("").Length == 0 && OsdText.Segment(null).Length == 0,
                 "osd text: an empty wording produces no segment");
 
-            string[] all = { "高性能", "均衡", "省电", "Win 键已锁定", "Win 键已解锁",
+            string[] all = { "性能", "平衡", "省电", "Win 键已锁定", "Win 键已解锁",
                 "Fn 键已锁定", "Fn 键已解锁", "触摸板 开", "触摸板 关", "飞行模式 开", "飞行模式 关",
                 "麦克风静音 开", "麦克风静音 关", "大写锁定 开", "大写锁定 关",
                 "数字键盘 开", "数字键盘 关",

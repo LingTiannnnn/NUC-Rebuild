@@ -28,12 +28,12 @@ namespace NUCFix.Ui
         // UI-defined group shells until the Core capability catalog lands in P3.2.3.
         private static readonly ControlGroup[] Groups = new ControlGroup[]
         {
-            new ControlGroup("performance", "性能", "狂暴模式、性能配置、被动散热与 NVIDIA Whisper Mode"),
-            new ControlGroup("fan", "风扇", "三档风扇模式与厂商默认曲线；曲线编辑受厂商接口限制未接管"),
-            new ControlGroup("lighting", "灯效", "键盘灯与光条：开关、颜色、亮度、呼吸与空闲熄灭；机箱灯尚未接管"),
-            new ControlGroup("shortcuts", "快捷开关", "Windows 键、Fn 锁定、数字键盘与屏显提示（OSD）"),
-            new ControlGroup("display", "显示设置", "五个已保存显示模式与厂商色彩组件开关；亮度、对比度与自定义颜色尚未接入"),
-            new ControlGroup("battery", "电池", "充电上限与自定义上限")
+            new ControlGroup("performance", "性能", "性能配置、自定义功耗墙"),
+            new ControlGroup("fan", "风扇", "风扇档位、曲线设置"),
+            new ControlGroup("lighting", "灯效", "键盘灯效、笔记本光条"),
+            new ControlGroup("shortcuts", "快捷开关", "按键锁定、屏显提示、性能快捷键"),
+            new ControlGroup("display", "显示设置", "厂商色彩组件、色彩模式"),
+            new ControlGroup("battery", "电池", "充电上限")
         };
 
         private sealed class TileView
@@ -184,13 +184,14 @@ namespace NUCFix.Ui
         {
             if (state == "ready")
             {
-                view.Badge.BorderBrush = Theme.Green;
-                view.BadgeText.Text = "已接管";
-                view.BadgeText.Foreground = Theme.Green;
+                // Taken-over is the normal case now, so the badge would carry no information.
+                view.Badge.Visibility = Visibility.Collapsed;
+                view.BadgeText.Text = "";
                 view.Enter.Text = "进入 ›";
             }
             else if (state == "unsupported")
             {
+                view.Badge.Visibility = Visibility.Visible;
                 view.Badge.BorderBrush = Theme.Red;
                 view.BadgeText.Text = "设备不支持";
                 view.BadgeText.Foreground = Theme.Red;
@@ -198,6 +199,7 @@ namespace NUCFix.Ui
             }
             else if (state == "unknown")
             {
+                view.Badge.Visibility = Visibility.Visible;
                 view.Badge.BorderBrush = Theme.Muted;
                 view.BadgeText.Text = "目录未知";
                 view.BadgeText.Foreground = Theme.Muted;
@@ -205,6 +207,7 @@ namespace NUCFix.Ui
             }
             else
             {
+                view.Badge.Visibility = Visibility.Visible;
                 view.Badge.BorderBrush = Theme.Amber;
                 view.BadgeText.Text = "未接管";
                 view.BadgeText.Foreground = Theme.Amber;

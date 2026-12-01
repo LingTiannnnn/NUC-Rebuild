@@ -34,8 +34,8 @@ namespace NUCFix.Osd
         {
             if (string.IsNullOrEmpty(text)) return new OsdSeg[0];
 
-            if (text == "高性能") return Whole(text, On);
-            if (text == "均衡") return Whole(text, Plain);
+            if (text == "性能") return Whole(text, On);
+            if (text == "平衡") return Whole(text, Plain);
             if (text == "省电") return Whole(text, Eco);
             if (text == "狂暴模式") return new OsdSeg[] { new OsdSeg(text, Off, true) };
 

@@ -53,9 +53,6 @@ namespace NUCFix.Ui
         }
 
         private TextBlock _title;
-        private Border _badge;
-        private TextBlock _badgeText;
-        private TextBlock _summary;
         private TextBlock _powerText;
         private StackPanel _rowsPanel;
         private ScrollViewer _scroll;
@@ -212,7 +209,6 @@ namespace NUCFix.Ui
             _stagedIdleDc = "";
             ClearLightbarStaged();
             _title.Text = "灯效";
-            _summary.Text = "键盘灯开关、单区颜色、亮度与空闲熄灭；光条开关、单色、呼吸与空闲熄灭。机箱灯尚未接管。";
             _colorInputNote.Text = "";
             Refresh();
             _status.Text = "选择后点击应用更改";
@@ -440,30 +436,21 @@ namespace NUCFix.Ui
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
 
-            _badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
-            _badgeText = _badge.Child as TextBlock;
-            DockPanel.SetDock(_badge, Dock.Right);
-            header.Children.Add(_badge);
-
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
 
-            _summary = new TextBlock();
-            _summary.FontSize = 11;
-            _summary.Foreground = Theme.Muted;
-            _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 10, 0, 3);
-            Grid.SetRow(_summary, 1);
-            cardGrid.Children.Add(_summary);
-
-            StackPanel content = new StackPanel();
-            content.Margin = new Thickness(0, 6, 0, 0);
-
+            // Power source belongs to the title band, the same way the fan page carries it,
+            // instead of scrolling away with the rows.
             _powerText = new TextBlock();
             _powerText.FontSize = 11;
             _powerText.Foreground = Theme.Muted;
-            _powerText.Margin = new Thickness(0, 0, 0, 4);
-            content.Children.Add(_powerText);
+            _powerText.TextWrapping = TextWrapping.Wrap;
+            _powerText.Margin = new Thickness(0, 10, 0, 4);
+            Grid.SetRow(_powerText, 1);
+            cardGrid.Children.Add(_powerText);
+
+            StackPanel content = new StackPanel();
+            content.Margin = new Thickness(0, 6, 0, 0);
 
             _rowsPanel = new StackPanel();
             content.Children.Add(_rowsPanel);

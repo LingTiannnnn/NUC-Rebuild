@@ -35,6 +35,7 @@ namespace NUCFix.Ui
 
             if (state == "unsupported")
             {
+                _badge.Visibility = Visibility.Visible;
                 _badge.BorderBrush = Theme.Red;
                 _badgeText.Text = "设备不支持";
                 _badgeText.Foreground = Theme.Red;
@@ -43,6 +44,7 @@ namespace NUCFix.Ui
             }
             else if (state == "unknown")
             {
+                _badge.Visibility = Visibility.Visible;
                 _badge.BorderBrush = Theme.Muted;
                 _badgeText.Text = "目录未知";
                 _badgeText.Foreground = Theme.Muted;
@@ -51,14 +53,14 @@ namespace NUCFix.Ui
             }
             else if (state == "ready")
             {
-                _badge.BorderBrush = Theme.Green;
-                _badgeText.Text = "已接管";
-                _badgeText.Foreground = Theme.Green;
+                _badge.Visibility = Visibility.Collapsed;
+                _badgeText.Text = "";
                 _body.Text = "「" + title + "」的控制项已接管。";
                 _reason.Text = "";
             }
             else
             {
+                _badge.Visibility = Visibility.Visible;
                 _badge.BorderBrush = Theme.Amber;
                 _badgeText.Text = "未接管";
                 _badgeText.Foreground = Theme.Amber;

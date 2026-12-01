@@ -86,7 +86,7 @@ namespace NUCFix.Ui
                 new string[] { "false", "true" }, BoolLabel);
 
         public static readonly ControlSpec FullscreenPreference =
-            new ControlSpec("osdFullscreen", "shortcuts", "全屏时显示吐司",
+            new ControlSpec("osdFullscreen", "shortcuts", "全屏时显示OSD",
                 new string[] { "false", "true" }, BoolLabel);
 
         public static readonly ControlSpec HotkeyEnabledPreference =
@@ -130,6 +130,7 @@ namespace NUCFix.Ui
             if (item == null || value == null) return null;
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
             if (item == "cpuPower") return CanonicalCpuPower(value);
+            if (item == "gpuPower") return CanonicalGpuPower(value);
             if (item == "displayModeConfig") return CanonicalDisplayConfig(value);
             if (item == "hotkeyEnabled")
             {
@@ -307,6 +308,19 @@ namespace NUCFix.Ui
                 + "|" + pl2.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        // Mirrors Core's GpuPowerWallState.TryParse. 0 is legal and means the knob is disabled.
+        public static string CanonicalGpuPower(string value)
+        {
+            string[] parts = value.Split('|');
+            if (parts.Length != 3) return null;
+            if (Array.IndexOf(PowerWallModes, parts[0]) < 0) return null;
+            int tgp, db;
+            if (!int.TryParse(parts[1], out tgp) || !int.TryParse(parts[2], out db)) return null;
+            if (tgp < 0 || tgp > 45 || db < 0 || db > 20) return null;
+            return parts[0] + "|" + tgp.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + db.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // Mirrors Core's TryParseDisplayModeConfig. Core stays the authority; this only rejects
         // early, so the two rule sets must change together.
         public static string CanonicalDisplayConfig(string value)
@@ -366,8 +380,6 @@ namespace NUCFix.Ui
         }
 
         private TextBlock _title;
-        private Border _badge;
-        private TextBlock _badgeText;
         private TextBlock _summary;
         private StackPanel _rowsPanel;
         private TextBlock _status;
@@ -422,11 +434,8 @@ namespace NUCFix.Ui
                 _lastCustomLimit = storedLimit.ToString();
 
             _title.Text = title;
-            _summary.Text = summary;
-            _summary.Visibility = string.IsNullOrEmpty(summary) ? Visibility.Collapsed : Visibility.Visible;
-            _badge.BorderBrush = Theme.Green;
-            _badgeText.Text = "已接管";
-            _badgeText.Foreground = Theme.Green;
+            _summary.Text = "";
+            _summary.Visibility = Visibility.Collapsed;
 
             BuildRows();
             UpdateRows();
@@ -793,11 +802,6 @@ namespace NUCFix.Ui
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
 
-            _badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
-            _badgeText = _badge.Child as TextBlock;
-            DockPanel.SetDock(_badge, Dock.Right);
-            header.Children.Add(_badge);
-
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
 
@@ -805,12 +809,13 @@ namespace NUCFix.Ui
             _summary.FontSize = 11;
             _summary.Foreground = Theme.Muted;
             _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 10, 0, 4);
+            _summary.Margin = new Thickness(0, 6, 0, 4);
+            _summary.Visibility = Visibility.Collapsed;
             Grid.SetRow(_summary, 1);
             cardGrid.Children.Add(_summary);
 
             _rowsPanel = new StackPanel();
-            _rowsPanel.Margin = new Thickness(0, 10, 0, 0);
+            _rowsPanel.Margin = new Thickness(0, 4, 0, 0);
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -861,20 +866,35 @@ namespace NUCFix.Ui
             _rowsPanel.Children.Clear();
             _rows.Clear();
 
-            for (int i = 0; i < ControlSpec.All.Length; i++)
-            {
-                ControlSpec spec = ControlSpec.All[i];
-                if (spec.Group != CurrentGroup) continue;
-                if (FindCatalogItem(spec.Item) == null) continue;
-                AddRow(spec);
-            }
             if (CurrentGroup == "shortcuts")
             {
-                AddRow(ControlSpec.NumLockPreference);
-                AddRow(ControlSpec.FullscreenPreference);
-                AddRow(ControlSpec.HotkeyEnabledPreference);
-                AddRow(ControlSpec.HotkeyProfileNextSpec);
-                AddRow(ControlSpec.HotkeyBenchmarkSpec);
+                // Explicit order: the NumPad switch belongs directly above the OSD rows, which
+                // the catalogue loop cannot express because NumPad is a UI-local preference.
+                string[] order =
+                {
+                    "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen",
+                    "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark"
+                };
+                for (int i = 0; i < order.Length; i++)
+                {
+                    ControlSpec spec = ControlSpec.Find(order[i]);
+                    if (spec == null) continue;
+                    bool local = spec == ControlSpec.NumLockPreference || spec == ControlSpec.FullscreenPreference
+                        || spec == ControlSpec.HotkeyEnabledPreference
+                        || spec == ControlSpec.HotkeyProfileNextSpec || spec == ControlSpec.HotkeyBenchmarkSpec;
+                    if (!local && FindCatalogItem(spec.Item) == null) continue;
+                    AddRow(spec);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < ControlSpec.All.Length; i++)
+                {
+                    ControlSpec spec = ControlSpec.All[i];
+                    if (spec.Group != CurrentGroup) continue;
+                    if (FindCatalogItem(spec.Item) == null) continue;
+                    AddRow(spec);
+                }
             }
 
             int planned = 0;
@@ -903,34 +923,71 @@ namespace NUCFix.Ui
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            StackPanel left = new StackPanel();
-            TextBlock label = new TextBlock();
-            label.Text = spec.Label;
-            label.FontSize = 13;
-            label.FontWeight = FontWeights.Bold;
-            label.Foreground = Theme.Ink;
-            left.Children.Add(label);
-
             row.Current = new TextBlock();
             row.Current.FontSize = 11;
             row.Current.Foreground = Theme.Muted;
+            row.Current.TextWrapping = TextWrapping.Wrap;
             row.Current.Margin = new Thickness(0, 4, 0, 0);
-            left.Children.Add(row.Current);
 
             row.Note = new TextBlock();
             row.Note.FontSize = 10;
             row.Note.Foreground = Theme.Muted;
             row.Note.TextWrapping = TextWrapping.Wrap;
             row.Note.Margin = new Thickness(0, 3, 0, 0);
-            left.Children.Add(row.Note);
-
-            Grid.SetColumn(left, 0);
-            rowGrid.Children.Add(left);
 
             row.Options = new WrapPanel();
-            row.Options.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(row.Options, 1);
-            rowGrid.Children.Add(row.Options);
+
+            if (spec.Item == "cpuPower")
+            {
+                // The wall row carries a four-line summary. Give the label and the button their own
+                // band so the button sits level with the label instead of drifting into the lines
+                // below, and let the summary run the full row width.
+                rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                TextBlock wallLabel = new TextBlock();
+                wallLabel.Text = spec.Label;
+                wallLabel.FontSize = 13;
+                wallLabel.FontWeight = FontWeights.Bold;
+                wallLabel.Foreground = Theme.Ink;
+                wallLabel.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetRow(wallLabel, 0);
+                Grid.SetColumn(wallLabel, 0);
+                rowGrid.Children.Add(wallLabel);
+
+                row.Options.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetRow(row.Options, 0);
+                Grid.SetColumn(row.Options, 1);
+                rowGrid.Children.Add(row.Options);
+
+                Grid.SetRow(row.Current, 1);
+                Grid.SetColumnSpan(row.Current, 2);
+                row.Current.Margin = new Thickness(0, 6, 0, 0);
+                rowGrid.Children.Add(row.Current);
+
+                Grid.SetRow(row.Note, 2);
+                Grid.SetColumnSpan(row.Note, 2);
+                rowGrid.Children.Add(row.Note);
+            }
+            else
+            {
+                StackPanel left = new StackPanel();
+                TextBlock label = new TextBlock();
+                label.Text = spec.Label;
+                label.FontSize = 13;
+                label.FontWeight = FontWeights.Bold;
+                label.Foreground = Theme.Ink;
+                left.Children.Add(label);
+                left.Children.Add(row.Current);
+                left.Children.Add(row.Note);
+                Grid.SetColumn(left, 0);
+                rowGrid.Children.Add(left);
+
+                row.Options.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(row.Options, 1);
+                rowGrid.Children.Add(row.Options);
+            }
 
             _rowsPanel.Children.Add(rowGrid);
             _rows.Add(row);
@@ -1010,7 +1067,16 @@ namespace NUCFix.Ui
                 }
 
                 string currentPrefix = row.Spec.Item == "batteryChargeLimit" ? "存档：" : "当前：";
-                row.Current.Text = currentPrefix + (row.Known ? row.Spec.Labeler(row.Live) : "—");
+                if (row.Spec.Item == "cpuPower")
+                {
+                    // Four aligned mode lines, so the prefix gets its own line instead of
+                    // shoving only the first one to the right.
+                    row.Current.Text = row.Known ? "当前：\n" + row.Spec.Labeler(row.Live) : "当前：—";
+                }
+                else
+                {
+                    row.Current.Text = currentPrefix + (row.Known ? row.Spec.Labeler(row.Live) : "—");
+                }
                 if (!_connected)
                 {
                     row.Note.Text = "控制服务未连接";
@@ -1106,7 +1172,7 @@ namespace NUCFix.Ui
                 row.Options.Children.Add(config);
             }
 
-            if (row.Spec.Item == "cpuPower")
+            if (row.Spec.Item == "cpuPower" || row.Spec.Item == "gpuPower")
             {
                 Button wall = Theme.OutlinedButton("配置 ›", delegate { RequestPowerWall(); });
                 wall.MinWidth = 80;
@@ -1114,7 +1180,7 @@ namespace NUCFix.Ui
                 wall.Padding = new Thickness(12, 5, 12, 5);
                 wall.Margin = new Thickness(0, 0, 8, 6);
                 wall.IsEnabled = row.Enabled;
-                AutomationProperties.SetAutomationId(wall, "Setting.cpuPower.Config");
+                AutomationProperties.SetAutomationId(wall, "Setting." + row.Spec.Item + ".Config");
                 row.Options.Children.Add(wall);
             }
         }
@@ -1319,7 +1385,7 @@ namespace NUCFix.Ui
             }
             if (spec.Item == "cpuPower")
             {
-                value = UiState.CpuPowerSummary(snapshot);
+                value = UiState.PowerWallSummary(snapshot);
                 return !string.IsNullOrEmpty(value);
             }
             if (spec.Item == "profile") value = UiState.GetString(snapshot, "profile");

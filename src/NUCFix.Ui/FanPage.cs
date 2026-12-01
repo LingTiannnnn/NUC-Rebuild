@@ -39,7 +39,6 @@ namespace NUCFix.Ui
         }
 
         private TextBlock _title;
-        private TextBlock _summary;
         private TextBlock _powerText;
         private TextBlock _rpmText;
         private StackPanel _body;
@@ -137,7 +136,6 @@ namespace NUCFix.Ui
             _applying = false;
             _progressText = "";
             _title.Text = "风扇";
-            _summary.Text = "各档位在外接电源与电池下的风扇模式，以及厂商默认曲线（只读）。";
             BuildRows();
             RefreshCurves();
             UpdateStatus();
@@ -296,23 +294,11 @@ namespace NUCFix.Ui
             _title.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
-
-            Border badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
-            DockPanel.SetDock(badge, Dock.Right);
-            header.Children.Add(badge);
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
 
-            _summary = new TextBlock();
-            _summary.FontSize = 11;
-            _summary.Foreground = Theme.Muted;
-            _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 10, 0, 10);
-            Grid.SetRow(_summary, 1);
-            cardGrid.Children.Add(_summary);
-
             Grid info = new Grid();
-            info.Margin = new Thickness(0, 0, 0, 12);
+            info.Margin = new Thickness(0, 10, 0, 12);
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _powerText = new TextBlock();

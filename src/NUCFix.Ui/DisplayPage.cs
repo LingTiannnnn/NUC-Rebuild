@@ -22,7 +22,6 @@ namespace NUCFix.Ui
         }
 
         private TextBlock _title;
-        private TextBlock _summary;
         private TextBlock _effect;
         private TextBlock _status;
         private Button _applyButton;
@@ -469,13 +468,6 @@ namespace NUCFix.Ui
             _title.FontWeight = FontWeights.SemiBold;
             _title.Foreground = Theme.Ink;
             header.Children.Add(_title);
-            _summary = new TextBlock();
-            _summary.Text = "厂商色彩组件、色彩管理总开关、显示模式与逐模式色彩编辑；编辑只改厂商存档，物理效果要等下次登录。";
-            _summary.FontSize = 12;
-            _summary.Foreground = Theme.Muted;
-            _summary.Margin = new Thickness(0, 6, 0, 0);
-            _summary.TextWrapping = TextWrapping.Wrap;
-            header.Children.Add(_summary);
             _effect = new TextBlock();
             _effect.FontSize = 12;
             _effect.Foreground = Theme.Ink;

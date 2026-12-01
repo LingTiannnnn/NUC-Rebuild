@@ -142,8 +142,8 @@ namespace NUCFix.Ui
         {
             switch (value)
             {
-                case "Performance": return "高性能";
-                case "Balanced": return "均衡";
+                case "Performance": return "性能";
+                case "Balanced": return "平衡";
                 case "BatterySaver": return "省电";
                 default: return "—";
             }
@@ -302,27 +302,82 @@ namespace NUCFix.Ui
             }
         }
 
-        public static string CpuPowerSummary(Dictionary<string, object> snapshot)
+        // EC 1860 stores cTGP as an offset above the card's base TGP, but users think in the
+        // resulting wattage. Summary and factory lines always show base+offset, so 0 reads as 80 W;
+        // the slider readout keeps "关闭" because there 0 is the off notch, not a wattage.
+        public const int GpuBaseWatts = 80;
+
+        public static string TgpNumber(int ctgp)
         {
-            if (snapshot == null || !GetBool(snapshot, "cpuPowerKnown")) return "";
-            object value;
-            if (!snapshot.TryGetValue("cpuPower", out value)) return "";
-            IList list = value as IList;
-            if (list == null || list.Count == 0) return "";
+            return (ctgp + GpuBaseWatts).ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string TgpDisplay(int ctgp)
+        {
+            return ctgp == 0 ? "关闭" : (ctgp + GpuBaseWatts).ToString(CultureInfo.InvariantCulture) + " W";
+        }
+
+        public static string DbDisplay(int db)
+        {
+            return db == 0 ? "关闭" : db.ToString(CultureInfo.InvariantCulture) + " W";
+        }
+
+        // One line per mode, peak first: CPU shows PL1 only, GPU shows TGP only (in watts, not offset).
+        public static string PowerWallSummary(Dictionary<string, object> snapshot)
+        {
+            if (snapshot == null || !GetBool(snapshot, "cpuPowerKnown") || !GetBool(snapshot, "gpuPowerKnown"))
+                return "";
+            Dictionary<string, Dictionary<string, object>> cpu = EntriesByMode(snapshot, "cpuPower");
+            Dictionary<string, Dictionary<string, object>> gpu = EntriesByMode(snapshot, "gpuPower");
+            if (cpu.Count == 0 || gpu.Count == 0) return "";
+
+            string[] order = { "Benchmark", "Performance", "Balanced", "BatterySaver" };
             StringBuilder text = new StringBuilder();
+            for (int i = 0; i < order.Length; i++)
+            {
+                Dictionary<string, object> cpuEntry;
+                Dictionary<string, object> gpuEntry;
+                if (!cpu.TryGetValue(order[i], out cpuEntry) || !gpu.TryGetValue(order[i], out gpuEntry)) continue;
+                if (text.Length > 0) text.Append('\n');
+                text.Append(PowerWallModeText(order[i]))
+                    .Append(" CPU:").Append(ValueText(cpuEntry, "pl1"))
+                    .Append(" GPU:").Append(TgpNumber(ValueInt(gpuEntry, "tgp")));
+            }
+            return text.ToString();
+        }
+
+        private static Dictionary<string, Dictionary<string, object>> EntriesByMode(
+            Dictionary<string, object> snapshot, string field)
+        {
+            Dictionary<string, Dictionary<string, object>> map =
+                new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+            object value;
+            if (!snapshot.TryGetValue(field, out value)) return map;
+            IList list = value as IList;
+            if (list == null) return map;
             for (int i = 0; i < list.Count; i++)
             {
                 Dictionary<string, object> entry = list[i] as Dictionary<string, object>;
                 if (entry == null) continue;
                 string mode = Convert.ToString(entry.ContainsKey("mode") ? entry["mode"] : "");
-                if (mode.Length == 0) continue;
-                if (text.Length > 0) text.Append(" · ");
-                text.Append(PowerWallModeText(mode)).Append(' ')
-                    .Append(Convert.ToString(entry.ContainsKey("pl1") ? entry["pl1"] : ""))
-                    .Append('/')
-                    .Append(Convert.ToString(entry.ContainsKey("pl2") ? entry["pl2"] : ""));
+                if (mode.Length > 0) map[mode] = entry;
             }
-            return text.Length == 0 ? "" : text.Append(" W").ToString();
+            return map;
+        }
+
+        private static int ValueInt(Dictionary<string, object> entry, string key)
+        {
+            object value;
+            if (!entry.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToInt32(value, CultureInfo.InvariantCulture); }
+            catch { return 0; }
+        }
+
+        private static string ValueText(Dictionary<string, object> entry, string key)
+        {
+            object value;
+            if (!entry.TryGetValue(key, out value) || value == null) return "—";
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
         }
 
         public static string DisplayConfigLabel(string value)

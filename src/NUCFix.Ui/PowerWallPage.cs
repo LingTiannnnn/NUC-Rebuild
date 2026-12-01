@@ -20,12 +20,23 @@ namespace NUCFix.Ui
             public int Pl2;
             public int DefaultPl1;
             public int DefaultPl2;
-            public bool Changed;
+            public int LiveTgp;
+            public int LiveDb;
+            public int Tgp;
+            public int Db;
+            public int DefaultTgp;
+            public int DefaultDb;
+            public bool ChangedCpu;
+            public bool ChangedGpu;
             public TextBlock Note;
             public Slider Pl1Slider;
             public Slider Pl2Slider;
             public TextBlock Pl1Value;
             public TextBlock Pl2Value;
+            public Slider TgpSlider;
+            public Slider DbSlider;
+            public TextBlock TgpValue;
+            public TextBlock DbValue;
         }
 
         private static readonly string[] Modes = { "Performance", "Balanced", "BatterySaver", "Benchmark" };
@@ -38,8 +49,15 @@ namespace NUCFix.Ui
         private const int MinPl2 = 15;
         private const int MaxPl2 = 110;
 
+        // GPU knobs are watt offsets above the card's 80 W base, so 0 is a real setting meaning
+        // "no boost" - the vendor's own table encodes disabled the same way. Bounds are the
+        // extremes the vendor writes: cTGP 45 in benchmark, Dynamic Boost 20.
+        private const int MinTgp = 0;
+        private const int MaxTgp = 45;
+        private const int MinDb = 0;
+        private const int MaxDb = 20;
+
         private TextBlock _title;
-        private TextBlock _summary;
         private StackPanel _rowsPanel;
         private TextBlock _status;
         private Button _resetButton;
@@ -50,6 +68,7 @@ namespace NUCFix.Ui
         private bool _benchmarkOn;
         private bool _whisperOn;
         private bool _wallsKnown;
+        private bool _gpuWallsKnown;
         private bool _applying;
         private bool _syncing;
         private string _progressText = "";
@@ -61,7 +80,7 @@ namespace NUCFix.Ui
         public Button ApplyButton { get { return _applyButton; } }
         public Button ResetButton { get { return _resetButton; } }
         public int RowCount { get { return _rows.Count; } }
-        public bool IsLocked { get { return _whisperOn || !_connected || !_wallsKnown; } }
+        public bool IsLocked { get { return _whisperOn || !_connected || !_wallsKnown || !_gpuWallsKnown; } }
         public string StatusText { get { return _status.Text; } }
 
         public PowerWallPage()
@@ -89,9 +108,12 @@ namespace NUCFix.Ui
             _benchmarkOn = benchmarkOn;
             _whisperOn = whisperOn;
 
-            Dictionary<string, int[]> live = ParseWalls(snapshot, "cpuPower");
+            Dictionary<string, int[]> live = ParseWalls(snapshot, "cpuPower", "pl1", "pl2");
             _wallsKnown = UiState.GetBool(snapshot, "cpuPowerKnown") && live.Count > 0;
-            Dictionary<string, int[]> defaults = ParseWalls(snapshot, "cpuPowerDefaults");
+            Dictionary<string, int[]> defaults = ParseWalls(snapshot, "cpuPowerDefaults", "pl1", "pl2");
+            Dictionary<string, int[]> gpuLive = ParseWalls(snapshot, "gpuPower", "tgp", "db");
+            _gpuWallsKnown = UiState.GetBool(snapshot, "gpuPowerKnown") && gpuLive.Count > 0;
+            Dictionary<string, int[]> gpuDefaults = ParseWalls(snapshot, "gpuPowerDefaults", "tgp", "db");
 
             if (_rows.Count == 0)
             {
@@ -113,7 +135,17 @@ namespace NUCFix.Ui
                         row.DefaultPl1 = pair[0];
                         row.DefaultPl2 = pair[1];
                     }
-                    if (!row.Changed)
+                    if (gpuLive.TryGetValue(row.Mode, out pair))
+                    {
+                        row.LiveTgp = pair[0];
+                        row.LiveDb = pair[1];
+                    }
+                    if (gpuDefaults.TryGetValue(row.Mode, out pair))
+                    {
+                        row.DefaultTgp = pair[0];
+                        row.DefaultDb = pair[1];
+                    }
+                    if (!row.ChangedCpu)
                     {
                         row.Pl1 = row.LivePl1;
                         row.Pl2 = row.LivePl2;
@@ -121,6 +153,11 @@ namespace NUCFix.Ui
                     else
                     {
                         NormalizeRow(row);
+                    }
+                    if (!row.ChangedGpu)
+                    {
+                        row.Tgp = row.LiveTgp;
+                        row.Db = row.LiveDb;
                     }
                 }
                 RenderRows();
@@ -139,9 +176,25 @@ namespace NUCFix.Ui
             return row.Pl1.ToString(CultureInfo.InvariantCulture) + "/" + row.Pl2.ToString(CultureInfo.InvariantCulture);
         }
 
+        public string RowGpuValues(int index)
+        {
+            WallRow row = _rows[index];
+            return row.Tgp.ToString(CultureInfo.InvariantCulture) + "/" + row.Db.ToString(CultureInfo.InvariantCulture);
+        }
+
         public bool RowChanged(int index)
         {
-            return _rows[index].Changed;
+            return _rows[index].ChangedCpu || _rows[index].ChangedGpu;
+        }
+
+        public bool RowCpuChanged(int index)
+        {
+            return _rows[index].ChangedCpu;
+        }
+
+        public bool RowGpuChanged(int index)
+        {
+            return _rows[index].ChangedGpu;
         }
 
         public bool RowLocked(int index)
@@ -165,16 +218,49 @@ namespace NUCFix.Ui
             return true;
         }
 
+        public bool SetGpuWall(string mode, bool db, int value)
+        {
+            if (_applying) return false;
+            WallRow row = FindRow(mode);
+            if (row == null || RowLocked(Index(mode))) return false;
+            if (KnobLocked(mode, db)) return false;
+
+            if (db) row.Db = Clamp(value, MinDb, MaxDb);
+            else row.Tgp = Clamp(value, MinTgp, MaxTgp);
+
+            UpdateChanged(row);
+            RenderRows();
+            UpdateStatus();
+            return true;
+        }
+
+        // Two GPU knobs are fixed by the vendor's own per-mode table, so the page shows them
+        // read-only: Balanced ships cTGP off, BatterySaver ships both off. UI only.
+        private static bool KnobLocked(string mode, bool db)
+        {
+            if (mode == "BatterySaver") return true;
+            return mode == "Balanced" && !db;
+        }
+
         public List<KeyValuePair<string, string>> PendingChanges()
         {
             List<KeyValuePair<string, string>> changes = new List<KeyValuePair<string, string>>();
             for (int i = 0; i < _rows.Count; i++)
             {
                 WallRow row = _rows[i];
-                if (!row.Changed || RowLocked(i)) continue;
-                string value = row.Mode + "|" + row.Pl1.ToString(CultureInfo.InvariantCulture)
-                    + "|" + row.Pl2.ToString(CultureInfo.InvariantCulture);
-                changes.Add(new KeyValuePair<string, string>("cpuPower", value));
+                if (RowLocked(i)) continue;
+                if (row.ChangedCpu)
+                {
+                    changes.Add(new KeyValuePair<string, string>("cpuPower", row.Mode + "|"
+                        + row.Pl1.ToString(CultureInfo.InvariantCulture)
+                        + "|" + row.Pl2.ToString(CultureInfo.InvariantCulture)));
+                }
+                if (row.ChangedGpu)
+                {
+                    changes.Add(new KeyValuePair<string, string>("gpuPower", row.Mode + "|"
+                        + row.Tgp.ToString(CultureInfo.InvariantCulture)
+                        + "|" + row.Db.ToString(CultureInfo.InvariantCulture)));
+                }
             }
             return changes;
         }
@@ -213,7 +299,6 @@ namespace NUCFix.Ui
 
             Grid cardGrid = new Grid();
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel header = new DockPanel();
@@ -227,28 +312,16 @@ namespace NUCFix.Ui
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
 
-            Border badge = Theme.Badge("已接管", Theme.Green, Theme.Green);
-            DockPanel.SetDock(badge, Dock.Right);
-            header.Children.Add(badge);
-
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
-
-            _summary = new TextBlock();
-            _summary.Text = "设定各档位的长时功耗墙 PL1 与短时功耗墙 PL2（瓦特）。墙跟随 CPU 档位，外接电源与电池共用同一对寄存器；Whisper 期间由厂商接管。";
-            _summary.FontSize = 11;
-            _summary.Foreground = Theme.Muted;
-            _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 10, 0, 14);
-            Grid.SetRow(_summary, 1);
-            cardGrid.Children.Add(_summary);
 
             _rowsPanel = new StackPanel();
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroll.Content = _rowsPanel;
-            Grid.SetRow(scroll, 2);
+            scroll.Margin = new Thickness(0, 12, 0, 0);
+            Grid.SetRow(scroll, 1);
             cardGrid.Children.Add(scroll);
 
             card.Child = cardGrid;
@@ -303,9 +376,12 @@ namespace NUCFix.Ui
             _rowsPanel.Children.Clear();
             _rows.Clear();
 
-            Dictionary<string, int[]> live = ParseWalls(_snapshot, "cpuPower");
+            Dictionary<string, int[]> live = ParseWalls(_snapshot, "cpuPower", "pl1", "pl2");
             _wallsKnown = UiState.GetBool(_snapshot, "cpuPowerKnown") && live.Count > 0;
-            Dictionary<string, int[]> defaults = ParseWalls(_snapshot, "cpuPowerDefaults");
+            Dictionary<string, int[]> defaults = ParseWalls(_snapshot, "cpuPowerDefaults", "pl1", "pl2");
+            Dictionary<string, int[]> gpuLive = ParseWalls(_snapshot, "gpuPower", "tgp", "db");
+            _gpuWallsKnown = UiState.GetBool(_snapshot, "gpuPowerKnown") && gpuLive.Count > 0;
+            Dictionary<string, int[]> gpuDefaults = ParseWalls(_snapshot, "gpuPowerDefaults", "tgp", "db");
 
             for (int i = 0; i < Modes.Length; i++)
             {
@@ -331,6 +407,24 @@ namespace NUCFix.Ui
                 row.Pl1 = row.LivePl1;
                 row.Pl2 = row.LivePl2;
 
+                if (gpuDefaults.TryGetValue(row.Mode, out pair))
+                {
+                    row.DefaultTgp = pair[0];
+                    row.DefaultDb = pair[1];
+                }
+                if (gpuLive.TryGetValue(row.Mode, out pair))
+                {
+                    row.LiveTgp = pair[0];
+                    row.LiveDb = pair[1];
+                }
+                else
+                {
+                    row.LiveTgp = row.DefaultTgp;
+                    row.LiveDb = row.DefaultDb;
+                }
+                row.Tgp = row.LiveTgp;
+                row.Db = row.LiveDb;
+
                 StackPanel block = new StackPanel();
                 block.Margin = new Thickness(0, 0, 0, 14);
 
@@ -350,8 +444,21 @@ namespace NUCFix.Ui
                 AutomationProperties.SetAutomationId(row.Note, "PowerWall." + row.Mode + ".Note");
                 block.Children.Add(row.Note);
 
-                row.Pl1Slider = AddSlider(block, row.Mode, "Pl1", "长时 PL1", MinPl1, MaxPl1, out row.Pl1Value);
-                row.Pl2Slider = AddSlider(block, row.Mode, "Pl2", "短时 PL2", MinPl2, MaxPl2, out row.Pl2Value);
+                // Four knobs per mode. Two columns of 300 px fit the 742 px card content width
+                // at the window's 820 px minimum; the horizontal scrollbar is disabled, so anything
+                // wider would be clipped rather than scrollable.
+                Grid knobs = new Grid();
+                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+                knobs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                knobs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                row.Pl1Slider = AddKnob(knobs, 0, 0, row.Mode, "Pl1", "长时 PL1", MinPl1, MaxPl1, false, out row.Pl1Value);
+                row.Pl2Slider = AddKnob(knobs, 0, 2, row.Mode, "Pl2", "短时 PL2", MinPl2, MaxPl2, false, out row.Pl2Value);
+                row.TgpSlider = AddKnob(knobs, 1, 0, row.Mode, "Tgp", "显卡 TGP", MinTgp, MaxTgp, true, out row.TgpValue);
+                row.DbSlider = AddKnob(knobs, 1, 2, row.Mode, "Db", "动态加速", MinDb, MaxDb, true, out row.DbValue);
+                block.Children.Add(knobs);
 
                 _rows.Add(row);
                 _rowsPanel.Children.Add(block);
@@ -360,18 +467,20 @@ namespace NUCFix.Ui
         }
 
         // Same idiom as DisplayPage.AddSlider, kept local so the display page stays untouched.
-        private Slider AddSlider(StackPanel section, string mode, string field, string label, int min, int max,
-            out TextBlock value)
+        private Slider AddKnob(Grid grid, int row, int column, string mode, string field, string label,
+            int min, int max, bool gpu, out TextBlock value)
         {
             StackPanel line = new StackPanel();
             line.Orientation = Orientation.Horizontal;
             line.Margin = new Thickness(0, 0, 0, 4);
+            Grid.SetRow(line, row);
+            Grid.SetColumn(line, column);
 
             TextBlock name = new TextBlock();
             name.Text = label;
             name.FontSize = 12;
             name.Foreground = Theme.Muted;
-            name.Width = 110;
+            name.Width = 84;
             name.VerticalAlignment = VerticalAlignment.Center;
             line.Children.Add(name);
 
@@ -382,14 +491,17 @@ namespace NUCFix.Ui
             slider.LargeChange = 10;
             slider.TickFrequency = 5;
             slider.IsSnapToTickEnabled = false;
-            slider.Width = 220;
+            slider.Width = 160;
             slider.VerticalAlignment = VerticalAlignment.Center;
             string capturedMode = mode;
-            bool capturedPl2 = field == "Pl2";
+            bool capturedSecond = field == "Pl2" || field == "Db";
+            bool capturedGpu = gpu;
             slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
             {
                 if (_syncing) return;
-                SetWall(capturedMode, capturedPl2, (int)Math.Round(e.NewValue));
+                int next = (int)Math.Round(e.NewValue);
+                if (capturedGpu) SetGpuWall(capturedMode, capturedSecond, next);
+                else SetWall(capturedMode, capturedSecond, next);
             };
             AutomationProperties.SetAutomationId(slider, "PowerWall." + mode + "." + field);
             line.Children.Add(slider);
@@ -398,12 +510,12 @@ namespace NUCFix.Ui
             value.FontFamily = Theme.MonoFont;
             value.FontSize = 12;
             value.Foreground = Theme.Ink;
-            value.Width = 60;
+            value.Width = 48;
             value.VerticalAlignment = VerticalAlignment.Center;
             value.Margin = new Thickness(8, 0, 0, 0);
             line.Children.Add(value);
 
-            section.Children.Add(line);
+            grid.Children.Add(line);
             return slider;
         }
 
@@ -418,16 +530,25 @@ namespace NUCFix.Ui
                     bool locked = RowLocked(i);
                     row.Pl1Slider.IsEnabled = !locked;
                     row.Pl2Slider.IsEnabled = !locked;
+                    row.TgpSlider.IsEnabled = !locked && !KnobLocked(row.Mode, false);
+                    row.DbSlider.IsEnabled = !locked && !KnobLocked(row.Mode, true);
                     row.Pl1Slider.Value = row.Pl1;
                     row.Pl2Slider.Value = row.Pl2;
+                    row.TgpSlider.Value = row.Tgp;
+                    row.DbSlider.Value = row.Db;
                     row.Pl1Value.Text = row.Pl1.ToString(CultureInfo.InvariantCulture) + " W";
                     row.Pl2Value.Text = row.Pl2.ToString(CultureInfo.InvariantCulture) + " W";
+                    row.TgpValue.Text = UiState.TgpDisplay(row.Tgp);
+                    row.DbValue.Text = UiState.DbDisplay(row.Db);
 
-                    string note = "原厂 " + row.DefaultPl1.ToString(CultureInfo.InvariantCulture)
-                        + "/" + row.DefaultPl2.ToString(CultureInfo.InvariantCulture) + " W";
-                    if (!_wallsKnown) note = "状态未知，暂不可改";
-                    else if (row.Changed) note += " · 未应用";
+                    string note = "原厂 CPU " + row.DefaultPl1.ToString(CultureInfo.InvariantCulture)
+                        + "/" + row.DefaultPl2.ToString(CultureInfo.InvariantCulture) + " W · 显卡 "
+                        + GpuPair(row.DefaultTgp, row.DefaultDb);
+                    if (!_wallsKnown || !_gpuWallsKnown) note = "状态未知，暂不可改";
+                    else if (row.ChangedCpu || row.ChangedGpu) note += " · 未应用";
                     if (_benchmarkOn && row.Mode != "Benchmark") note += " · 狂暴开启时不可改";
+                    else if (KnobLocked(row.Mode, true)) note += " · 显卡墙由厂商固定";
+                    else if (KnobLocked(row.Mode, false)) note += " · TGP 由厂商固定";
                     row.Note.Text = note;
                 }
             }
@@ -472,8 +593,12 @@ namespace NUCFix.Ui
             {
                 _status.Text = "有 " + pending.ToString() + " 项未应用";
             }
-            else if (string.IsNullOrEmpty(_status.Text) || _status.Text.StartsWith("有 ", StringComparison.Ordinal))
+            else if (string.IsNullOrEmpty(_status.Text)
+                || _status.Text.StartsWith("有 ", StringComparison.Ordinal)
+                || _status.Text.StartsWith("狂暴开启", StringComparison.Ordinal)
+                || _status.Text.StartsWith("Whisper 已开启", StringComparison.Ordinal))
             {
+                // Clearing benchmark or whisper must also clear the banner they left behind.
                 _status.Text = "调整后点击应用更改";
             }
         }
@@ -503,6 +628,8 @@ namespace NUCFix.Ui
                 WallRow row = _rows[i];
                 row.Pl1 = row.DefaultPl1;
                 row.Pl2 = row.DefaultPl2;
+                if (!KnobLocked(row.Mode, false)) row.Tgp = row.DefaultTgp;
+                if (!KnobLocked(row.Mode, true)) row.Db = row.DefaultDb;
                 NormalizeRow(row);
                 UpdateChanged(row);
             }
@@ -517,13 +644,24 @@ namespace NUCFix.Ui
                 WallRow row = _rows[i];
                 row.Pl1 = row.LivePl1;
                 row.Pl2 = row.LivePl2;
-                row.Changed = false;
+                row.Tgp = row.LiveTgp;
+                row.Db = row.LiveDb;
+                row.ChangedCpu = false;
+                row.ChangedGpu = false;
             }
         }
 
         private static void UpdateChanged(WallRow row)
         {
-            row.Changed = row.Pl1 != row.LivePl1 || row.Pl2 != row.LivePl2;
+            row.ChangedCpu = row.Pl1 != row.LivePl1 || row.Pl2 != row.LivePl2;
+            row.ChangedGpu = row.Tgp != row.LiveTgp || row.Db != row.LiveDb;
+        }
+
+        // A GPU knob of 0 is the vendor's "disabled" encoding. The slider readout says 关闭 there,
+        // but the factory line reports the plain wattage (base+offset) so it matches the summary.
+        private static string GpuPair(int tgp, int db)
+        {
+            return UiState.TgpNumber(tgp) + "/" + db.ToString(CultureInfo.InvariantCulture) + " W";
         }
 
         private static void NormalizeRow(WallRow row)
@@ -548,7 +686,8 @@ namespace NUCFix.Ui
             return null;
         }
 
-        private static Dictionary<string, int[]> ParseWalls(Dictionary<string, object> snapshot, string field)
+        private static Dictionary<string, int[]> ParseWalls(Dictionary<string, object> snapshot, string field,
+            string keyA, string keyB)
         {
             Dictionary<string, int[]> map = new Dictionary<string, int[]>();
             if (snapshot == null) return map;
@@ -562,7 +701,7 @@ namespace NUCFix.Ui
                 if (entry == null) continue;
                 string mode = Convert.ToString(entry.ContainsKey("mode") ? entry["mode"] : "", CultureInfo.InvariantCulture);
                 if (mode.Length == 0) continue;
-                map[mode] = new int[] { ReadInt(entry, "pl1"), ReadInt(entry, "pl2") };
+                map[mode] = new int[] { ReadInt(entry, keyA), ReadInt(entry, keyB) };
             }
             return map;
         }

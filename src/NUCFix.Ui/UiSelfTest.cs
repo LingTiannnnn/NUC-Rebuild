@@ -238,7 +238,7 @@ namespace NUCFix.Ui
                 "restore: an empty state needs no recovery");
             Check(report, ref failures, UiState.RestoreText(new Dictionary<string, object>()) == "—",
                 "restore: a missing status is blank");
-            Check(report, ref failures, UiState.ProfileText("Balanced") == "均衡",
+            Check(report, ref failures, UiState.ProfileText("Balanced") == "平衡",
                 "names: profile is localized");
             Check(report, ref failures, UiState.BatteryModeText("AcMode") == "100%" &&
                 UiState.BatteryModeText("BestBattery") == "65%" &&
@@ -860,7 +860,7 @@ namespace NUCFix.Ui
                 UiState.ItemText("vendorConsole") == "厂商色彩组件" &&
                 UiState.ItemText("fanTable") == "fanTable",
                 "messages: item names are stable");
-            Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "均衡" &&
+            Check(report, ref failures, UiState.ItemValueText("profile", "Balanced") == "平衡" &&
                 UiState.ItemValueText("benchmarkMode", "true") == "开" &&
                 UiState.ItemValueText("passiveCooling", "false") == "关" &&
                 UiState.ItemValueText("whisperMode", "Quieter") == "更低噪声" &&
@@ -960,13 +960,13 @@ namespace NUCFix.Ui
             ControlPage page = new ControlPage(log);
             page.SetCatalog(catalog, features, true);
             Check(report, ref failures, page.TileState("performance") == "ready" &&
-                page.TileBadgeText(0) == "已接管" &&
+                page.TileBadgeText(0) == "" &&
                 page.TileState("fan") == "unsupported" &&
                 page.TileBadgeText(1) == "设备不支持" &&
                 page.TileState("lighting") == "pending" &&
                 page.TileBadgeText(2) == "未接管" &&
                 page.TileState("shortcuts") == "ready" &&
-                page.TileBadgeText(3) == "已接管" &&
+                page.TileBadgeText(3) == "" &&
                 page.TileState("display") == "pending" &&
                 page.TileState("battery") == "pending",
                 "catalog: the six tiles render the takeover, unsupported and pending states");
@@ -1081,7 +1081,7 @@ namespace NUCFix.Ui
             Check(report, ref failures, page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
                 page.RowState(4) == "locked" &&
                 page.RowCurrent(0).IndexOf("关", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(1).IndexOf("均衡", StringComparison.Ordinal) >= 0,
+                page.RowCurrent(1).IndexOf("平衡", StringComparison.Ordinal) >= 0,
                 "settings: live values and support render");
 
             Check(report, ref failures, page.SelectValue("profile", "BatterySaver") &&
@@ -1249,15 +1249,15 @@ namespace NUCFix.Ui
             // The numpad row reads the real system toggle, so its current value is not asserted.
             Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 8 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
-                page.RowLabel(2) == "屏显提示（OSD）" && page.RowLabel(3) == "数字键盘" &&
-                page.RowLabel(4) == "全屏时显示吐司" && page.RowLabel(5) == "全局快捷键" &&
+                page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "屏显提示（OSD）" &&
+                page.RowLabel(4) == "全屏时显示OSD" && page.RowLabel(5) == "全局快捷键" &&
                 page.RowLabel(6) == "切档快捷键" && page.RowLabel(7) == "狂暴模式快捷键" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
                 page.RowState(5) == "ready" && page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
-                page.RowCurrent(2) == "当前：关",
-                "shortcuts: the key switches, OSD, local numpad and preferences render live state");
+                page.RowCurrent(3) == "当前：关",
+                "shortcuts: numpad sits above the OSD rows and the switches render live state");
 
             Check(report, ref failures, page.SelectValue("keyWinLock", "true") &&
                 page.SelectValue("keyFnLock", "true") &&
@@ -1318,11 +1318,11 @@ namespace NUCFix.Ui
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
             Check(report, ref failures, unreadPage.RowCount == 8 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
-                unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "ready" &&
+                unreadPage.RowState(2) == "ready" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "ready" && unreadPage.RowState(5) == "ready" &&
                 unreadPage.RowState(6) == "ready" && unreadPage.RowState(7) == "ready" &&
-                !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(2) &&
-                unreadPage.RowEnabled(3) &&
+                !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(3) &&
+                unreadPage.RowEnabled(2) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
                 !unreadPage.SelectValue("keyOsd", "true") &&
                 unreadPage.PendingChanges().Count == 0,
@@ -1333,11 +1333,11 @@ namespace NUCFix.Ui
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
             Check(report, ref failures, unsupported.RowCount == 8 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
-                unsupported.RowState(2) == "unsupported" && unsupported.RowState(3) == "ready" &&
+                unsupported.RowState(2) == "ready" && unsupported.RowState(3) == "unsupported" &&
                 unsupported.RowState(4) == "ready" && unsupported.RowState(5) == "ready" &&
                 unsupported.RowState(6) == "ready" && unsupported.RowState(7) == "ready" &&
-                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(2) &&
-                unsupported.RowEnabled(3) &&
+                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(3) &&
+                unsupported.RowEnabled(2) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
                 !unsupported.SelectValue("keyOsd", "true") &&
                 unsupported.PendingChanges().Count == 0,
@@ -1373,7 +1373,7 @@ namespace NUCFix.Ui
                     "shortcuts: applying writes the fullscreen preference and clears its staging");
                 // The numpad row reads a system toggle that reacts to the injected key off-frame,
                 // so completion must not snap it back to a read that has not caught up yet.
-                Check(report, ref failures, page.RowSelected(3) == numLockTarget &&
+                Check(report, ref failures, page.RowSelected(2) == numLockTarget &&
                     page.StagedNumLockPreference().Length == 0,
                     "shortcuts: a completed apply keeps the numpad row on the requested value");
                 string numLockLive = SystemNumLock.IsOn() ? "true" : "false";
@@ -2134,7 +2134,7 @@ namespace NUCFix.Ui
             page.Show(DefaultsSnapshot(), true, false);
 
             Check(report, ref failures, page.RowCount == 3 &&
-                page.RowLabel(0) == "高性能" && page.RowLabel(1) == "均衡" && page.RowLabel(2) == "省电" &&
+                page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" && page.RowLabel(2) == "省电" &&
                 page.RowValues(0) == "1/1/1/1" && page.PendingChanges().Count == 0,
                 "profile config: three profiles render as advanced settings");
             Check(report, ref failures, page.SelectMode("Balanced", true, true, 2) &&
@@ -2169,7 +2169,21 @@ namespace NUCFix.Ui
             snapshot["cpuPowerKnown"] = true;
             snapshot["cpuPower"] = WallList(65, 90, 45, 65, 30, 60, 100, 110);
             snapshot["cpuPowerDefaults"] = WallList(65, 90, 45, 65, 30, 60, 100, 110);
+            snapshot["gpuPowerKnown"] = true;
+            snapshot["gpuPower"] = GpuWallList(25, 20, 0, 20, 0, 0, 45, 20);
+            snapshot["gpuPowerDefaults"] = GpuWallList(25, 20, 0, 20, 0, 0, 45, 20);
             return snapshot;
+        }
+
+        private static List<object> GpuWallList(int p1, int p2, int b1, int b2, int s1, int s2, int m1, int m2)
+        {
+            return new List<object>
+            {
+                new Dictionary<string, object> { { "mode", "Performance" }, { "tgp", p1 }, { "db", p2 } },
+                new Dictionary<string, object> { { "mode", "Balanced" }, { "tgp", b1 }, { "db", b2 } },
+                new Dictionary<string, object> { { "mode", "BatterySaver" }, { "tgp", s1 }, { "db", s2 } },
+                new Dictionary<string, object> { { "mode", "Benchmark" }, { "tgp", m1 }, { "db", m2 } }
+            };
         }
 
         private static List<object> WallList(int p1, int p2, int b1, int b2, int s1, int s2, int m1, int m2)
@@ -2230,6 +2244,13 @@ namespace NUCFix.Ui
                 page.RowValues(3) == "95/110",
                 "power wall: benchmark locks the three profile rows but not its own");
 
+            page.Show(PowerWallSnapshot(), true, true, false);
+            Check(report, ref failures, page.StatusText.IndexOf("狂暴开启", StringComparison.Ordinal) >= 0,
+                "power wall: benchmark on announces its restriction in the status line");
+            page.Update(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, page.StatusText == "调整后点击应用更改",
+                "power wall: turning benchmark off clears the restriction line");
+
             page.Show(PowerWallSnapshot(), true, false, true);
             Check(report, ref failures, page.IsLocked && !page.SetWall("Performance", false, 70) &&
                 page.PendingChanges().Count == 0,
@@ -2281,6 +2302,92 @@ namespace NUCFix.Ui
                 && ControlSpec.CanonicalValue("cpuPower", "Performance|101|110") == null
                 && ControlSpec.CanonicalValue("cpuPower", "Performance|70|111") == null,
                 "power wall: the console canonicalizer mirrors the Core bounds");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, page.RowGpuValues(0) == "25/20" && page.RowGpuValues(2) == "0/0"
+                && page.RowGpuValues(3) == "45/20",
+                "gpu wall: four modes render their committed TGP/DB pair");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            page.SetGpuWall("Performance", false, 20);
+            Check(report, ref failures, page.RowGpuChanged(0) && !page.RowCpuChanged(0)
+                && page.PendingChanges().Count == 1
+                && page.PendingChanges()[0].Key == "gpuPower"
+                && page.PendingChanges()[0].Value == "Performance|20|20",
+                "gpu wall: a TGP drag stages only gpuPower, never the CPU pair");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            page.SetWall("Performance", false, 50);
+            Check(report, ref failures, page.RowCpuChanged(0) && !page.RowGpuChanged(0)
+                && page.PendingChanges().Count == 1
+                && page.PendingChanges()[0].Key == "cpuPower",
+                "gpu wall: a CPU drag still stages only cpuPower");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            page.SetWall("Performance", false, 50);
+            page.SetGpuWall("Performance", true, 10);
+            Check(report, ref failures, page.PendingChanges().Count == 2,
+                "gpu wall: changing both knobs on one mode stages two writes");
+
+            page.Show(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, page.SetGpuWall("Performance", false, 0)
+                && page.RowGpuValues(0) == "0/20" && page.RowGpuChanged(0),
+                "gpu wall: zero is a legal staged value meaning disabled");
+
+            Check(report, ref failures, page.SetGpuWall("Performance", false, 500)
+                && page.RowGpuValues(0) == "45/20",
+                "gpu wall: TGP clamps to the highest offset the vendor writes");
+
+            Check(report, ref failures, page.SetGpuWall("Performance", true, 500)
+                && page.RowGpuValues(0) == "45/20",
+                "gpu wall: Dynamic Boost clamps to the vendor maximum");
+
+            Check(report, ref failures, page.SetGpuWall("Performance", false, -5)
+                && page.RowGpuValues(0) == "0/20",
+                "gpu wall: a negative offset clamps to zero");
+
+            // The vendor's own table ships cTGP off in Balanced and both knobs off in
+            // BatterySaver, so the page shows those read-only. UI only: the backend still accepts them.
+            page.Show(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, !page.SetGpuWall("Balanced", false, 20)
+                && page.SetGpuWall("Balanced", true, 10) && page.RowGpuValues(1) == "0/10",
+                "gpu wall: Balanced locks TGP but keeps Dynamic Boost editable");
+            Check(report, ref failures, !page.SetGpuWall("BatterySaver", false, 10)
+                && !page.SetGpuWall("BatterySaver", true, 5) && page.RowGpuValues(2) == "0/0",
+                "gpu wall: BatterySaver locks both GPU knobs");
+
+            Dictionary<string, object> gpuUnknown = PowerWallSnapshot();
+            gpuUnknown["gpuPowerKnown"] = false;
+            page.Show(gpuUnknown, true, false, false);
+            Check(report, ref failures, page.IsLocked && !page.SetGpuWall("Performance", false, 30),
+                "gpu wall: an unreadable GPU blob locks the page");
+
+            page.Show(PowerWallSnapshot(), true, true, false);
+            Check(report, ref failures, !page.SetGpuWall("Performance", false, 20)
+                && page.SetGpuWall("Benchmark", false, 40) && page.RowGpuValues(3) == "40/20",
+                "gpu wall: benchmark locks the three profile rows but not its own");
+
+            page.Show(PowerWallSnapshot(), true, false, true);
+            Check(report, ref failures, !page.SetGpuWall("Performance", false, 30)
+                && page.PendingChanges().Count == 0,
+                "gpu wall: whisper locks the GPU knobs too");
+
+            Dictionary<string, object> gpuCustom = PowerWallSnapshot();
+            gpuCustom["gpuPower"] = GpuWallList(35, 15, 20, 10, 10, 5, 45, 20);
+            page.Show(gpuCustom, true, false, false);
+            int gpuDispatches = applied.Count;
+            page.ResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.RowGpuValues(0) == "25/20" && page.RowGpuValues(2) == "10/5"
+                && page.RowGpuChanged(0) && applied.Count == gpuDispatches,
+                "gpu wall: reset stages the factory TGP but leaves the locked rows alone");
+
+            Check(report, ref failures, ControlSpec.CanonicalValue("gpuPower", "Balanced|20|10") == "Balanced|20|10"
+                && ControlSpec.CanonicalValue("gpuPower", "BatterySaver|0|0") == "BatterySaver|0|0"
+                && ControlSpec.CanonicalValue("gpuPower", "Quiet|25|20") == null
+                && ControlSpec.CanonicalValue("gpuPower", "Performance|46|20") == null
+                && ControlSpec.CanonicalValue("gpuPower", "Performance|25|21") == null
+                && ControlSpec.CanonicalValue("gpuPower", "Performance|-1|10") == null,
+                "gpu wall: the console canonicalizer mirrors the Core GPU bounds");
         }
 
         private static void FanPageTest(StringBuilder report, ref int failures)
@@ -2291,7 +2398,7 @@ namespace NUCFix.Ui
             page.Show(FanSnapshot(), true, false);
 
             Check(report, ref failures, page.RowCount == 3 &&
-                page.RowLabel(0) == "高性能" && page.RowLabel(1) == "均衡" && page.RowLabel(2) == "省电" &&
+                page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" && page.RowLabel(2) == "省电" &&
                 page.RowValues(0) == "1/1" && page.RowValues(1) == "1/1" && page.RowValues(2) == "1/1" &&
                 page.PendingChanges().Count == 0,
                 "fan: three profiles render with live fan modes");
@@ -2983,7 +3090,7 @@ namespace NUCFix.Ui
                     UiState.GetInt(dump, "defaultsSkipped") == 2 &&
                     UiState.GetInt(dump, "writeConfirmed") == 8 &&
                     UiState.GetString(dump, "lastMessage").IndexOf("8 成功", StringComparison.Ordinal) >= 0 &&
-                    promptBody.IndexOf("均衡", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("平衡", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("关闭", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("100%", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("不适用", StringComparison.Ordinal) >= 0,
