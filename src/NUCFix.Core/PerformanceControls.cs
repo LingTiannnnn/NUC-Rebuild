@@ -38,7 +38,7 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "cpuPower", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
+            "profileConfig", "cpuPower", "gpuPower", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
             "displayModeConfig", "displayModeRecover", "displayModeManagement",
             "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
@@ -236,6 +236,19 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "gpuPower")
+            {
+                string text = raw as string;
+                GpuPowerWallValue wall;
+                if (text == null || !GpuPowerWallState.TryParse(text, out wall))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = GpuPowerWallState.Format(wall);
+                return true;
+            }
+
             if (item == "displayModeConfig")
             {
                 string text = raw as string;
@@ -430,6 +443,18 @@ namespace NUCFix.Core
                 return "";
             }
 
+            if (item == "gpuPower")
+            {
+                // Whisper force-zeroes TGP and Dynamic Boost with constant arguments the patch
+                // cannot reach, and benchmark owns Mode 4 - same exclusions as the CPU walls.
+                if (client.ReadWhisperMode() != WhisperModeType.Off) return "whisper mode is on";
+                GpuPowerWallValue wall;
+                if (!GpuPowerWallState.TryParse(canonical, out wall)) return "invalid power wall";
+                if (client.ReadPerformanceState().BenchmarkMode && wall.Mode != "Benchmark")
+                    return "benchmark mode is on";
+                return "";
+            }
+
             if (item == "profile" || item == "passiveCooling" || item == "whisperMode"
                 || item == "whisperFps" || item == "profileConfig")
             {
@@ -532,6 +557,18 @@ namespace NUCFix.Core
                 // The patched service reads the blob on every wall write, so re-applying the
                 // active path is what carries the new value to EC now instead of at the next
                 // switch. Benchmark re-applies Mode 4; Whisper was already refused by Guard.
+                PerformanceState state = client.ReadPerformanceState();
+                if (state.BenchmarkMode) client.ApplyBenchmark(true);
+                else client.ApplyProfile(state.SelectedProfileIndex);
+                return;
+            }
+
+            if (item == "gpuPower")
+            {
+                GpuPowerWallValue wall;
+                if (!GpuPowerWallState.TryParse(canonical, out wall)) throw new PowerWallCommitException();
+                if (!GpuPowerWallState.TryWrite(wall.Mode, wall.Tgp, wall.Db)) throw new PowerWallCommitException();
+                client.ReadGpuPowerWalls();
                 PerformanceState state = client.ReadPerformanceState();
                 if (state.BenchmarkMode) client.ApplyBenchmark(true);
                 else client.ApplyProfile(state.SelectedProfileIndex);
@@ -705,6 +742,15 @@ namespace NUCFix.Core
                 int pl1, pl2;
                 if (!PowerWallState.TryRead(requested.Mode, out pl1, out pl2)) return "";
                 return PowerWallState.Format(new PowerWallValue { Mode = requested.Mode, Pl1 = pl1, Pl2 = pl2 });
+            }
+
+            if (item == "gpuPower")
+            {
+                GpuPowerWallValue requested;
+                if (!GpuPowerWallState.TryParse(canonical, out requested)) return "";
+                int tgp, db;
+                if (!GpuPowerWallState.TryRead(requested.Mode, out tgp, out db)) return "";
+                return GpuPowerWallState.Format(new GpuPowerWallValue { Mode = requested.Mode, Tgp = tgp, Db = db });
             }
 
             if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "false" : "true";

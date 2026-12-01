@@ -221,7 +221,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 30, "catalog: thirty control items");
+            Check(PerformanceControls.KnownItems.Length == 31, "catalog: thirty-one control items");
 
             string commandCanonical;
             string commandError;
@@ -313,7 +313,7 @@ namespace NUCFix.Core
                 && osdCanonical == "false", "catalog: keyOsd canonical false");
             Check(!PerformanceControls.TryCanonicalize("keyOsd", "1", out osdCanonical, out osdError),
                 "catalog: keyOsd rejects numeric strings");
-            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[13] == "keyOsd",
+            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[17] == "keyOsd",
                 "catalog: keyOsd replays right after keyFnLock");
             string osdKey;
             Check(ReplayItems.TryKeyFor("keyOsd", "true", out osdKey) && osdKey == "keyOsd",
@@ -339,10 +339,10 @@ namespace NUCFix.Core
                     if (id == "batteryChargeRate") osdBatteryHasRate = true;
                 }
             }
-            Check(osdItemCount == 23 && osdTakenOver == 18, "catalog: 23 items / 18 taken over");
+            Check(osdItemCount == 23 && osdTakenOver == 19, "catalog: 23 items / 19 taken over");
             Check(!osdShortcutsHasNumPad && !osdBatteryHasRate,
                 "catalog: neither keyNumPad nor batteryChargeRate is a vendor write item");
-            Check(CapabilityCatalog.TakenOverItems.Length == 18, "catalog: taken-over list has 18 entries");
+            Check(CapabilityCatalog.TakenOverItems.Length == 19, "catalog: taken-over list has 19 entries");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -550,7 +550,7 @@ namespace NUCFix.Core
                 }
             }
             Check(itemCount == 23, "catalog: twenty-three entries are exposed");
-            Check(takenOver.Count == 18, "catalog: eighteen entries are taken over");
+            Check(takenOver.Count == 19, "catalog: nineteen entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
                 "catalog: taken-over entries match the declared directory");
             Check(takenOver.Contains("fanPower"), "catalog: fan group is taken over");
@@ -948,7 +948,7 @@ namespace NUCFix.Core
                 "replay: lightbar rejects non canonical values and the non replayable memory key");
             Check(ReplayItems.TryKeyFor("lightbarColorAc", "1|2|3", out key) && key == "lightbarColorAc",
                 "replay: lightbar writes map to their own key");
-            Check(ReplayItems.Order.Length == 32, "replay: the fixed order holds thirty-two items");
+            Check(ReplayItems.Order.Length == 36, "replay: the fixed order holds thirty-six items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -995,7 +995,7 @@ namespace NUCFix.Core
                 "replay: exactly the four wall modes are replayable");
             Check(ReplayItems.Order[0] == "cpuPower.Performance"
                 && ReplayItems.Order[3] == "cpuPower.Benchmark"
-                && ReplayItems.Order[4] == "profileConfig.Performance",
+                && ReplayItems.Order[8] == "profileConfig.Performance",
                 "replay: walls precede profileConfig so the blob is in place before any apply");
             string wallKey;
             Check(ReplayItems.TryKeyFor("cpuPower", "Balanced|50|70", out wallKey) && wallKey == "cpuPower.Balanced",
@@ -1004,6 +1004,41 @@ namespace NUCFix.Core
                 && !ReplayItems.IsReplayableValue("cpuPower.Balanced", "Performance|50|70")
                 && !ReplayItems.IsReplayableValue("cpuPower.Balanced", "Balanced|70|50"),
                 "replay: a wall value must match its key and keep PL2 at or above PL1");
+
+            Check(PerformanceControls.TryCanonicalize("gpuPower", "Performance|30|15", out wallCanonical, out wallError)
+                && wallCanonical == "Performance|30|15", "gpu wall: canonical composite");
+            Check(PerformanceControls.TryCanonicalize("gpuPower", "BatterySaver|0|0", out wallCanonical, out wallError)
+                && wallCanonical == "BatterySaver|0|0", "gpu wall: zero means disabled and is accepted");
+            Check(!PerformanceControls.TryCanonicalize("gpuPower", "Performance|46|20", out wallCanonical, out wallError),
+                "gpu wall: TGP above the vendor maximum is rejected");
+            Check(!PerformanceControls.TryCanonicalize("gpuPower", "Performance|25|21", out wallCanonical, out wallError),
+                "gpu wall: Dynamic Boost above the vendor maximum is rejected");
+            Check(!PerformanceControls.TryCanonicalize("gpuPower", "Performance|-1|10", out wallCanonical, out wallError),
+                "gpu wall: a negative offset is rejected");
+            Check(!PerformanceControls.TryCanonicalize("gpuPower", "Quiet|25|20", out wallCanonical, out wallError),
+                "gpu wall: Whisper is not a taken-over mode");
+            Check(!PerformanceControls.TryCanonicalize("gpuPower", "Performance|25|20|1", out wallCanonical, out wallError),
+                "gpu wall: a four field value is rejected");
+            Check(PerformanceControls.TryCanonicalize("gpuPower", "Benchmark|45|20", out wallCanonical, out wallError)
+                && wallCanonical == "Benchmark|45|20", "gpu wall: the benchmark pair is accepted at the vendor maximum");
+
+            Check(ReplayItems.BaseItem("gpuPower.Benchmark") == "gpuPower",
+                "replay: gpu wall keys use the gpuPower control");
+            Check(ReplayItems.IsReplayableKey("gpuPower.Performance")
+                && ReplayItems.IsReplayableKey("gpuPower.Balanced")
+                && ReplayItems.IsReplayableKey("gpuPower.BatterySaver")
+                && ReplayItems.IsReplayableKey("gpuPower.Benchmark")
+                && !ReplayItems.IsReplayableKey("gpuPower.Quiet"),
+                "replay: exactly the four gpu wall modes are replayable");
+            Check(ReplayItems.Order[4] == "gpuPower.Performance"
+                && ReplayItems.Order[7] == "gpuPower.Benchmark",
+                "replay: gpu walls sit with the cpu walls ahead of profileConfig");
+            Check(ReplayItems.TryKeyFor("gpuPower", "Balanced|20|10", out wallKey) && wallKey == "gpuPower.Balanced",
+                "replay: a gpu wall write maps to its mode key");
+            Check(ReplayItems.IsReplayableValue("gpuPower.Balanced", "Balanced|20|10")
+                && !ReplayItems.IsReplayableValue("gpuPower.Balanced", "Performance|20|10")
+                && !ReplayItems.IsReplayableValue("gpuPower.Balanced", "Balanced|20|21"),
+                "replay: a gpu wall value must match its key and stay in range");
         }
 
         private static void ReplayOrderAndStableWindow()
@@ -1014,6 +1049,10 @@ namespace NUCFix.Core
                 "cpuPower.Balanced", "Balanced|50|70",
                 "cpuPower.BatterySaver", "BatterySaver|35|65",
                 "cpuPower.Benchmark", "Benchmark|95|105",
+                "gpuPower.Performance", "Performance|30|15",
+                "gpuPower.Balanced", "Balanced|20|10",
+                "gpuPower.BatterySaver", "BatterySaver|0|0",
+                "gpuPower.Benchmark", "Benchmark|40|20",
                 "profileConfig.Performance", "Performance|1|1|1|1",
                 "profileConfig.Balanced", "Balanced|2|2|2|2",
                 "profileConfig.BatterySaver", "BatterySaver|3|3|3|3",
@@ -1045,7 +1084,7 @@ namespace NUCFix.Core
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 32,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 36,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -1065,16 +1104,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 32
+                && Convert.ToInt32(status["done"]) == 36
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 32
+                && Convert.ToInt32(status["attempts"]) == 36
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 32,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 36,
                 "replay: a process runs one round");
         }
 

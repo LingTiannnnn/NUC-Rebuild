@@ -81,6 +81,8 @@ namespace NUCFix.Core
         private bool _fanCurveDefaultsKnown;
         private readonly List<Dictionary<string, object>> _powerWalls = new List<Dictionary<string, object>>();
         private bool _powerWallsKnown;
+        private readonly List<Dictionary<string, object>> _gpuPowerWalls = new List<Dictionary<string, object>>();
+        private bool _gpuPowerWallsKnown;
         private bool _auroraEnabled;
         private bool _auroraEnabledKnown;
         private long _notifications;
@@ -632,6 +634,38 @@ namespace NUCFix.Core
             return list;
         }
 
+        public void SetGpuPowerWalls(byte[] blob)
+        {
+            lock (_gate)
+            {
+                _gpuPowerWalls.Clear();
+                _gpuPowerWallsKnown = true;
+                for (int i = 0; i < PowerWallState.ModeNames.Length; i++)
+                {
+                    int tgp = blob == null ? GpuPowerWallState.DefaultTgp[i] : blob[i * 2];
+                    int db = blob == null ? GpuPowerWallState.DefaultDb[i] : blob[i * 2 + 1];
+                    _gpuPowerWalls.Add(GpuPowerWallMap(PowerWallState.ModeNames[i], tgp, db));
+                }
+            }
+        }
+
+        private static Dictionary<string, object> GpuPowerWallMap(string mode, int tgp, int db)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["mode"] = mode;
+            map["tgp"] = tgp;
+            map["db"] = db;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> GpuPowerWallDefaults()
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            for (int i = 0; i < PowerWallState.ModeNames.Length; i++)
+                list.Add(GpuPowerWallMap(PowerWallState.ModeNames[i], GpuPowerWallState.DefaultTgp[i], GpuPowerWallState.DefaultDb[i]));
+            return list;
+        }
+
         private static Dictionary<string, object> FanCurveMap(FanCurveSetting curve)
         {
             int count = curve.FanCurve == null ? 0 : curve.FanCurve.Count;
@@ -883,6 +917,9 @@ namespace NUCFix.Core
                 snap["cpuPower"] = CopyPowerWalls(_powerWalls);
                 snap["cpuPowerKnown"] = _powerWallsKnown;
                 snap["cpuPowerDefaults"] = PowerWallDefaults();
+                snap["gpuPower"] = CopyPowerWalls(_gpuPowerWalls);
+                snap["gpuPowerKnown"] = _gpuPowerWallsKnown;
+                snap["gpuPowerDefaults"] = GpuPowerWallDefaults();
                 snap["powerPluggedIn"] = powerPluggedIn;
                 snap["powerKnown"] = powerKnown;
                 snap["batteryCharge"] = _batteryCharge;

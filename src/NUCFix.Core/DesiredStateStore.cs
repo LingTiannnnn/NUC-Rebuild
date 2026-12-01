@@ -20,6 +20,7 @@ namespace NUCFix.Core
         public const string ProfileConfigPrefix = "profileConfig.";
         public const string DisplayModeConfigPrefix = "displayModeConfig.";
         public const string CpuPowerPrefix = "cpuPower.";
+        public const string GpuPowerPrefix = "gpuPower.";
 
         // Replay order is fixed: power walls first, because applying a profileConfig re-applies
         // the active profile and the patched service reads the wall blob during that write; then
@@ -32,6 +33,7 @@ namespace NUCFix.Core
         public static readonly string[] Order =
         {
             "cpuPower.Performance", "cpuPower.Balanced", "cpuPower.BatterySaver", "cpuPower.Benchmark",
+            "gpuPower.Performance", "gpuPower.Balanced", "gpuPower.BatterySaver", "gpuPower.Benchmark",
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
             "keyOsd", "displayMode", "displayModeManagement",
@@ -51,6 +53,8 @@ namespace NUCFix.Core
                 return "displayModeConfig";
             if (key != null && key.StartsWith(CpuPowerPrefix, StringComparison.Ordinal))
                 return "cpuPower";
+            if (key != null && key.StartsWith(GpuPowerPrefix, StringComparison.Ordinal))
+                return "gpuPower";
             return key;
         }
 
@@ -69,6 +73,10 @@ namespace NUCFix.Core
             if (key.StartsWith(CpuPowerPrefix, StringComparison.Ordinal))
             {
                 return PowerWallState.IsModeName(key.Substring(CpuPowerPrefix.Length));
+            }
+            if (key.StartsWith(GpuPowerPrefix, StringComparison.Ordinal))
+            {
+                return PowerWallState.IsModeName(key.Substring(GpuPowerPrefix.Length));
             }
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
@@ -111,6 +119,14 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "gpuPower")
+            {
+                GpuPowerWallValue wall;
+                if (!GpuPowerWallState.TryParse(canonical, out wall)) return false;
+                key = GpuPowerPrefix + wall.Mode;
+                return true;
+            }
+
             if (item == "displayModeConfig")
             {
                 string normalized;
@@ -147,7 +163,7 @@ namespace NUCFix.Core
             string error;
             if (!PerformanceControls.TryCanonicalize(item, value, out canonical, out error)) return false;
             if (canonical != value) return false;
-            if (item == "profileConfig" || item == "cpuPower")
+            if (item == "profileConfig" || item == "cpuPower" || item == "gpuPower")
             {
                 string expected;
                 if (!TryKeyFor(item, canonical, out expected)) return false;

@@ -230,6 +230,7 @@ namespace NUCFix.Core
             // No WCF operation reports PL1/PL2. The blob the patched service reads is both the
             // value channel and the only readback; without it the service writes factory pairs.
             ReadPowerWalls();
+            ReadGpuPowerWalls();
 
             try
             {
@@ -472,6 +473,12 @@ namespace NUCFix.Core
         {
             byte[] walls;
             _cache.SetPowerWalls(PowerWallState.TryReadBlob(out walls) ? walls : null);
+        }
+
+        public void ReadGpuPowerWalls()
+        {
+            byte[] walls;
+            _cache.SetGpuPowerWalls(GpuPowerWallState.TryReadBlob(out walls) ? walls : null);
         }
 
         // Writes are addressed by the index the vendor service assigned to each saved mode, so
