@@ -19,5 +19,12 @@
     "HelperType": "UniwillManager.NucFixPowerWall",
     "RegistryKey": "HKEY_LOCAL_MACHINE\\SOFTWARE\\NUCFix\\PowerWall",
     "RegistryValue": "Walls"
+  },
+  "GpuPowerWall": {
+    "Field": "UniwillManager.UWPowerModeData",
+    "ExpectedSites": 19,
+    "HelperType": "UniwillManager.NucFixGpuPowerWall",
+    "RegistryKey": "HKEY_LOCAL_MACHINE\\SOFTWARE\\NUCFix\\PowerWall",
+    "RegistryValue": "GpuWalls"
   }
 }

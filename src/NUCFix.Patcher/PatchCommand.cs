@@ -14,6 +14,7 @@ internal sealed class PatchSpec
     public List<string> TargetInterfaces { get; set; }
     public List<string> CatchTypes { get; set; }
     public PowerWallSpec PowerWall { get; set; }
+    public GpuPowerWallSpec GpuPowerWall { get; set; }
 }
 
 internal static class PatchCommand
@@ -211,9 +212,9 @@ internal static class PatchCommand
             return 2;
         }
 
-        // The two patch kinds are counted separately: merging them would trip the catch-site
-        // assertion above, and a silent wall pass would ship a binary that looks patched but
-        // still writes factory walls.
+        // Each patch kind is counted separately: merging them would trip the catch-site assertion
+        // above, and a silent wall pass would ship a binary that looks patched but still writes
+        // factory walls.
         int wallSites = 0;
         bool wallRan = spec != null && spec.PowerWall != null;
         if (wallRan)
@@ -229,6 +230,26 @@ internal static class PatchCommand
             {
                 Console.WriteLine("refused   : wall site count mismatch, expected "
                     + spec.PowerWall.ExpectedSites + " got " + wallSites);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+        }
+
+        int gpuSites = 0;
+        bool gpuRan = spec != null && spec.GpuPowerWall != null;
+        if (gpuRan)
+        {
+            string gpuError;
+            if (!GpuPowerWallPatch.Apply(mod, spec.GpuPowerWall, out gpuSites, out gpuError))
+            {
+                Console.WriteLine("refused   : GPU power wall pass failed: " + gpuError);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+            if (spec.GpuPowerWall.ExpectedSites > 0 && gpuSites != spec.GpuPowerWall.ExpectedSites)
+            {
+                Console.WriteLine("refused   : GPU wall site count mismatch, expected "
+                    + spec.GpuPowerWall.ExpectedSites + " got " + gpuSites);
                 Console.WriteLine("result    : output not written");
                 return 2;
             }
@@ -263,6 +284,7 @@ internal static class PatchCommand
         Console.WriteLine("methods   : " + methodsPatched + " patched, " + methodsSkipped + " already guarded");
         Console.WriteLine("sites     : " + sitesPatched);
         if (wallRan) Console.WriteLine("wallSites : " + wallSites);
+        if (gpuRan) Console.WriteLine("gpuSites  : " + gpuSites);
         if (placement.BackupCreated)
         {
             Console.WriteLine("backup    : " + placement.BackupPath + " sha256 " + placement.BackupSha256);
