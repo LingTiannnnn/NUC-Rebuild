@@ -48,3 +48,4 @@
 | P7 | p3 | ba12637 | RESULT: PASS | 170 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p3 |
 | P7 | p4 | ba12637 | RESULT: PASS | 116 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p4 |
 | P7 | e2e | ba12637 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7 -Gate e2e |
+| P7 | e2e | 1511201 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7 -Gate e2e |
