@@ -397,6 +397,48 @@ function Get-PowerWallValue($snapshot, [string]$mode) {
     return ''
 }
 
+function Get-GpuPowerWallBlob {
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\PowerWall', $false)
+        if ($key -eq $null) { return $null }
+        $value = $key.GetValue('GpuWalls')
+        if ($value -is [byte[]] -and $value.Length -eq 8) { return [byte[]]$value }
+        return $null
+    } catch {
+        return $null
+    }
+}
+
+# Only touches the GpuWalls value: the CPU blob under the same key must survive untouched.
+function Set-GpuPowerWallBlob($blob) {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    if ($blob -eq $null) {
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\PowerWall', $true)
+        if ($key -ne $null) {
+            $key.DeleteValue('GpuWalls', $false)
+            $key.Close()
+        }
+        return
+    }
+    $key = $base.CreateSubKey('SOFTWARE\NUCFix\PowerWall')
+    $key.SetValue('GpuWalls', [byte[]]$blob, [Microsoft.Win32.RegistryValueKind]::Binary)
+    $key.Close()
+}
+
+function Get-GpuPowerWallValue($snapshot, [string]$mode) {
+    foreach ($entry in @($snapshot.gpuPower)) {
+        if ($entry -ne $null -and [string]$entry.mode -eq $mode) {
+            return ($mode + '|' + [int]$entry.tgp + '|' + [int]$entry.db)
+        }
+    }
+    return ''
+}
+
 function Get-SavedMode($snapshot, [string]$type) {
     foreach ($mode in @($snapshot.displayModes)) {
         if ($mode -ne $null -and [string]$mode.type -eq $type) { return $mode }
@@ -579,6 +621,13 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
         if ($wallIndex -lt 0 -or $wallBlob -eq $null) { return $false }
         return (($wallMode + '|' + [int]$wallBlob[$wallIndex * 2] + '|' + [int]$wallBlob[$wallIndex * 2 + 1]) -eq $value)
     }
+    if ($key.StartsWith('gpuPower.')) {
+        $gpuMode = $key.Substring('gpuPower.'.Length)
+        $gpuIndex = @('Performance', 'Balanced', 'BatterySaver', 'Benchmark').IndexOf($gpuMode)
+        $gpuBlob = Get-GpuPowerWallBlob
+        if ($gpuIndex -lt 0 -or $gpuBlob -eq $null) { return $false }
+        return (($gpuMode + '|' + [int]$gpuBlob[$gpuIndex * 2] + '|' + [int]$gpuBlob[$gpuIndex * 2 + 1]) -eq $value)
+    }
     return $false
 }
 
@@ -612,6 +661,9 @@ function Test-PerfRestored($snapshot) {
     $wallExpected = Format-PowerWallBlob $script:perfOriginals.powerWallBlob
     $wallLive = Format-PowerWallBlob (Get-PowerWallBlob)
     if ($wallLive -ne $wallExpected) { $mismatch += ('powerWall blob live=' + $wallLive + ' expected=' + $wallExpected) }
+    $gpuExpected = Format-PowerWallBlob $script:perfOriginals.gpuPowerWallBlob
+    $gpuLive = Format-PowerWallBlob (Get-GpuPowerWallBlob)
+    if ($gpuLive -ne $gpuExpected) { $mismatch += ('gpuPowerWall blob live=' + $gpuLive + ' expected=' + $gpuExpected) }
     if ([string]$script:perfOriginals.whisperMode -ne 'Off') {
         $expected = [string]$script:perfOriginals.whisperFps
         $live = Get-LiveValue $snapshot 'whisperFps'
@@ -636,6 +688,8 @@ function Restore-Perf([string]$pipe = '') {
         # it writes the shared EC pair, so a later restore would leave the wrong wall in EC.
         Set-PowerWallBlob $script:perfOriginals.powerWallBlob
         Write-Host ('restored powerWall blob=' + (Format-PowerWallBlob $script:perfOriginals.powerWallBlob))
+        Set-GpuPowerWallBlob $script:perfOriginals.gpuPowerWallBlob
+        Write-Host ('restored gpuPowerWall blob=' + (Format-PowerWallBlob $script:perfOriginals.gpuPowerWallBlob))
 
         if ((Get-LiveValue $snap 'benchmarkMode') -eq 'true' -and $targetBenchmark -ne 'true') {
             $null = Invoke-PerfSet benchmarkMode false $pipe
@@ -1066,6 +1120,7 @@ try {
         lightbarIdleTimerAc = [string]$perfBefore.lightbarIdleTimerAc
         lightbarIdleTimerDc = [string]$perfBefore.lightbarIdleTimerDc
         powerWallBlob = Get-PowerWallBlob
+        gpuPowerWallBlob = Get-GpuPowerWallBlob
         profiles = $profileOriginals
     }
 
@@ -1256,6 +1311,92 @@ try {
         }
         Pass ('cpuPower re-applies the active path ' + $wallActive + ' without switching profiles')
 
+        Step 'core commits per-mode gpu power walls'
+        $gpuDefaultSnap = (Get-Snap).snapshot
+        $gpuExpectedDefaults = @{ Performance = '25|20'; Balanced = '0|20'; BatterySaver = '0|0'; Benchmark = '45|20' }
+        $gpuDefaultRows = @($gpuDefaultSnap.gpuPowerDefaults)
+        if ($gpuDefaultRows.Count -ne 4) { throw ('gpu wall default rows ' + $gpuDefaultRows.Count + ' != 4') }
+        foreach ($row in $gpuDefaultRows) {
+            $rowMode = [string]$row.mode
+            $rowPair = '' + [int]$row.tgp + '|' + [int]$row.db
+            if (-not $gpuExpectedDefaults.ContainsKey($rowMode) -or $gpuExpectedDefaults[$rowMode] -ne $rowPair) {
+                throw ('gpu wall default ' + $rowMode + '=' + $rowPair + ' is not the measured factory pair')
+            }
+        }
+        Pass 'core reports the four measured factory GPU offsets'
+
+        $gpuRejects = @(
+            'BatterySaver|46|20', 'BatterySaver|25|21', 'BatterySaver|-1|10', 'BatterySaver|25|-1',
+            'BatterySaver|abc|10', 'BatterySaver|25', 'BatterySaver|25|10|1', 'Whisper|25|20', 'batterySaver|25|20')
+        $gpuBad = @()
+        foreach ($case in $gpuRejects) {
+            try { $null = Invoke-PerfSetExpectError gpuPower $case ('invalid value: ' + $case) }
+            catch { $gpuBad += $_.Exception.Message }
+        }
+        if ($gpuBad.Count -ne 0) { throw ('gpu wall canonicalization: ' + ($gpuBad -join '; ')) }
+        Pass 'gpu wall rejects out-of-range offsets, non-integer, wrong arity and unknown modes'
+
+        # 0 is the vendor's own disabled encoding, so it must be accepted, not treated as missing.
+        $response = Invoke-PerfSet gpuPower 'BatterySaver|0|0'
+        if ([string]$response.observed -ne 'BatterySaver|0|0') {
+            throw ('gpuPower zero observed ' + [string]$response.observed)
+        }
+        Pass 'gpu wall accepts 0/0 as the disabled setting'
+
+        $gpuBefore = Get-GpuPowerWallBlob
+        $cpuBeforeGpu = Get-PowerWallBlob
+        $response = Invoke-PerfSet gpuPower 'Balanced|20|10'
+        if ([string]$response.observed -ne 'Balanced|20|10') {
+            throw ('gpuPower observed ' + [string]$response.observed + ' != Balanced|20|10')
+        }
+        $gpuAfter = Get-GpuPowerWallBlob
+        if ($gpuAfter -eq $null) { throw 'gpuPower commit did not create the eight-byte blob' }
+        if ((Get-GpuPowerWallValue $response.snapshot 'Balanced') -eq 'Balanced|20|10') {
+            Pass 'the gpuPower set reply already carries the committed pair'
+        }
+        else {
+            Fail ('gpuPower set reply snapshot: ' + (Get-GpuPowerWallValue $response.snapshot 'Balanced') +
+                ' expected=Balanced|20|10')
+        }
+        $gpuSeed = $gpuBefore
+        if ($gpuSeed -eq $null) { $gpuSeed = [byte[]]@(25, 20, 0, 20, 0, 0, 45, 20) }
+        $gpuExpectedBytes = [byte[]]$gpuSeed.Clone()
+        $gpuExpectedBytes[2] = 20
+        $gpuExpectedBytes[3] = 10
+        if ((Format-PowerWallBlob $gpuAfter) -ne (Format-PowerWallBlob $gpuExpectedBytes)) {
+            throw ('gpuPower blob ' + (Format-PowerWallBlob $gpuAfter) + ' != ' + (Format-PowerWallBlob $gpuExpectedBytes))
+        }
+        # Both blobs live under one key; a GPU commit must not disturb the CPU value.
+        if ((Format-PowerWallBlob (Get-PowerWallBlob)) -ne (Format-PowerWallBlob $cpuBeforeGpu)) {
+            throw 'the gpuPower commit disturbed the CPU wall blob under the same key'
+        }
+        Pass 'a gpuPower commit leaves the CPU blob under the same key untouched'
+
+        $gpuReadBack = $null
+        for ($i = 0; $i -lt 5; $i++) {
+            Invoke-CoreRefresh
+            $gpuSample = (Get-Snap).snapshot
+            if ((Get-GpuPowerWallValue $gpuSample 'Balanced') -eq 'Balanced|20|10') { $gpuReadBack = $gpuSample; break }
+            Start-Sleep -Milliseconds 300
+        }
+        if ($gpuReadBack -eq $null) {
+            $gpuDiag = (Get-Snap).snapshot
+            throw ('gpuPower readback did not reach the snapshot: known=' + [string]$gpuDiag.gpuPowerKnown +
+                ' rows=' + @($gpuDiag.gpuPower).Count + ' blob=' + (Format-PowerWallBlob (Get-GpuPowerWallBlob)))
+        }
+        Pass 'gpuPower commits one pair, leaves the other three untouched and reads back from the registry'
+
+        $gpuActive = [string](Get-Snap).snapshot.profile
+        $gpuActiveTarget = $gpuActive + '|30|15'
+        $response = Invoke-PerfSet gpuPower $gpuActiveTarget
+        if ([string]$response.observed -ne $gpuActiveTarget) {
+            throw ('active-row gpuPower observed ' + [string]$response.observed)
+        }
+        if ([string](Get-Snap).snapshot.profile -ne $gpuActive) {
+            throw 'the gpuPower re-apply changed the active profile'
+        }
+        Pass ('gpuPower re-applies the active path ' + $gpuActive + ' without switching profiles')
+
         Step 'core writes a fan mode on a non-active profile'
         $fanIndex = 'Performance'
         if ([string]$script:perfOriginals.profile -eq 'Performance') { $fanIndex = 'BatterySaver' }
@@ -1369,6 +1510,10 @@ try {
         $null = Invoke-PerfSetExpectError cpuPower 'Benchmark|100|110' 'whisper mode is on'
         Pass 'power wall commits are rejected while whisper owns the EC pair'
 
+        $null = Invoke-PerfSetExpectError gpuPower 'BatterySaver|20|10' 'whisper mode is on'
+        $null = Invoke-PerfSetExpectError gpuPower 'Benchmark|45|20' 'whisper mode is on'
+        Pass 'gpu wall commits are rejected while whisper force-zeroes the OC registers'
+
         $null = Invoke-PerfSet whisperMode Off
         $null = Invoke-PerfSet passiveCooling true
         $null = Invoke-PerfSetExpectError benchmarkMode true 'passive cooling is on'
@@ -1385,7 +1530,10 @@ try {
             @('profileConfig', $altPcTarget, 'benchmark mode is on'),
             @('cpuPower', 'Performance|50|80', 'benchmark mode is on'),
             @('cpuPower', 'Balanced|50|80', 'benchmark mode is on'),
-            @('cpuPower', 'BatterySaver|35|65', 'benchmark mode is on')
+            @('cpuPower', 'BatterySaver|35|65', 'benchmark mode is on'),
+            @('gpuPower', 'Performance|30|15', 'benchmark mode is on'),
+            @('gpuPower', 'Balanced|20|10', 'benchmark mode is on'),
+            @('gpuPower', 'BatterySaver|0|0', 'benchmark mode is on')
         )
         foreach ($case in $guardCases) {
             try { $null = Invoke-PerfSetExpectError $case[0] $case[1] $case[2] }
@@ -1399,6 +1547,12 @@ try {
         }
         if (-not (Get-Snap).snapshot.benchmarkMode) { throw 'the benchmark wall commit left benchmark mode' }
         Pass 'benchmark mode still accepts its own wall row and stays on'
+        $response = Invoke-PerfSet gpuPower 'Benchmark|40|20'
+        if ([string]$response.observed -ne 'Benchmark|40|20') {
+            throw ('benchmark-row gpuPower observed ' + [string]$response.observed)
+        }
+        if (-not (Get-Snap).snapshot.benchmarkMode) { throw 'the benchmark GPU wall commit left benchmark mode' }
+        Pass 'benchmark mode still accepts its own GPU wall row and stays on'
         $null = Invoke-PerfSet benchmarkMode false
 
         $null = Invoke-PerfSetExpectError batteryChargeLimit 80 'battery mode is not custom'
@@ -2009,6 +2163,7 @@ try {
         [int]$uiColorLive.red + '|' + [int]$uiColorLive.green + '|' + [int]$uiColorLive.blue
     # A non-active row, so the commit also proves the other three pairs survive untouched.
     $wallTarget = 'BatterySaver|35|65'
+    $gpuWallTarget = 'BatterySaver|10|5'
     $uiTargets = [ordered]@{
         profileConfig = $pcTarget
         profile = $nextProfile
@@ -2016,6 +2171,7 @@ try {
         benchmarkToggle = 'true'
         benchmarkMode = 'false'
         cpuPower = $wallTarget
+        gpuPower = $gpuWallTarget
         whisperMode = 'Balanced'
         whisperFps = '45'
         batteryMode = 'Custom'
@@ -2040,8 +2196,8 @@ try {
     }
     # profileNext runs before the profile target so the batch still ends on the expected profile;
     # benchmarkToggle turns benchmark on and the benchmarkMode write right after turns it back off.
-    # cpuPower sits between benchmarkMode and whisperMode because its guard refuses both states.
-    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'cpuPower', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
+    # cpuPower and gpuPower sit between benchmarkMode and whisperMode because their guards refuse both states.
+    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'cpuPower', 'gpuPower', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -2143,6 +2299,7 @@ try {
     if ((Get-LiveValue $uiSnap 'batteryChargeLimit') -ne [string]$uiTargets.batteryChargeLimit) { $liveOk = $false }
     if ((Get-ProfileValue $uiSnap 'Balanced') -ne [string]$uiTargets.profileConfig) { $liveOk = $false }
     if ((Get-PowerWallValue $uiSnap 'BatterySaver') -ne [string]$uiTargets.cpuPower) { $liveOk = $false }
+    if ((Get-GpuPowerWallValue $uiSnap 'BatterySaver') -ne [string]$uiTargets.gpuPower) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyWinLock') -ne [string]$uiTargets.keyWinLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyFnLock') -ne [string]$uiTargets.keyFnLock) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'keyOsd') -ne [string]$uiTargets.keyOsd) { $liveOk = $false }
@@ -2190,7 +2347,7 @@ try {
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
         else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 18 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 19 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
@@ -2541,6 +2698,9 @@ try {
         # A non-default pair on one row, planted behind the running UI: the pipe slot belongs to
         # the UI here, so the page can only learn about it by refreshing when it opens.
         Set-PowerWallBlob ([byte[]]@(55, 85, 45, 65, 30, 60, 100, 110))
+        # Only Performance differs from its factory pair: the page locks Balanced's TGP and both
+        # BatterySaver knobs, so those rows must already sit on factory for reset to be observable.
+        Set-GpuPowerWallBlob ([byte[]]@(35, 15, 0, 20, 0, 0, 45, 20))
         if (-not (Invoke-UiElement $ui1.Id 'Tile.performance')) {
             Fail 'could not invoke the performance tile'
         }
@@ -2579,6 +2739,20 @@ try {
                             ' locked=' + [string]$dwall.powerWallLocked + ' staged=' + [string]$dwall.powerWallStaged +
                             ' expected=' + ($wallEnterExpected -join ' '))
                     }
+                    $gpuEnterExpected = @('35/15', '0/20', '0/0', '45/20')
+                    $gpuRowsOk = $true
+                    $gpuDetail = @()
+                    for ($i = 0; $i -lt 4; $i++) {
+                        $row = @($dwall.powerWallRowDetail)[$i]
+                        $gpuDetail += ([string]$row.label + '=' + [string]$row.gpuValues)
+                        if ([string]$row.gpuValues -ne $gpuEnterExpected[$i] -or $row.gpuChanged -ne $false) { $gpuRowsOk = $false }
+                    }
+                    if ($gpuRowsOk) {
+                        Pass ('power wall page enters at the committed GPU offsets too: ' + ($gpuDetail -join ' '))
+                    }
+                    else {
+                        Fail ('power wall gpu rows: ' + ($gpuDetail -join ' ') + ' expected=' + ($gpuEnterExpected -join ' '))
+                    }
                     if (-not (Invoke-UiElement $ui1.Id 'PowerWallReset')) {
                         Fail 'could not invoke the power wall reset button'
                     }
@@ -2595,6 +2769,13 @@ try {
                             else {
                                 Fail ('reset staged row: values=' + [string]$resetRow.values + ' changed=' + [string]$resetRow.changed)
                             }
+                            if ([string]$resetRow.gpuValues -eq '25/20' -and $resetRow.gpuChanged -eq $true) {
+                                Pass 'reset stages the factory GPU offsets alongside the CPU pairs'
+                            }
+                            else {
+                                Fail ('reset staged gpu row: values=' + [string]$resetRow.gpuValues +
+                                    ' changed=' + [string]$resetRow.gpuChanged + ' expected=25/20/true')
+                            }
                             $null = Invoke-UiElement $ui1.Id 'PowerWallApply'
                             $dapplied = Wait-Dump $dump1 { param($d) $d.writeState -eq 'done' -and [int]$d.powerWallStaged -eq 0 } 20
                             if ($dapplied -eq $null) {
@@ -2610,6 +2791,13 @@ try {
                                 else {
                                     Fail ('post-apply row: values=' + [string]$appliedRow.values +
                                         ' changed=' + [string]$appliedRow.changed + ' expected=65/90/false')
+                                }
+                                $gpuAppliedBlob = Get-GpuPowerWallBlob
+                                if ((Format-PowerWallBlob $gpuAppliedBlob) -eq (Format-PowerWallBlob ([byte[]]@(25, 20, 0, 20, 0, 0, 45, 20)))) {
+                                    Pass 'the page apply committed all four GPU pairs to the registry blob'
+                                }
+                                else {
+                                    Fail ('post-apply gpu blob: ' + (Format-PowerWallBlob $gpuAppliedBlob))
                                 }
                             }
                         }
@@ -2879,6 +3067,10 @@ try {
             @{ key = 'cpuPower.Balanced'; value = 'Balanced|40|70' }
             @{ key = 'cpuPower.BatterySaver'; value = 'BatterySaver|25|55' }
             @{ key = 'cpuPower.Benchmark'; value = 'Benchmark|90|100' }
+            @{ key = 'gpuPower.Performance'; value = 'Performance|30|15' }
+            @{ key = 'gpuPower.Balanced'; value = 'Balanced|20|10' }
+            @{ key = 'gpuPower.BatterySaver'; value = 'BatterySaver|0|0' }
+            @{ key = 'gpuPower.Benchmark'; value = 'Benchmark|40|20' }
             @{ key = 'profileConfig.Performance'; value = $altConfigs.Performance }
             @{ key = 'profileConfig.Balanced'; value = $altConfigs.Balanced }
             @{ key = 'profileConfig.BatterySaver'; value = $altConfigs.BatterySaver }
@@ -3004,9 +3196,12 @@ try {
             $lastWall = -1
             $firstProfileConfig = -1
             $wallKeysSeen = 0
+            $gpuWallKeysSeen = 0
+            $lastGpuWall = -1
             for ($i = 0; $i -lt @($r3Done.restore.items).Count; $i++) {
                 $key = [string]@($r3Done.restore.items)[$i].key
                 if ($key.StartsWith('cpuPower.')) { $lastWall = $i; $wallKeysSeen++ }
+                if ($key.StartsWith('gpuPower.')) { $lastGpuWall = $i; $gpuWallKeysSeen++ }
                 if ($key.StartsWith('profileConfig.') -and $firstProfileConfig -lt 0) { $firstProfileConfig = $i }
             }
             if ($wallKeysSeen -eq 4 -and $firstProfileConfig -ge 0 -and $lastWall -lt $firstProfileConfig) {
@@ -3016,12 +3211,26 @@ try {
                 Fail ('replay order: wallKeys=' + $wallKeysSeen + ' lastWall=' + $lastWall +
                     ' firstProfileConfig=' + $firstProfileConfig)
             }
+            if ($gpuWallKeysSeen -eq 4 -and $firstProfileConfig -ge 0 -and $lastGpuWall -lt $firstProfileConfig) {
+                Pass 'replay puts all four GPU wall pairs before the profile config writes'
+            }
+            else {
+                Fail ('gpu replay order: wallKeys=' + $gpuWallKeysSeen + ' lastGpuWall=' + $lastGpuWall +
+                    ' firstProfileConfig=' + $firstProfileConfig)
+            }
             $wallReplayBlob = Get-PowerWallBlob
             if ((Format-PowerWallBlob $wallReplayBlob) -eq (Format-PowerWallBlob ([byte[]]@(55, 85, 40, 70, 25, 55, 90, 100)))) {
                 Pass 'replay rebuilt the whole eight-byte blob from the four desired keys'
             }
             else {
                 Fail ('replay blob: ' + (Format-PowerWallBlob $wallReplayBlob))
+            }
+            $gpuReplayBlob = Get-GpuPowerWallBlob
+            if ((Format-PowerWallBlob $gpuReplayBlob) -eq (Format-PowerWallBlob ([byte[]]@(30, 15, 20, 10, 0, 0, 40, 20)))) {
+                Pass 'replay rebuilt the whole eight-byte GPU blob from the four desired keys'
+            }
+            else {
+                Fail ('gpu replay blob: ' + (Format-PowerWallBlob $gpuReplayBlob))
             }
         }
 
@@ -3190,6 +3399,34 @@ try {
     finally {
         Stop-Proc $replay6
         $replay6 = $null
+        Ensure-ServiceRunning
+    }
+
+    # Same hazard for the GPU keys: an older Core that predates gpuPower.* discards everything.
+    $pipe7 = 'NUCFix.P33Replay7.v1'
+    $replay7 = $null
+    try {
+        $state7 = Join-Path $replayDir 'state-7.json'
+        if (Test-Path $state7) { Remove-Item $state7 -Force }
+        Write-ReplayState $state7 @(
+            @{ key = 'gpuPower.Performance'; value = 'Performance|30|15' }
+            @{ key = 'keyWinLock'; value = $keyWinTarget }
+            @{ key = 'gpuPower.NoSuchMode'; value = 'NoSuchMode|30|15' }
+        )
+        $replay7 = Start-ReplayCore $pipe7 $state7 (Join-Path $staging 'p3-replay7.log')
+        $r7 = (Get-Snap $pipe7).snapshot
+        if ([int]$r7.restore.total -eq 0 -and @($r7.restore.items).Count -eq 0 -and
+            ([string]$r7.restore.error).IndexOf('state file is invalid') -ge 0) {
+            Pass 'one unreplayable gpuPower key discards the whole desired state too'
+        }
+        else {
+            Fail ('foreign gpu key desired state: total=' + [string]$r7.restore.total +
+                ' items=' + @($r7.restore.items).Count + ' error=' + [string]$r7.restore.error)
+        }
+    }
+    finally {
+        Stop-Proc $replay7
+        $replay7 = $null
         Ensure-ServiceRunning
     }
 

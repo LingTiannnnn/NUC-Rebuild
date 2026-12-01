@@ -177,6 +177,24 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - EC 第二进程可达：探针反射调用厂商 `ACPICtrl::Read/Write` 即可读写，无需提权；`ACPICtrl.cctor` 自建单例，每次调用自己 `CreateFile(shareMode=3)`。
 - 落位约束：`patch --in X --to X` 会因 Cecil 持有输入句柄而共享冲突；`File.Replace` 不能跨卷。必须 staged/live 两步，且暂存目录与 System32 同卷（安装器用 `%ProgramData%\NUCFix\staging`）。`restore --prune` 在没有文件需要还原时会保留受管 `.bak`，探针收尾要按「基名 + 原厂哈希」显式删除。
 
+## 显卡功耗墙
+
+- 契约面同样没有参数面：`PerformanceMode.DGpuMode` 只是档位号，Core 让它跟随 CPU 档位，不是瓦数。GPU 功耗在厂商内部是 EC 字节值，自定义走功能补丁 + 注册表值通道。IL 证据在 `tools/inspect/il_dump.txt`，实测记录在 `staging/p71-*.log`（探针 `staging/GpuPowerProbe.exe`，默认只读，写项 `finally` 无条件还原；EC 1931 只读不写）。
+- 写路径：`PerfMode::SetEcOCConfigureTGP(bool,byte)` 把入参原值写 **EC 1860**（启用与关闭两条分支都写），启用时读 1859 `|5`、关闭时 `&251`；`SetEcOCDynamicBoost(bool,byte)` 把入参原值写 **EC 1862**，启用时 **1861=45**、1859 `|3`，关闭时 **1861=0**、1859 `&253`。
+- 1859 位语义：**bit2 = cTGP 启用，bit1 = Dynamic Boost 启用，bit0 = 两者共用的「OC 生效」位**（两个 setter 都置位、都不清）。1861 只随 DB 启用位在 45/0 之间取值。
+- **单位是 80 W 基座之上的瓦数偏移，不是绝对瓦数**。关掉 DB 后扫 1860，NVIDIA 侧上限精确等于 `80 + 值`：0→80.00、10→90.00、25→105.00、35→115.00、45→125.00 W，0–45 区间不夹取。DB 开启时上限再叠加一个动态量（不超过 1862），所以带着 DB 扫 1860 的读数是抖的，定标必须先关 DB。
+- 默认值**不读 EC**：`GetDefaultCTGP`/`GetDefaultDynamicBoost` 是按 GPU 模块 + 档位的硬编码表（与 PL1/PL2 读 EC 1959/1840/1844 不同）。模块类型由 `PlatformInfo::_hGMjPXxmzqz4OPzhyTVAAoQr4QJ` 读 **EC 2003** 后按 48/64/80/96/112/128/144 阈值树映射到 `GPU_MODULE` 0..6；本机 EC 2003=80 → `GN20_E5`(4)。
+- 本机原厂表（切档实测与反射调用厂商默认 getter 两路一致）：**性能 25/20、平衡 0/20、省电 0/0、狂暴 45/20**（CTGP/DB）。**值 0 ⇔ 启用位 false**，四档都成立，所以「0 表示关闭」与厂商自己的编码同构。
+- 写回点 **19 处 `ldfld`**，在与 CPU 相同的两个 apply 方法里：`CTGP` 6（四对 + 两处计算读）、`bEnalbeCTGP` 5、`DB` 4、`bEnableDB` 4。两处计算读是 `CTGP > 10` 守卫与 `CTGP - 10`，派生出第三条写回路径、用 `ldloc.3` 传值而不是字段读；**只匹配「`ldfld` 紧跟 setter 调用」会漏掉这条路径**，覆写全部 `ldfld` 才能让派生路径跟着走。`GPU_DState` 4 处不在接管面内。
+- 减 10 分支是条件性的：接电源时四档都不走它（覆写 25 落 EC 仍是 25，不是 15）。覆写值 ≤10 时 `>10` 守卫挡住减法，实测覆写 5 落 EC 就是 5，不会下溢。两处计算读都覆写，所以该分支无论何时被走到都用自定义值。
+- Whisper 三档都用常量实参调 TGP(false,0)/DB(false,0)，无 `ldfld`，补丁够不到；实测三档都把 1859 压到 0x01、1860/1861/1862 全 0，退出 Whisper 厂商自己重套当前档位值。
+- GPU D-state 走 `SetEcGPUDstate(byte)`，对 **EC 1931** 读改写 `(v & 248) + arg`；省电档置 2，其余档置 1。不是瓦数，不接管。
+- 值通道：同一个键 `HKLM\SOFTWARE\NUCFix\PowerWall` 下的第二个 REG_BINARY 值 `GpuWalls`，8 字节 `[M1TGP,M1DB,M2TGP,M2DB,M3TGP,M3DB,M4TGP,M4DB]`。helper 每次写墙都读它，缺失、长度不符、mode 越界或任何异常都回退到缓存值。同键意味着安装器删整键时两个 blob 一并清掉。
+- 覆写实测（对已打补丁的真机服务植 blob 后逐档重套）：blob `30/15、20/10、0/0、40/20` 时四档 EC 1860/1862 逐一等于 blob 值，**平衡档的 cTGP 启用位被从原厂的 false 抬成 true**（否则设了值也不生效），省电档 0/0 让两个启用位都落回 false；厂商服务 PID 全程不变，收尾还原 `match=True`。
+- 启用位由值推导（`值 != 0`）与厂商原厂表同构，所以 blob 只存值、不存启用位；`ResolveEnable` 用 `cgt.un` 对 0 比较得布尔。
+- 物理判据取 `nvidia-smi -q -d POWER` 的 Current Power Limit，它直接报告生效上限，不需要烤机负载。**显示器待机、dGPU 不工作时该读数不更新**（会停在旧值或 N/A），取数必须在 dGPU 醒着时做。
+- `metrics.dGpu` 字段是 `Usage`/`CoreFrequency`/`MemoryFrequency`/`Memory`/`PState`/`Temperature`，`dGpu_basic` 是 `Usage`/`Temperature`，**都没有功耗字段**，所以监控不能作 GPU 墙的生效判据。
+
 ## 光条
 
 - 「光条」是 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`；IL 落 `staging/p57-*.il`，动态结果 `staging/p57-lightbar-probe.txt`。

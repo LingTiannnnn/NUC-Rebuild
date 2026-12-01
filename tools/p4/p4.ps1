@@ -121,6 +121,7 @@ function Set-PowerWallFixture {
     $key = 'HKLM:\SOFTWARE\NUCFix\PowerWall'
     if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
     Set-ItemProperty -LiteralPath $key -Name 'Walls' -Value ([byte[]]@(55, 85, 40, 70, 25, 55, 90, 100)) -Type Binary
+    Set-ItemProperty -LiteralPath $key -Name 'GpuWalls' -Value ([byte[]]@(30, 15, 20, 10, 10, 0, 40, 20)) -Type Binary
 }
 
 function Remove-PowerWallFixture {
@@ -650,10 +651,11 @@ try {
         $fixturePatchCode = $LASTEXITCODE
         $fixturePatchJoined = $fixturePatchText -join "`n"
         if ($fixturePatchCode -eq 0 -and $fixturePatchJoined -match '(?m)^sites\s*:\s*29\s*$' -and
-            $fixturePatchJoined -match '(?m)^wallSites\s*:\s*8\s*$') {
-            Pass 'patch reports both passes separately: 29 catch sites and 8 power wall sites'
+            $fixturePatchJoined -match '(?m)^wallSites\s*:\s*8\s*$' -and
+            $fixturePatchJoined -match '(?m)^gpuSites\s*:\s*19\s*$') {
+            Pass 'patch reports all three passes separately: 29 catch, 8 cpu wall, 19 gpu wall sites'
         } else {
-            Fail ('patch dual counts: exit ' + $fixturePatchCode + ' output=' + $fixturePatchJoined)
+            Fail ('patch triple counts: exit ' + $fixturePatchCode + ' output=' + $fixturePatchJoined)
         }
 
         # The wall count is its own gate: a spec that disagrees with the binary must refuse
@@ -669,6 +671,21 @@ try {
             Pass 'patch refuses a power wall site count that disagrees with the spec'
         } else {
             Fail ('wall count gate: exit ' + $badWallCode + ' output=' + ($badWallText -join "`n"))
+        }
+
+        # The GPU pass has the same independent gate: its 19 sites include the two computation
+        # reads that feed the "CTGP - 10" branch, so a short count means a half-overridden knob.
+        $gpuSpecObject = Get-Content $specPath -Raw | ConvertFrom-Json
+        $gpuSpecObject.GpuPowerWall.ExpectedSites = 20
+        $badGpuSpec = Join-Path $fixture 'bad-gpu-spec.json'
+        [IO.File]::WriteAllText($badGpuSpec, ($gpuSpecObject | ConvertTo-Json -Depth 12))
+        $badGpuText = @(& $patcher patch --in $fixtureLive --to (Join-Path $fixture 'bad-gpu.exe') --spec $badGpuSpec 2>&1)
+        $badGpuCode = $LASTEXITCODE
+        if ($badGpuCode -eq 2 -and (($badGpuText -join "`n") -match 'GPU wall site count mismatch') -and
+            -not (Test-Path (Join-Path $fixture 'bad-gpu.exe'))) {
+            Pass 'patch refuses a GPU wall site count that disagrees with the spec'
+        } else {
+            Fail ('gpu wall count gate: exit ' + $badGpuCode + ' output=' + ($badGpuText -join "`n"))
         }
 
         & $patcher place --in $fixtureStaged --to $fixtureLive --spec $specPath | Out-Null

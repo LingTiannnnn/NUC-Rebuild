@@ -38,6 +38,7 @@
 | 狂暴模式 | 开/关 | `benchmarkMode`；开启时其他性能项锁灰 |
 | 性能配置 | `Performance`/`Balanced`/`BatterySaver` | `profile`；`配置 ›` 进三级页 |
 | 功耗墙 | 四档 PL1/PL2 | `cpuPower`；`配置 ›` 进三级页 |
+| 显卡功耗墙 | 四档 TGP/动态加速 | `gpuPower`；`配置 ›` 进同一三级页 |
 | 被动散热 | 开/关 | `passiveCooling` |
 | Whisper 风量 | 关闭/平衡/低噪声/更低噪声 | `whisperMode`；切风量会重置后端帧率 |
 | Whisper 帧率 | 60/45/30 | `whisperFps`；风量关闭时锁灰；应用时先风量后帧率 |
@@ -52,16 +53,18 @@
 
 ## 功耗墙页
 
-- 三级页，从性能组「功耗墙」行的 `配置 ›` 进入；副标题「控制台 · 功耗墙」，`page` 是 `powerWall`、`group` 是 `performance`；返回回性能组而不是总览。
-- 四行（性能/平衡/省电/狂暴），每行 PL1、PL2 两个滑条，共 8 个；PL1 范围 15–100、PL2 范围 15–110，单位瓦特。
-- 页内强制 PL2 ≥ PL1：抬高 PL1 会把 PL2 顶上去，Core 写入口再拒一次。
-- 值来自快照 `cpuPower`；进页时与本页写序列结束后各发一次 `refresh`，因为 watch 帧只服务缓存，可能落后于注册表里的墙值。
-- 「恢复原厂默认」把四行暂存到 `cpuPowerDefaults`（65/90、45/65、30/60、100/110）并标记未应用，仍要点「应用更改」才写硬件——与显示页「恢复该模式出厂色彩」同为暂存式；锁灰行跳过。
+- 三级页，从性能组「功耗墙」或「显卡功耗墙」行的 `配置 ›` 进入（两个入口同一页）；副标题「控制台 · 功耗墙」，`page` 是 `powerWall`、`group` 是 `performance`；返回回性能组而不是总览。
+- 四行（性能/平衡/省电/狂暴），每行四个滑条按 2×2 排布：上排 PL1、PL2，下排显卡 TGP、动态加速，共 16 个。PL1 范围 15–100、PL2 范围 15–110（瓦特）；TGP 范围 0–45、动态加速 0–20（相对显卡基座功耗的瓦数增量）。
+- **GPU 旋钮 0 表示关闭**，值控件显示「关闭」而不是「0 W」；这与厂商自己的编码一致。
+- 单格宽 300（标签 84 + 滑条 160 + 值 48 + 边距 8），两列加 16 间距共 616，落在窗口最小宽 820 时的 742 内容宽内；页内横向滚动条是禁用的，超宽会被裁切。
+- 页内强制 PL2 ≥ PL1：抬高 PL1 会把 PL2 顶上去，Core 写入口再拒一次。GPU 两个旋钮之间没有大小约束。
+- 值来自快照 `cpuPower` 与 `gpuPower`；进页时与本页写序列结束后各发一次 `refresh`，因为 watch 帧只服务缓存，可能落后于注册表里的墙值。
+- 「恢复原厂默认」把四行暂存到 `cpuPowerDefaults`（65/90、45/65、30/60、100/110）与 `gpuPowerDefaults`（25/20、0/20、0/0、45/20）并标记未应用，仍要点「应用更改」才写硬件——与显示页「恢复该模式出厂色彩」同为暂存式；锁灰行跳过。
 - 应用完成后滑条停在刚提交的配对，不复位到写入前的值。
-- 锁灰：Whisper 开启、断连时整页锁灰；狂暴开启时三档行锁灰、狂暴行可改。
-- 拖动只改本地暂存，应用时按档位写 `cpuPower`，走与设置页相同的写序列。
-- 摘要口径：墙跟随 CPU 档位，AC/DC 共用同一对 EC 寄存器，Whisper 期间由厂商接管；应用确认表示注册表已提交，不是 EC 物理读数。
-- AutomationId：`PowerWall.<档位>.Pl1`/`.Pl2`/`.Title`/`.Note`、`PowerWallBack`/`PowerWallStatus`/`PowerWallReset`/`PowerWallApply`；设置页入口是 `Setting.cpuPower.Config`。
+- 锁灰：Whisper 开启、断连、任一 blob 未知时整页锁灰；狂暴开启时三档行锁灰、狂暴行可改。
+- 拖动只改本地暂存，CPU 与 GPU 各自记未应用标记：只动 GPU 就只发 `gpuPower`，不会顺带重提交 CPU 对；两者都动才发两条。走与设置页相同的写序列。
+- 摘要口径：墙跟随性能档位，AC/DC 共用同一组 EC 寄存器，Whisper 期间由厂商接管；应用确认表示注册表已提交，不是 EC 物理读数。
+- AutomationId：`PowerWall.<档位>.Pl1`/`.Pl2`/`.Tgp`/`.Db`/`.Title`/`.Note`、`PowerWallBack`/`PowerWallStatus`/`PowerWallReset`/`PowerWallApply`；设置页入口是 `Setting.cpuPower.Config` 与 `Setting.gpuPower.Config`。
 
 ## 风扇页
 
@@ -175,7 +178,7 @@
 | 快捷开关 | Windows 键 → Fn 锁定 → 屏显提示；全屏偏好与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
-| 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位一条 `cpuPower`；写序列结束后发一次 `refresh` |
+| 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
 | 灯效 | 键盘段（开关→颜色→AC/DC 亮度→AC/DC 空闲→关闭）→ 光条段（AC/DC 颜色→呼吸→AC/DC 空闲） |
 
 - 性能页 `profile` 确认后等待 3 秒再写后续项。
@@ -267,7 +270,7 @@ batteryChargeLimit=80
 | 组 | 字段 |
 |---|---|
 | 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`）、`group`、`groupState` |
-| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/18 |
+| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/19 |
 | 键锁/OSD | `keyWinLock`/`keyWinLockKnown`、`keyFnLock`/`keyFnLockKnown`、`keyOsd`/`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdRunKeyPresent`、`osdProcessRunning`、`osdSyncError`、`shortcutRowCount`、`osdShowInFullscreen` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
@@ -276,7 +279,7 @@ batteryChargeLimit=80
 | 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarSwitchAc`/`Dc` |
 | 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
-| 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`changed`/`locked`，`values` 为 `PL1/PL2`） |
+| 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`gpuValues`/`changed`/`cpuChanged`/`gpuChanged`/`locked`，`values` 为 `PL1/PL2`、`gpuValues` 为 `TGP/DB`） |
 | 风扇 | `fanRowCount`、`fanStaged`、`fanLocked`、`fanRpm`、`fanPower`、`fanCurveDefaultsKnown`、`fanCurveTableCount`、`fanCurveRowCount`、`fanCurveMode`、`fanCurveType`、`fanCurveSide`、`fanCurveNote`、`fanRows` |
 | 写/默认值 | `desired`、`lastWriteItem`、`lastWriteRequested`、`lastWriteObserved`、`lastWriteConfirmed`、`lastWriteError`、`lastWriteAtUtc`、`defaultsState`、`defaultsEntries`、`defaultsConfirmations`、`lastDefaultsUtc`、`defaultsApplied`、`defaultsFailed`、`defaultsSkipped`、`defaultsLastError`、`defaultsPath` |
 | 写进度 | `writeActive`、`writeSource`（`settings`/`defaults`/`set-once`）、`writeState`、`writeTotal`、`writeDone`、`writeConfirmed`、`writeFailed`、`writeLastError`、`writeCurrentItem` |
@@ -293,12 +296,12 @@ batteryChargeLimit=80
 - `build.cmd`。
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/p3/launch.ps1`：提权全流程，装补丁 → Core/UI 验收 → 还原。
-- p3 共 155 项：Core/UI/OSD 自检、真实后端写项往返与还原、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条、风扇模式与曲线、`--set-once` 27 项、启动回放四组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
+- p3 共 170 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条、风扇模式与曲线、`--set-once` 28 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
 - 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向。
 
 ## 边界
 
-- UI 只发意图：写请求经 Core 28 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
+- UI 只发意图：写请求经 Core 29 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
 - 六格全部可用；设备不支持与目录未知不渲染控件、不发写请求。
 - 风扇只接管三档 AC/DC 风扇模式、实时转速与默认曲线只读；曲线编辑、逐点占空、自定义曲线未接管（厂商曲线表恒 null）。
 - 快捷开关接管 Windows 键、Fn 锁定、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。

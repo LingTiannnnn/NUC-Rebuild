@@ -30,6 +30,9 @@
 ### 状态保存失败只进日志 [候选]
 状态文件保存失败只写 `core.log`，快照 `restore.error` 不体现；已确认的硬件写入不回滚。是否需要 UI 可见或重试保存，延后决定。
 
+### 旧 Core 读到新回放键会丢弃整份状态 [候选]
+`DesiredStateStore.Load` 对不可回放键抛异常并丢弃整份 `desired.json`，不是只丢那一项。`cpuPower.*` 与 `gpuPower.*` 都会触发：降级安装旧版本前必须先手工删该文件。方向是按键跳过未知项而不是整份拒绝，但那会改变「状态文件要么全有效要么不用」的现有契约，需要单独定夺。
+
 ### 键锁不进入默认值文件 [不修]
 `console-defaults.json` 只含性能与电池 10 项；键锁没有跨机型默认值，恢复默认值不重置键位偏好；键锁仍可单改并经 Core 回放。
 ### 键锁的跨重启持久化未单独验证 [取证]
@@ -117,6 +120,9 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 ### `VerifyCommand` 不比对启动项 Approved [不修]
 `VerifyStartup` 接收 `ApprovedHex` 但不参与比对，只校验 Run 值存在与内容。安装器侧 `RegistryStartup.Matches` 已覆盖 HKCU `NssStartupGuard` 的 Approved 校验；`patcher verify` 的边界见 `docs/installer.md`。
 
+### `VerifyCommand` 与 `restore` 不校验功耗墙注册表 [不修]
+`HKLM\SOFTWARE\NUCFix\PowerWall` 下的 `Walls` 与 `GpuWalls` 都不在 `verify` 的比对项里，`restore` 也不碰它们——整键清理由安装器的 `RemovePowerWallBlob` 在卸载与回滚时执行。基线判据是厂商二进制与启动链，值通道残留由安装器负责。
+
 ### `StartupGuard.SafeName` 的字符折叠不是单射 [不修]
 不同字符折叠后可能同名，导致互斥过严。只影响奇异管道名，方向是 fail-safe（误拒并以退出码 4 报冲突）。
 
@@ -177,6 +183,15 @@ AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零�
 
 ### Whisper 三组功耗墙不接管 [不修]
 Whisper 的 Quieter 15/60、Quiet 20/60、Balanced 30/60 是绕过 `UWPowerModeData` 缓存的硬编码对，不在 8 个写回点里。功耗墙只接管 CpuMode 1/2/3 与狂暴 Mode 4；Whisper 开启期间 Core 拒绝 `cpuPower` 写入、UI 整页锁灰，退出 Whisper 时厂商自己重套当前档位墙。
+
+### Whisper 显卡墙不接管 [不修]
+Whisper 三档都用常量实参调 `SetEcOCConfigureTGP(false,0)` 与 `SetEcOCDynamicBoost(false,0)`，方法里没有 `ldfld`，19 点显卡 pass 够不到。实测三档都把 1859 压到 0x01、1860/1861/1862 全 0。Whisper 开启期间 Core 同样拒绝 `gpuPower` 写入、UI 整页锁灰，退出时厂商自己重套当前档位的 TGP/DB。
+
+### GPU D-state 不接管 [不修]
+`SetEcGPUDstate(byte)` 对 EC 1931 读改写 `(v & 248) + arg`，省电档置 2、其余档置 1。它是 GPU 低功耗状态开关，不是瓦数，与功耗墙不同轴；接管需要另立语义与 UI 表达。当前显卡 pass 只覆写 `CTGP`/`bEnalbeCTGP`/`DB`/`bEnableDB`，四处 `GPU_DState` 读原样保留。
+
+### 显卡功耗墙的物理判据依赖 dGPU 醒着 [不修]
+`nvidia-smi` 的 Current Power Limit 直接报告生效上限，但显示器待机、dGPU 不工作时该读数不更新（停在旧值或 N/A）。门禁与探针取数必须在 dGPU 醒着时做；`metrics.dGpu`/`dGpu_basic` 没有功耗字段，不能替代。
 
 ### 色温滑条范围是产品决定 [不修]
 厂商不夹取色温，3000–12000 全部原样保存；滑条定为 4000–10000、步长 100，覆盖厂商 5000/6500 默认。这是产品决定而非厂商契约。

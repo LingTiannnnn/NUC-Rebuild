@@ -38,3 +38,13 @@
 | P5.20 | p2 | 6982838 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P5.20 -Gate p2 |
 | P5.20 | p3 | 6982838 | RESULT: FAIL (1) | 151 | 1 | sysmon push is not flowing before the fault: 22 -> 22 | tools/gate/launch.ps1 -Phase P5.20 -Gate p3 |
 | P5.20 | p3 | 6982838 | RESULT: PASS | 155 | 0 | - | tools/gate/launch.ps1 -Phase P5.20 -Gate p3 |
+| P7.1 | p4 | ba12637 | RESULT: PASS | 116 | 0 | - | tools/gate/launch.ps1 -Phase P7.1 -Gate p4 |
+| P7.3 | p3 | ba12637 | RESULT: FAIL (1) | 169 | 1 | ui control page structure: page=control tiles=6 pending=0 ready=6 unsupported=0 unknown=0 catalog=23/19 lightingRows=... | tools/gate/launch.ps1 -Phase P7.3 -Gate p3 |
+| P7.4 | p3 | ba12637 | RESULT: PASS | 170 | 0 | - | tools/gate/launch.ps1 -Phase P7.4 -Gate p3 |
+| P7.4 | p2 | ba12637 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P7.4 -Gate p2 |
+| P7.4 | p4 | ba12637 | RESULT: PASS | 116 | 0 | - | tools/gate/launch.ps1 -Phase P7.4 -Gate p4 |
+| P7.4 | e2e | ba12637 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7.4 -Gate e2e |
+| P7 | p2 | ba12637 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p2 |
+| P7 | p3 | ba12637 | RESULT: PASS | 170 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p3 |
+| P7 | p4 | ba12637 | RESULT: PASS | 116 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p4 |
+| P7 | e2e | ba12637 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7 -Gate e2e |

@@ -103,7 +103,7 @@
 
 ## 写白名单
 
-共 30 项：28 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
+共 31 项：29 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
 
 - 枚举名精确匹配。
 - 布尔项接受 JSON bool 或 `"true"`/`"false"`。
@@ -120,6 +120,7 @@
 | `whisperFps` | `60`/`45`/`30` | 只在 Whisper 已启用时接受 |
 | `profileConfig` | 五段规范串，见下 | 三档性能配置 |
 | `cpuPower` | 三段规范串，见下 | 四档功耗墙，按档覆盖 |
+| `gpuPower` | 三段规范串，见下 | 四档显卡 TGP 与动态加速，按档覆盖 |
 
 ```text
 profileConfig = <档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>
@@ -144,6 +145,18 @@ PL1 ∈ [15,100]，PL2 ∈ [15,110]，且 PL2 ≥ PL1，单位瓦特
 - 提交后立即重套当前生效路径（狂暴开着走 `ApplyBenchmark(true)`，否则 `ApplyProfile(当前档)`），使新墙当场到 EC。
 - **回读确认的是注册表提交值，不是 EC 物理值**；EC 物理生效由门禁探针与人工观察窗证明。
 - 无覆盖 blob 时厂商写自己的原厂对，所以快照把原厂默认当作生效值上报，`cpuPowerKnown` 恒 true。
+
+```text
+gpuPower = <档位>|<TGP>|<DB>
+档位 = Performance|Balanced|BatterySaver|Benchmark
+TGP ∈ [0,45]，DB ∈ [0,20]，单位是相对显卡基座功耗的瓦数增量
+```
+
+- **0 表示关闭该旋钮**，与厂商自己的编码同构（原厂表里值 0 的行启用位就是 false）。补丁 helper 由值推导启用位，所以 blob 仍只需值。
+- 值通道是同一个键 `HKLM\SOFTWARE\NUCFix\PowerWall` 下的第二个 REG_BINARY 值 `GpuWalls`，8 字节，布局 `[M1TGP,M1DB,M2TGP,M2DB,M3TGP,M3DB,M4TGP,M4DB]`。同键意味着卸载/回滚删整键时两个 blob 一并清掉。
+- 读改写、提交后回写缓存、立即重套当前生效路径、回读确认注册表提交值而非 EC 物理值——四条口径与 `cpuPower` 完全一致。
+- 原厂默认按 GPU 模块类型取值，本机实测为 25/20、0/20、0/0、45/20；`gpuPowerKnown` 同样恒 true。
+- Whisper 期间厂商用常量实参把 TGP 与 DB 强制清零，补丁够不到，Core 拒绝写入；狂暴期间只接受 `Benchmark` 行。
 
 ### 显示
 
@@ -236,17 +249,18 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 启动恢复
 
-- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 32 个键。
+- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 36 个键。
 - 文件版本 2：`{"version":2,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}]}`。
 - 保存：先写同目录临时文件并刷盘，再原子替换；写入确认后同步保存；保存失败只记日志，不回滚硬件。
 - 加载：缺失文件按空状态；JSON 损坏、版本未知或任一条目非法（未知键、值不合法、`profileConfig` 键与档位不符）都丢弃整份状态并记录，不删除原文件。
 - v1 迁移：保留其它项与冷色 `keyboardColor`；版本 1 的暖色 `keyboardColor` 是预补偿值，直接重放会再暗 30%，因此迁移时丢弃该项（硬件保留当前颜色，UI 显示 `—`）。
 
-32 个键分组：
+36 个键分组：
 
 | 组 | 键 |
 |---|---|
 | 功耗墙 | `cpuPower.Performance`、`cpuPower.Balanced`、`cpuPower.BatterySaver`、`cpuPower.Benchmark` |
+| 显卡功耗墙 | `gpuPower.Performance`、`gpuPower.Balanced`、`gpuPower.BatterySaver`、`gpuPower.Benchmark` |
 | 性能 | `profileConfig.Performance`、`profileConfig.Balanced`、`profileConfig.BatterySaver`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps` |
 | 键锁/屏显 | `keyWinLock`、`keyFnLock`、`keyOsd` |
 | 显示 | `displayMode`、`displayModeManagement`、`displayModeConfig.Standard`、`displayModeConfig.Gaming`、`displayModeConfig.Video`、`displayModeConfig.Reading`、`displayModeConfig.Custom` |
@@ -256,8 +270,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 不回放：`benchmarkMode` 是瞬时状态；电池模式与存档上限由厂商服务按注册表重放；`vendorConsole` 与 `displayModeRecover` 刻意不在集合内。
 - 稳定窗口：连接成功、订阅完成且首轮刷新收到设备数据后开始计时；连续 30 秒无断连才回放；断连或重连重置。
 - 轮次：每个 Core 进程只执行一轮；回放开始前由控制台新确认的写会从本轮移除，并保存给下一次进程；旧控制台 `NucSoftwareStudio` 运行时暂停写入。
-- 顺序（前）：四档 `cpuPower` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
-- `cpuPower` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读 blob，墙要先就位。
+- 顺序（前）：四档 `cpuPower` → 四档 `gpuPower` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
+- `cpuPower` 与 `gpuPower` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读两个 blob，墙要先就位。
 - 顺序（后）：`keyboardLedsEnabled` → `keyboardColor` → 键盘 AC/DC 亮度 → 键盘 AC/DC 空闲 → 光条 AC/DC 颜色 → 光条呼吸 → 光条 AC/DC 空闲。
 - 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲不受开关门控；光条五项排在键盘之后，`0|0|0` 即保持熄灭，无关闭态跳过。
 - 每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。
@@ -296,13 +310,14 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 不可用：`GetFanCurve`/`SetFanTable` 解引用未赋值表，`UpdateFanCurveNotification` 零调用，Core 不消费。
 - `cpuPower` 固定四行 `{ mode,pl1,pl2 }`（Performance/Balanced/BatterySaver/Benchmark），取注册表 blob，缺失时铺实测原厂默认；`cpuPowerDefaults` 恒为 65/90、45/65、30/60、100/110。
 - `cpuPowerKnown` 不是「曾成功取得」标志：原厂默认始终已知，所以它恒 true，断连由 `connected` 表达。
-- blob 在 refresh 请求与每次 `cpuPower` 提交后重读；`status` 与 watch 帧只服务缓存快照，不触发重读——CLI 查墙要先 `refresh`。
+- `gpuPower` 固定四行 `{ mode,tgp,db }`，取 `GpuWalls` blob，缺失时铺实测原厂默认；`gpuPowerDefaults` 恒为 25/20、0/20、0/0、45/20，`gpuPowerKnown` 同样恒 true。0 表示该旋钮关闭。
+- blob 在 refresh 请求与每次 `cpuPower`/`gpuPower` 提交后重读；`status` 与 watch 帧只服务缓存快照，不触发重读——CLI 查墙要先 `refresh`。
 - 17 个 known 标志表示对应字段是否曾成功取得，初始 false；确认后读失败/断连不清除，字段保留上次有效值。
 - 确认来源（一）：`benchmarkMode`/`auroraEnabled` 可由轮询或通知；`passiveCooling` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送未消费；键锁可由 refresh/回读/`KeyStateNotification`。
 - 确认来源（二）：`keyOsd` 只由注册表 `OSD\Enable` 确认；`displayMode` 由 refresh 回调；键盘/光条由 refresh/回读/对应通知；`fanCurveDefaults` 只由那一次 `RestoreFanCurve` 确认。`ApplySysMon` 只推进 `lastReadUtc` 与指标，不确认字段。
 - known 是有效性契约：缺键按 unknown，不得回退 false 或全局 `lastReadUtc`；新 UI + 旧 Core 缺键显示 `—` 是预期降级。
-- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 23 项、18 项已接管。
-- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`keyWinLock`、`keyFnLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
+- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 23 项、19 项已接管。
+- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`gpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`keyWinLock`、`keyFnLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
 - umbrella：`fanPower`（`FanPowerMode`）= 三档风扇模式 + 转速 + 默认曲线只读；`keyboardLed`（`KeyboardLedIndividualKeyControl`）= 整灯/单色/亮度；`lightbarSingleColor`（`LightbarSingleColor`）= 光条单色/呼吸/空闲；`displaySettings` = 色彩编辑 + 管理开关 + 组件开关。
 - 未接管：`lightbarMultiColor`、`chassisLed`、逐键、曲线编辑；`keyNumPad`/`batteryChargeRate` 不在目录内（原因见 `docs/review-deferred.md`）。
 - `desired`：`set` 回读确认的项，值为规范串；`passiveCooling` 用启用语义；`profileConfig` 按档位覆盖，最后确认的一档保留。
@@ -348,13 +363,13 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | `CoreCli.exe set <item> <value> NUCFix.Core.v1` | 写入并回读确认，退出 0 表示 confirmed |
 | `tools/p2/launch.ps1` | 提权全流程：装补丁 → Core 验收 → 还原 |
 
-- 常用写命令：`set profile Balanced`、`set profileConfig "Balanced|2|2|2|2"`、`set cpuPower "Balanced|50|70"`、`set batteryMode Custom`、`set batteryChargeLimit 80`、`set keyWinLock true`、`set displayMode Standard`、`set keyboardColor "#00FF00"`、`set lightbarColorAc "100|0|0"`。
+- 常用写命令：`set profile Balanced`、`set profileConfig "Balanced|2|2|2|2"`、`set cpuPower "Balanced|50|70"`、`set gpuPower "Balanced|20|10"`、`set batteryMode Custom`、`set batteryChargeLimit 80`、`set keyWinLock true`、`set displayMode Standard`、`set keyboardColor "#00FF00"`、`set lightbarColorAc "100|0|0"`。
 - `build.cmd` 的每段编译与副本写入失败都会非零退出。
 - `p2.ps1` 覆盖启动拒绝（退出码 3/4/5）、单客户端、`watch`/`cancel`/`stall`、服务拉起与重连、刷新手势、写路径与停机预算、SCM 服务模式、事件日志与收尾还原；最近一次 PASS 42 项见 `docs/gate-runs.md`。
 
 ## 边界
 
-- 写：30 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
+- 写：31 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
 - 期望状态：版本 2 状态文件；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover` 不进入回放；旧控制台运行时暂停。
 - 安装器：安装前检测旧控制台，处理 NSS 两条启动链；服务注册与卸载见 `docs/installer.md`。
 - 服务：`NUCFixCore` 由安装器注册为 `LocalSystem`、自动启动、ImagePath 带引号；测试脚本可用 `sc.exe` 建临时实例。
