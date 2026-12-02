@@ -21,6 +21,7 @@ namespace NUCFix.Core
         public const string DisplayModeConfigPrefix = "displayModeConfig.";
         public const string CpuPowerPrefix = "cpuPower.";
         public const string GpuPowerPrefix = "gpuPower.";
+        public const string FanCurvePrefix = "fanCurve.";
 
         // Replay order is fixed: power walls first, because applying a profileConfig re-applies
         // the active profile and the patched service reads the wall blob during that write; then
@@ -34,6 +35,9 @@ namespace NUCFix.Core
         {
             "cpuPower.Performance", "cpuPower.Balanced", "cpuPower.BatterySaver", "cpuPower.Benchmark",
             "gpuPower.Performance", "gpuPower.Balanced", "gpuPower.BatterySaver", "gpuPower.Benchmark",
+            "fanCurve.Performance.Cpu", "fanCurve.Performance.Gpu",
+            "fanCurve.Standard.Cpu", "fanCurve.Standard.Gpu",
+            "fanCurve.Quiet.Cpu", "fanCurve.Quiet.Gpu",
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
             "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
             "keyOsd", "displayMode", "displayModeManagement",
@@ -55,6 +59,8 @@ namespace NUCFix.Core
                 return "cpuPower";
             if (key != null && key.StartsWith(GpuPowerPrefix, StringComparison.Ordinal))
                 return "gpuPower";
+            if (key != null && key.StartsWith(FanCurvePrefix, StringComparison.Ordinal))
+                return "fanCurve";
             return key;
         }
 
@@ -77,6 +83,13 @@ namespace NUCFix.Core
             if (key.StartsWith(GpuPowerPrefix, StringComparison.Ordinal))
             {
                 return PowerWallState.IsModeName(key.Substring(GpuPowerPrefix.Length));
+            }
+            if (key.StartsWith(FanCurvePrefix, StringComparison.Ordinal))
+            {
+                string[] parts = key.Substring(FanCurvePrefix.Length).Split('.');
+                if (parts.Length != 2) return false;
+                bool cpu;
+                return FanCurveState.IsModeName(parts[0]) && FanCurveState.TryParseType(parts[1], out cpu);
             }
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
@@ -127,6 +140,14 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "fanCurve")
+            {
+                FanCurveValue curve;
+                if (!FanCurveState.TryParse(canonical, out curve)) return false;
+                key = FanCurvePrefix + curve.Mode + "." + curve.Type;
+                return true;
+            }
+
             if (item == "displayModeConfig")
             {
                 string normalized;
@@ -163,7 +184,7 @@ namespace NUCFix.Core
             string error;
             if (!PerformanceControls.TryCanonicalize(item, value, out canonical, out error)) return false;
             if (canonical != value) return false;
-            if (item == "profileConfig" || item == "cpuPower" || item == "gpuPower")
+            if (item == "profileConfig" || item == "cpuPower" || item == "gpuPower" || item == "fanCurve")
             {
                 string expected;
                 if (!TryKeyFor(item, canonical, out expected)) return false;
@@ -175,7 +196,7 @@ namespace NUCFix.Core
 
     internal sealed class DesiredStateStore
     {
-        public const int Version = 2;
+        public const int Version = 3;
 
         private readonly string _path;
         private readonly Logger _log;
@@ -215,7 +236,7 @@ namespace NUCFix.Core
                 object versionValue;
                 if (!root.TryGetValue("version", out versionValue)) throw new InvalidDataException("version is missing");
                 int version = Convert.ToInt32(versionValue, CultureInfo.InvariantCulture);
-                if (version != Version && version != 1)
+                if (version != Version && version != 1 && version != 2)
                 {
                     error = "unsupported state version: " + version.ToString(CultureInfo.InvariantCulture);
                     return state;

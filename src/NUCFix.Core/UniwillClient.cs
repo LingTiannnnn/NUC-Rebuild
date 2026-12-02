@@ -29,6 +29,7 @@ namespace NUCFix.Core
 
         // One attempt per process: the vendor's default tables are EC-derived constants.
         private volatile bool _fanCurveDefaultsAttempted;
+        private volatile List<FanCurveSetting> _fanCurveDefaultCurves;
 
         public UniwillClient(string address, StateCache cache, Logger log)
         {
@@ -275,6 +276,7 @@ namespace NUCFix.Core
             }
 
             ReadFanCurveDefaults();
+            ReadFanCurves();
 
             return error == null;
         }
@@ -298,12 +300,49 @@ namespace NUCFix.Core
                     }
                 }
                 _cache.SetFanCurveDefaults(curves);
+                _fanCurveDefaultCurves = curves;
             }
             catch (Exception ex)
             {
                 // A curve read must never fail an otherwise healthy refresh.
                 _log.Error("fan curve defaults", ex);
             }
+        }
+
+        // The factory tables are frozen into a registry baseline exactly once per machine: after
+        // the first custom write the EC RAM that Init reads may already hold custom rows, so a
+        // later RestoreFanCurve would no longer describe the factory table.
+        public void ReadFanCurves()
+        {
+            byte[] baseline;
+            if (!FanCurveState.TryReadBaseline(out baseline))
+            {
+                baseline = FanCurveState.BaselineFromDefaults(_fanCurveDefaultCurves);
+                if (baseline != null) FanCurveState.TryWriteBaseline(baseline);
+            }
+            _cache.SetFanCurveBaseline(baseline);
+
+            byte[] blob;
+            _cache.SetFanCurves(FanCurveState.TryReadBlob(out blob) ? blob : null);
+        }
+
+        public FanCurveTable GetFanCurveBaseline(int mode, bool cpu)
+        {
+            return _cache.GetFanCurveBaseline(mode, cpu);
+        }
+
+        // Registry first, baseline second: the same precedence the injected helper applies.
+        public FanCurveTable ReadFanCurveTable(int mode, bool cpu)
+        {
+            byte[] blob;
+            FanCurveTable table;
+            if (FanCurveState.TryReadBlob(out blob) && FanCurveState.TryReadTable(blob, mode, cpu, out table))
+                return table;
+
+            byte[] baseline;
+            if (FanCurveState.TryReadBaseline(out baseline))
+                return FanCurveState.ReadBaselineTable(baseline, mode, cpu);
+            return null;
         }
 
         public void ApplyProfile(ProfileIndex index)

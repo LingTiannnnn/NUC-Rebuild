@@ -25,6 +25,10 @@ $startTime = Get-Date
 $driverHashAtStart = $null
 $nssTaskStateAtStart = $null
 $consoleBlockedAtStart = $null
+$fanCurveFixtureSet = $false
+$fanCurveKeyExistedAtStart = $false
+$fanCurveBaselinePresentAtStart = $false
+$fanCurveBaselineAtStart = $null
 $nssTaskBase = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
 
 Start-Transcript -Path $log -Force | Out-Null
@@ -126,6 +130,62 @@ function Set-PowerWallFixture {
 
 function Remove-PowerWallFixture {
     Remove-Item -LiteralPath 'HKLM:\SOFTWARE\NUCFix\PowerWall' -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Test-FanCurveValue([string]$name) {
+    $key = 'HKLM:\SOFTWARE\NUCFix\FanCurve'
+    if (-not (Test-Path $key)) { return $false }
+    return ((Get-Item -LiteralPath $key).GetValueNames() -contains $name)
+}
+
+function Get-FanCurveValue([string]$name) {
+    $key = 'HKLM:\SOFTWARE\NUCFix\FanCurve'
+    if (-not (Test-Path $key)) { return $null }
+    return (Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue).$name
+}
+
+function Set-FanCurveFixture {
+    $key = 'HKLM:\SOFTWARE\NUCFix\FanCurve'
+    if (-not $script:fanCurveFixtureSet) {
+        $script:fanCurveKeyExistedAtStart = Test-Path $key
+        $script:fanCurveBaselinePresentAtStart = Test-FanCurveValue 'Baseline'
+        $script:fanCurveBaselineAtStart = $null
+        if ($script:fanCurveBaselinePresentAtStart) { $script:fanCurveBaselineAtStart = Get-FanCurveValue 'Baseline' }
+        $script:fanCurveFixtureSet = $true
+    }
+    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    $curves = New-Object byte[] 290
+    $curves[0] = 1
+    $curves[1] = 63
+    $baseline = New-Object byte[] 288
+    for ($i = 0; $i -lt 288; $i++) { $baseline[$i] = 55 }
+    Set-ItemProperty -LiteralPath $key -Name 'Curves' -Value $curves -Type Binary
+    if (-not $script:fanCurveBaselinePresentAtStart) {
+        Set-ItemProperty -LiteralPath $key -Name 'Baseline' -Value $baseline -Type Binary
+    }
+}
+
+# Removes the planted Curves value and puts Baseline (and the key itself) back to the state
+# seen before the first fixture call.
+function Restore-FanCurveFixture {
+    $key = 'HKLM:\SOFTWARE\NUCFix\FanCurve'
+    if (-not (Test-Path $key)) { return }
+    Remove-ItemProperty -LiteralPath $key -Name 'Curves' -ErrorAction SilentlyContinue
+    if (-not $script:fanCurveFixtureSet) { return }
+    if ($script:fanCurveBaselinePresentAtStart) {
+        Set-ItemProperty -LiteralPath $key -Name 'Baseline' -Value ([byte[]]$script:fanCurveBaselineAtStart) -Type Binary
+    }
+    else {
+        Remove-ItemProperty -LiteralPath $key -Name 'Baseline' -ErrorAction SilentlyContinue
+    }
+    $script:fanCurveFixtureSet = $false
+    $script:fanCurveBaselineAtStart = $null
+    if (-not $script:fanCurveKeyExistedAtStart) {
+        $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+        if ($item -ne $null -and $item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0) {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Get-InstallerStatus {
@@ -341,6 +401,10 @@ function Test-Clean([switch]$Report) {
         if ($Report) { Fail 'the power wall registry key survived' }
         $ok = $false
     }
+    if (Test-FanCurveValue 'Curves') {
+        if ($Report) { Fail 'the custom fan curve blob survived' }
+        $ok = $false
+    }
     return $ok
 }
 
@@ -403,6 +467,7 @@ function Recover-Baseline {
     }
     if (-not $restoreFailed) { Remove-ManagedBak }
     Remove-PowerWallFixture
+    Restore-FanCurveFixture
     Set-Nss $manifest
     if ($script:nssTaskStateAtStart -ne $null) {
         try { Set-NssTaskState $script:nssTaskStateAtStart } catch { Write-Host ('recover: nss task: ' + $_.Exception.Message) }
@@ -652,10 +717,11 @@ try {
         $fixturePatchJoined = $fixturePatchText -join "`n"
         if ($fixturePatchCode -eq 0 -and $fixturePatchJoined -match '(?m)^sites\s*:\s*29\s*$' -and
             $fixturePatchJoined -match '(?m)^wallSites\s*:\s*8\s*$' -and
-            $fixturePatchJoined -match '(?m)^gpuSites\s*:\s*19\s*$') {
-            Pass 'patch reports all three passes separately: 29 catch, 8 cpu wall, 19 gpu wall sites'
+            $fixturePatchJoined -match '(?m)^gpuSites\s*:\s*19\s*$' -and
+            $fixturePatchJoined -match '(?m)^fanSites\s*:\s*3\s*$') {
+            Pass 'patch reports all four passes separately: 29 catch, 8 cpu wall, 19 gpu wall, 3 fan curve sites'
         } else {
-            Fail ('patch triple counts: exit ' + $fixturePatchCode + ' output=' + $fixturePatchJoined)
+            Fail ('patch pass counts: exit ' + $fixturePatchCode + ' output=' + $fixturePatchJoined)
         }
 
         # The wall count is its own gate: a spec that disagrees with the binary must refuse
@@ -686,6 +752,21 @@ try {
             Pass 'patch refuses a GPU wall site count that disagrees with the spec'
         } else {
             Fail ('gpu wall count gate: exit ' + $badGpuCode + ' output=' + ($badGpuText -join "`n"))
+        }
+
+        # The fan pass has its own gate for the same reason: a short count would ship a
+        # service that pushes factory tables for some of the three switch sites.
+        $fanSpecObject = Get-Content $specPath -Raw | ConvertFrom-Json
+        $fanSpecObject.FanCurve.ExpectedSites = 4
+        $badFanSpec = Join-Path $fixture 'bad-fan-spec.json'
+        [IO.File]::WriteAllText($badFanSpec, ($fanSpecObject | ConvertTo-Json -Depth 12))
+        $badFanText = @(& $patcher patch --in $fixtureLive --to (Join-Path $fixture 'bad-fan.exe') --spec $badFanSpec 2>&1)
+        $badFanCode = $LASTEXITCODE
+        if ($badFanCode -eq 2 -and (($badFanText -join "`n") -match 'fan curve site count mismatch') -and
+            -not (Test-Path (Join-Path $fixture 'bad-fan.exe'))) {
+            Pass 'patch refuses a fan curve site count that disagrees with the spec'
+        } else {
+            Fail ('fan curve count gate: exit ' + $badFanCode + ' output=' + ($badFanText -join "`n"))
         }
 
         & $patcher place --in $fixtureStaged --to $fixtureLive --spec $specPath | Out-Null
@@ -888,6 +969,12 @@ try {
     # uninstall has to delete on its own.
     Set-PowerWallFixture
     if (Test-PowerWallKey) { Pass 'power wall blob planted before uninstall' } else { Fail 'could not plant the power wall blob' }
+    Set-FanCurveFixture
+    if ((Test-FanCurveValue 'Curves') -and (Test-FanCurveValue 'Baseline')) {
+        Pass 'fan curve blobs planted before uninstall'
+    } else {
+        Fail 'could not plant the fan curve blobs'
+    }
 
     Step 'uninstall'
     $code = Run-Installer @('uninstall')
@@ -916,11 +1003,18 @@ try {
         }
         if (-not (Test-Path $managedBak)) { Pass 'uninstall removed the managed .bak' } else { Fail 'managed .bak survived uninstall' }
         if (-not (Test-PowerWallKey)) { Pass 'uninstall removed the power wall registry key' } else { Fail 'power wall registry key survived uninstall' }
+        if (-not (Test-FanCurveValue 'Curves') -and (Test-FanCurveValue 'Baseline')) {
+            Pass 'uninstall removed the custom fan curve blob and kept the factory baseline'
+        } else {
+            Fail ('fan curve cleanup: Curves=' + [string](Test-FanCurveValue 'Curves') +
+                ' Baseline=' + [string](Test-FanCurveValue 'Baseline'))
+        }
     } else {
         Fail ('uninstall returned ' + $code)
     }
     Remove-ItemProperty -LiteralPath $osdRunPath -Name 'NUCFixOsd' -ErrorAction SilentlyContinue
     Stop-Process -Name 'NUCFix.Osd' -Force -ErrorAction SilentlyContinue
+    Restore-FanCurveFixture
 
     Step 'degraded uninstall with a corrupt T0'
     $code = Run-Installer @('install', '--no-start-ui')
@@ -1153,6 +1247,7 @@ try {
                 $state.Stage = 'startup'
                 [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8 -Compress), [System.Text.UTF8Encoding]::new($false))
                 Set-PowerWallFixture
+                Set-FanCurveFixture
 
                 $code = Run-Installer @('rollback')
                 if ($code -eq 1) {
@@ -1174,6 +1269,12 @@ try {
                     Pass 'rollback removed the power wall registry key before the NSS failure'
                 } else {
                     Fail 'power wall registry key survived the failed rollback'
+                }
+                if (-not (Test-FanCurveValue 'Curves') -and (Test-FanCurveValue 'Baseline')) {
+                    Pass 'rollback removed the custom fan curve blob and kept the factory baseline'
+                } else {
+                    Fail ('fan curve cleanup after the failed rollback: Curves=' + [string](Test-FanCurveValue 'Curves') +
+                        ' Baseline=' + [string](Test-FanCurveValue 'Baseline'))
                 }
                 $svc = Get-Service -Name 'UniwillService' -ErrorAction SilentlyContinue
                 if ($svc -ne $null -and $svc.Status -eq 'Running') {

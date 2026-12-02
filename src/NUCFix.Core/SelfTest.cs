@@ -45,6 +45,8 @@ namespace NUCFix.Core
             DisplayModeStateCache();
             KeyboardLightingStateCache();
             FanCurveStateCache();
+            FanCurveParsing();
+            FanCurveRules();
             LightbarStateCache();
             OsdEventCache();
             OsdPushPipe();
@@ -221,7 +223,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 31, "catalog: thirty-one control items");
+            Check(PerformanceControls.KnownItems.Length == 32, "catalog: thirty-two control items");
 
             string commandCanonical;
             string commandError;
@@ -313,7 +315,7 @@ namespace NUCFix.Core
                 && osdCanonical == "false", "catalog: keyOsd canonical false");
             Check(!PerformanceControls.TryCanonicalize("keyOsd", "1", out osdCanonical, out osdError),
                 "catalog: keyOsd rejects numeric strings");
-            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[17] == "keyOsd",
+            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[23] == "keyOsd",
                 "catalog: keyOsd replays right after keyFnLock");
             string osdKey;
             Check(ReplayItems.TryKeyFor("keyOsd", "true", out osdKey) && osdKey == "keyOsd",
@@ -792,7 +794,7 @@ namespace NUCFix.Core
                 Check(state.Items.Count == 0 && error.Length != 0,
                     "state: corrupt json becomes an empty state");
 
-                File.WriteAllText(path, "{\"version\":3,\"items\":[]}");
+                File.WriteAllText(path, "{\"version\":4,\"items\":[]}");
                 state = store.Load(out error);
                 Check(state.Items.Count == 0 && error.IndexOf("version", StringComparison.Ordinal) >= 0,
                     "state: an unknown version becomes an empty state");
@@ -843,8 +845,8 @@ namespace NUCFix.Core
                     && cool.Items["keyboardColor"] == "00FF00",
                     "state: v1 keeps a cool keyboard color");
 
-                Check(store.Save(cool, out error) && File.ReadAllText(path).IndexOf("\"version\":2", StringComparison.Ordinal) >= 0,
-                    "state: a migrated state saves as version 2");
+                Check(store.Save(cool, out error) && File.ReadAllText(path).IndexOf("\"version\":3", StringComparison.Ordinal) >= 0,
+                    "state: a migrated state saves as version 3");
             }
             finally
             {
@@ -948,7 +950,7 @@ namespace NUCFix.Core
                 "replay: lightbar rejects non canonical values and the non replayable memory key");
             Check(ReplayItems.TryKeyFor("lightbarColorAc", "1|2|3", out key) && key == "lightbarColorAc",
                 "replay: lightbar writes map to their own key");
-            Check(ReplayItems.Order.Length == 36, "replay: the fixed order holds thirty-six items");
+            Check(ReplayItems.Order.Length == 42, "replay: the fixed order holds forty-two items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -961,6 +963,13 @@ namespace NUCFix.Core
                 "replay: invalid display mode values are rejected");
             Check(!ReplayItems.TryKeyFor("fanTable", "x", out key),
                 "replay: unknown items are rejected");
+            Check(ReplayItems.TryKeyFor("fanCurve", FanCurveText("Performance", true), out key)
+                && key == "fanCurve.Performance.Cpu",
+                "replay: a fan curve maps to its mode and type key");
+            Check(ReplayItems.IsReplayableValue("fanCurve.Quiet.Gpu", FanCurveText("Quiet", false))
+                && !ReplayItems.IsReplayableValue("fanCurve.Quiet.Gpu", FanCurveText("Quiet", true))
+                && !ReplayItems.IsReplayableValue("fanCurve.Turbo.Cpu", FanCurveText("Performance", true)),
+                "replay: a fan curve value must match its key and a known mode");
             Check(!ReplayItems.IsReplayableValue("profileConfig.Balanced", "Performance|1|1|1|1"),
                 "replay: a configuration value must match its profile key");
             Check(ReplayItems.BaseItem("profileConfig.Performance") == "profileConfig",
@@ -995,8 +1004,9 @@ namespace NUCFix.Core
                 "replay: exactly the four wall modes are replayable");
             Check(ReplayItems.Order[0] == "cpuPower.Performance"
                 && ReplayItems.Order[3] == "cpuPower.Benchmark"
-                && ReplayItems.Order[8] == "profileConfig.Performance",
-                "replay: walls precede profileConfig so the blob is in place before any apply");
+                && ReplayItems.Order[8] == "fanCurve.Performance.Cpu"
+                && ReplayItems.Order[14] == "profileConfig.Performance",
+                "replay: walls and fan curves precede profileConfig so the blobs are in place before any apply");
             string wallKey;
             Check(ReplayItems.TryKeyFor("cpuPower", "Balanced|50|70", out wallKey) && wallKey == "cpuPower.Balanced",
                 "replay: a wall write maps to its mode key");
@@ -1053,6 +1063,12 @@ namespace NUCFix.Core
                 "gpuPower.Balanced", "Balanced|20|10",
                 "gpuPower.BatterySaver", "BatterySaver|0|0",
                 "gpuPower.Benchmark", "Benchmark|40|20",
+                "fanCurve.Performance.Cpu", FanCurveText("Performance", true),
+                "fanCurve.Performance.Gpu", FanCurveText("Performance", false),
+                "fanCurve.Standard.Cpu", FanCurveText("Standard", true),
+                "fanCurve.Standard.Gpu", FanCurveText("Standard", false),
+                "fanCurve.Quiet.Cpu", FanCurveText("Quiet", true),
+                "fanCurve.Quiet.Gpu", FanCurveText("Quiet", false),
                 "profileConfig.Performance", "Performance|1|1|1|1",
                 "profileConfig.Balanced", "Balanced|2|2|2|2",
                 "profileConfig.BatterySaver", "BatterySaver|3|3|3|3",
@@ -1084,7 +1100,7 @@ namespace NUCFix.Core
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 36,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 42,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -1104,16 +1120,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 36
+                && Convert.ToInt32(status["done"]) == 42
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 36
+                && Convert.ToInt32(status["attempts"]) == 42
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 36,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 42,
                 "replay: a process runs one round");
         }
 
@@ -1739,6 +1755,152 @@ namespace NUCFix.Core
             snap = failed.Build();
             Check(!(bool)snap["fanCurveDefaultsKnown"],
                 "snapshot: an unavailable default curve read stays unknown");
+
+            List<FanCurveSetting> all = new List<FanCurveSetting>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (FanType type in new FanType[] { FanType.Cpu, FanType.Gpu })
+                {
+                    foreach (bool ac in new bool[] { true, false })
+                        all.Add(FanCurve(mode, type, ac));
+                }
+            }
+            byte[] baseline = FanCurveState.BaselineFromDefaults(all);
+            Check(baseline != null && baseline.Length == FanCurveState.BaselineLength,
+                "fan curve: twelve default tables seed one baseline blob");
+            List<FanCurveSetting> partial = new List<FanCurveSetting>();
+            partial.Add(FanCurve(1, FanType.Cpu, true));
+            Check(FanCurveState.BaselineFromDefaults(partial) == null,
+                "fan curve: an incomplete default read cannot seed the baseline");
+
+            StateCache curveCache = new StateCache();
+            curveCache.SetFanCurveBaseline(baseline);
+            curveCache.SetFanCurves(null);
+            snap = curveCache.Build();
+            List<Dictionary<string, object>> effective = snap["fanCurve"] as List<Dictionary<string, object>>;
+            Check((bool)snap["fanCurveKnown"] && (bool)snap["fanCurveBaselineKnown"]
+                && effective != null && effective.Count == 6 && !(bool)effective[0]["custom"],
+                "snapshot: six effective tables fall back to the baseline");
+
+            byte[] blob = new byte[FanCurveState.BlobLength];
+            blob[0] = FanCurveState.BlobVersion;
+            Array.Copy(baseline, 0, blob, 2, FanCurveState.BaselineLength);
+            blob[1] = 1;
+            blob[2 + 2] = 60;
+            curveCache.SetFanCurves(blob);
+            snap = curveCache.Build();
+            effective = snap["fanCurve"] as List<Dictionary<string, object>>;
+            Check((bool)effective[0]["custom"] && ((int[])effective[0]["duty"])[0] == 60
+                && !(bool)effective[1]["custom"] && ((int[])effective[1]["duty"])[0] == 40,
+                "snapshot: the mask selects custom rows per table");
+
+            curveCache.SetFanCurves(new byte[10]);
+            snap = curveCache.Build();
+            effective = snap["fanCurve"] as List<Dictionary<string, object>>;
+            Check((bool)snap["fanCurveKnown"] && !(bool)effective[0]["custom"],
+                "snapshot: a malformed blob stays on the baseline");
+        }
+
+        private static string FanCurveText(string mode, bool cpu)
+        {
+            string[] rows = new string[FanCurveState.RowCount];
+            for (int i = 0; i < rows.Length; i++) rows[i] = "70/40/40";
+            return mode + "|" + (cpu ? "Cpu" : "Gpu") + "|" + string.Join(";", rows);
+        }
+
+        private static void FanCurveParsing()
+        {
+            string text = FanCurveText("Performance", true);
+            string rowsPart = text.Substring(text.LastIndexOf('|') + 1);
+            FanCurveValue value;
+            Check(FanCurveState.TryParse(text, out value)
+                && FanCurveState.Format(value) == text
+                && value.Table.Mode == 1 && value.Table.Cpu
+                && value.Table.Up[0] == 70 && value.Table.Duty[0] == 40,
+                "fan curve: a canonical value round-trips");
+            Check(!FanCurveState.TryParse("Turbo|Cpu|" + rowsPart, out value),
+                "fan curve: unknown modes are rejected");
+            Check(!FanCurveState.TryParse("Performance|Fan|" + rowsPart, out value),
+                "fan curve: unknown fan types are rejected");
+            Check(!FanCurveState.TryParse("Performance|Cpu|70/40/40", out value),
+                "fan curve: sixteen rows are required");
+
+            string[] rows = new string[FanCurveState.RowCount];
+            for (int i = 0; i < rows.Length; i++) rows[i] = "70/40/40";
+            rows[0] = "70/40/201";
+            Check(!FanCurveState.TryParse("Performance|Cpu|" + string.Join(";", rows), out value),
+                "fan curve: duty above the EC range is rejected");
+        }
+
+        private static FanCurveTable FactoryTable()
+        {
+            int[] up = { 70, 72, 75, 78, 81, 84, 87, 89, 255, 255, 255, 255, 255, 255, 255, 255 };
+            int[] down = { 0, 40, 73, 76, 79, 82, 85, 87, 89, 255, 255, 255, 255, 255, 255, 255 };
+            int[] duty = { 0, 40, 40, 60, 90, 120, 140, 160, 180, 200, 200, 200, 200, 200, 200, 200 };
+            FanCurveTable table = new FanCurveTable();
+            table.Mode = 1;
+            table.Cpu = true;
+            Array.Copy(up, table.Up, FanCurveState.RowCount);
+            Array.Copy(down, table.Down, FanCurveState.RowCount);
+            Array.Copy(duty, table.Duty, FanCurveState.RowCount);
+            return table;
+        }
+
+        private static void FanCurveRules()
+        {
+            FanCurveTable baseline = FactoryTable();
+            FanCurveValue value = new FanCurveValue();
+            value.Mode = "Performance";
+            value.Type = "Cpu";
+            value.Table = baseline.Copy();
+            Check(FanCurveState.Validate(value, baseline) == "",
+                "fan curve: the factory table passes the rules");
+
+            value.Table.Duty[3] = 47;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 3: duty"),
+                "fan curve: duty below eighty percent of factory is rejected");
+            value.Table.Duty[3] = 48;
+            Check(FanCurveState.Validate(value, baseline) == "",
+                "fan curve: the eighty percent duty floor is inclusive");
+
+            value.Table.Duty[7] = 159;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 7: duty"),
+                "fan curve: rows whose factory up threshold is eighty or higher keep the factory duty");
+            value.Table.Duty[7] = 160;
+
+            value.Table.Up[1] = 73;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 1: up threshold"),
+                "fan curve: up thresholds cannot move later than factory");
+            value.Table.Up[1] = 72;
+            value.Table.Up[2] = 70;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 2: up thresholds"),
+                "fan curve: up thresholds must not decrease");
+            value.Table.Up[2] = 75;
+            value.Table.Up[0] = 39;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 0: up threshold"),
+                "fan curve: up thresholds below forty are rejected");
+            value.Table.Up[0] = 70;
+
+            value.Table.Down[3] = 77;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 3: down threshold"),
+                "fan curve: down thresholds cannot move later than factory");
+            value.Table.Down[3] = 76;
+
+            value.Table.Up[9] = 100;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 9: up threshold"),
+                "fan curve: padding up thresholds are fixed");
+            value.Table.Up[9] = 255;
+            value.Table.Duty[9] = 150;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 9: duty"),
+                "fan curve: padding duty is fixed");
+            value.Table.Duty[9] = 200;
+
+            value.Table.Duty[8] = 143;
+            Check(FanCurveState.Validate(value, baseline).StartsWith("row 8: duty"),
+                "fan curve: the transition row keeps its duty floor");
+            value.Table.Duty[8] = 144;
+            Check(FanCurveState.Validate(value, baseline) == "",
+                "fan curve: the transition row accepts the floor");
         }
 
         private static void LightbarStateCache()

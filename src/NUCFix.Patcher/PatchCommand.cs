@@ -15,6 +15,7 @@ internal sealed class PatchSpec
     public List<string> CatchTypes { get; set; }
     public PowerWallSpec PowerWall { get; set; }
     public GpuPowerWallSpec GpuPowerWall { get; set; }
+    public FanCurveSpec FanCurve { get; set; }
 }
 
 internal static class PatchCommand
@@ -255,6 +256,26 @@ internal static class PatchCommand
             }
         }
 
+        int fanSites = 0;
+        bool fanRan = spec != null && spec.FanCurve != null;
+        if (fanRan)
+        {
+            string fanError;
+            if (!FanCurvePatch.Apply(mod, spec.FanCurve, out fanSites, out fanError))
+            {
+                Console.WriteLine("refused   : fan curve pass failed: " + fanError);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+            if (spec.FanCurve.ExpectedSites > 0 && fanSites != spec.FanCurve.ExpectedSites)
+            {
+                Console.WriteLine("refused   : fan curve site count mismatch, expected "
+                    + spec.FanCurve.ExpectedSites + " got " + fanSites);
+                Console.WriteLine("result    : output not written");
+                return 2;
+            }
+        }
+
         string temp = output + ".tmp";
         try
         {
@@ -285,6 +306,7 @@ internal static class PatchCommand
         Console.WriteLine("sites     : " + sitesPatched);
         if (wallRan) Console.WriteLine("wallSites : " + wallSites);
         if (gpuRan) Console.WriteLine("gpuSites  : " + gpuSites);
+        if (fanRan) Console.WriteLine("fanSites  : " + fanSites);
         if (placement.BackupCreated)
         {
             Console.WriteLine("backup    : " + placement.BackupPath + " sha256 " + placement.BackupSha256);

@@ -38,7 +38,7 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "cpuPower", "gpuPower", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
+            "profileConfig", "cpuPower", "gpuPower", "fanCurve", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
             "displayModeConfig", "displayModeRecover", "displayModeManagement",
             "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
@@ -249,6 +249,19 @@ namespace NUCFix.Core
                 return true;
             }
 
+            if (item == "fanCurve")
+            {
+                string text = raw as string;
+                FanCurveValue curve;
+                if (text == null || !FanCurveState.TryParse(text, out curve))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = FanCurveState.Format(curve);
+                return true;
+            }
+
             if (item == "displayModeConfig")
             {
                 string text = raw as string;
@@ -455,6 +468,19 @@ namespace NUCFix.Core
                 return "";
             }
 
+            if (item == "fanCurve")
+            {
+                // Whisper pushes its own table and benchmark re-applies Mode 4; a custom curve
+                // could not be re-applied in either state, so both are refused while active.
+                if (client.ReadWhisperMode() != WhisperModeType.Off) return "whisper mode is on";
+                if (client.ReadPerformanceState().BenchmarkMode) return "benchmark mode is on";
+                FanCurveValue curve;
+                if (!FanCurveState.TryParse(canonical, out curve)) return "invalid fan curve";
+                FanCurveTable baseline = client.GetFanCurveBaseline(curve.Table.Mode, curve.Table.Cpu);
+                if (baseline == null) return "fan curve baseline unavailable";
+                return FanCurveState.Validate(curve, baseline);
+            }
+
             if (item == "profile" || item == "passiveCooling" || item == "whisperMode"
                 || item == "whisperFps" || item == "profileConfig")
             {
@@ -572,6 +598,20 @@ namespace NUCFix.Core
                 PerformanceState state = client.ReadPerformanceState();
                 if (state.BenchmarkMode) client.ApplyBenchmark(true);
                 else client.ApplyProfile(state.SelectedProfileIndex);
+                return;
+            }
+
+            if (item == "fanCurve")
+            {
+                FanCurveValue curve;
+                if (!FanCurveState.TryParse(canonical, out curve)) throw new FanCurveCommitException();
+                if (!FanCurveState.TryWriteTable(curve)) throw new FanCurveCommitException();
+                client.ReadFanCurves();
+                // The patched service reads the blob on every apply, so re-applying the active
+                // path is what carries the table to EC now instead of at the next switch.
+                // Benchmark and Whisper were already refused by Guard.
+                PerformanceState state = client.ReadPerformanceState();
+                client.ApplyProfile(state.SelectedProfileIndex);
                 return;
             }
 
@@ -753,6 +793,14 @@ namespace NUCFix.Core
                 return GpuPowerWallState.Format(new GpuPowerWallValue { Mode = requested.Mode, Tgp = tgp, Db = db });
             }
 
+            if (item == "fanCurve")
+            {
+                FanCurveValue requested;
+                if (!FanCurveState.TryParse(canonical, out requested)) return "";
+                FanCurveTable table = client.ReadFanCurveTable(requested.Table.Mode, requested.Table.Cpu);
+                return table == null ? "" : FanCurveState.Format(requested.Mode, table);
+            }
+
             if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "false" : "true";
             if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
 
@@ -922,6 +970,8 @@ namespace NUCFix.Core
         // The wall lives in the registry the patched service reads; a failed commit means the
         // value never reached the channel, so the write must not be confirmed.
         private sealed class PowerWallCommitException : Exception { }
+
+        private sealed class FanCurveCommitException : Exception { }
 
         private static bool TryParseProfileConfig(string text, out ProfileConfigValue config)
         {

@@ -10,7 +10,7 @@
 - 单客户端：主管道只服务一个连接；第二个连接收到 `busy: one client already connected`。
 - 单写者：所有 WCF 调用（含硬件写）都在一个工作线程上，命令合并、串行执行。
 - 写确认：只有 getter 回读等于规范串才更新 `desired`；写失败不回滚已确认的硬件写入。
-- 白名单：`set` 只接受 30 项（28 个数据项 + 2 个热键命令项），白名单外返回 `unknown item`。
+- 白名单：`set` 只接受 32 项（30 个数据项 + 2 个热键命令项），白名单外返回 `unknown item`。
 - 回放：只回放状态文件中的 32 个键；连接稳定 30 秒后执行一轮，完成项不重复。
 - 未知语义：读取失败或断连不清除 known 标志，字段保留上次有效值；缺键按 unknown 处理。
 - 网络：端点只接受回环地址；WCF 绑定 `Security=None`，控制流量不出本机。
@@ -103,7 +103,7 @@
 
 ## 写白名单
 
-共 31 项：29 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
+共 32 项：30 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
 
 - 枚举名精确匹配。
 - 布尔项接受 JSON bool 或 `"true"`/`"false"`。
@@ -121,6 +121,7 @@
 | `profileConfig` | 五段规范串，见下 | 三档性能配置 |
 | `cpuPower` | 三段规范串，见下 | 四档功耗墙，按档覆盖 |
 | `gpuPower` | 三段规范串，见下 | 四档显卡 TGP 与动态加速，按档覆盖 |
+| `fanCurve` | 三段规范串，见下 | 单张风扇曲线表（模式 × Cpu/Gpu），按表覆盖 |
 
 ```text
 profileConfig = <档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>
@@ -157,6 +158,19 @@ TGP ∈ [0,45]，DB ∈ [0,20]，单位是相对显卡基座功耗的瓦数增�
 - 读改写、提交后回写缓存、立即重套当前生效路径、回读确认注册表提交值而非 EC 物理值——四条口径与 `cpuPower` 完全一致。
 - 原厂默认按 GPU 模块类型取值，本机实测为 25/20、0/20、0/0、45/20；`gpuPowerKnown` 同样恒 true。
 - Whisper 期间厂商用常量实参把 TGP 与 DB 强制清零，补丁够不到，Core 拒绝写入；狂暴期间只接受 `Benchmark` 行。
+
+```text
+fanCurve = <模式>|<Cpu|Gpu>|<16 组 u/d/f 以 ; 分隔>
+模式 = Performance|Standard|Quiet
+u/d ∈ 0–255（255 是无阈值哨兵），f ∈ 0–200（EC 原始 Duty）
+```
+
+- 值通道是注册表 `HKLM\SOFTWARE\NUCFix\FanCurve` 的 REG_BINARY `Curves`，290 字节：`[0]=version 1`、`[1]=mask`（bit=(mode-1)*2+type，type 0=Cpu/1=Gpu，置位=该表自定义）、`off=2+bit*48+row*3`，每行 `{up,down,duty}`。同键 `Baseline`（288 字节，只有表体）是首次接管时从厂商默认表持久化的原厂基线，卸载只删 `Curves`、保留 `Baseline`。
+- 补丁 helper 在三个 `SetEcRamFanModeAsync` 推送点接管：mask 未置位、blob 缺失或版本不符、任何异常都回退原表。回读确认的是注册表提交值，不是 EC 物理读数；异步推送按时间窗口做物理旁证。
+- 安全规则是「不低于原厂攻击性」，不是严格递增：哨兵行（原厂 up=255）升温阈值锁定；非哨兵行 up ∈ [40, 原厂值] 且非递减；down ≤ 原厂值且非递减；duty ≥ ceil(原厂 duty×0.8)，原厂 up ≥ 80 °C 的行 duty ≥ 原厂 duty。原厂表本身非严格递增且存在 down>up，严格规则会拒绝原厂表自己。
+- 提交流程：读改写 blob → `ReadFanCurves()` 回写缓存 → 重套当前档。写入非活动模式后，物理生效发生在下次切到该模式。Whisper 开启或狂暴开启时拒绝写入；基线未知时也拒绝。
+- 快照：`fanCurve` 固定 6 项 `{ mode,type,custom,up,down,duty }`（生效值=自定义或基线）、`fanCurveKnown`、`fanCurveBaseline`（6 项）+ `fanCurveBaselineKnown`；`fanCurveDefaults` 12 表保持原口径。
+- desired 键 `fanCurve.<模式>.<Cpu|Gpu>` 共 6 个，排在 `gpuPower.*` 之后、`profileConfig.*` 之前：先落 blob，`profileConfig` 重套时厂商读到新值。
 
 ### 显示
 
@@ -249,18 +263,19 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 启动恢复
 
-- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 36 个键。
-- 文件版本 2：`{"version":2,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}]}`。
+- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 42 个键。
+- 文件版本 3：`{"version":3,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}]}`；加载接受 1/2/3，保存统一写 3。
 - 保存：先写同目录临时文件并刷盘，再原子替换；写入确认后同步保存；保存失败只记日志，不回滚硬件。
 - 加载：缺失文件按空状态；JSON 损坏、版本未知或任一条目非法（未知键、值不合法、`profileConfig` 键与档位不符）都丢弃整份状态并记录，不删除原文件。
 - v1 迁移：保留其它项与冷色 `keyboardColor`；版本 1 的暖色 `keyboardColor` 是预补偿值，直接重放会再暗 30%，因此迁移时丢弃该项（硬件保留当前颜色，UI 显示 `—`）。
 
-36 个键分组：
+42 个键分组：
 
 | 组 | 键 |
 |---|---|
 | 功耗墙 | `cpuPower.Performance`、`cpuPower.Balanced`、`cpuPower.BatterySaver`、`cpuPower.Benchmark` |
 | 显卡功耗墙 | `gpuPower.Performance`、`gpuPower.Balanced`、`gpuPower.BatterySaver`、`gpuPower.Benchmark` |
+| 风扇曲线 | `fanCurve.Performance.Cpu`、`fanCurve.Performance.Gpu`、`fanCurve.Standard.Cpu`、`fanCurve.Standard.Gpu`、`fanCurve.Quiet.Cpu`、`fanCurve.Quiet.Gpu` |
 | 性能 | `profileConfig.Performance`、`profileConfig.Balanced`、`profileConfig.BatterySaver`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps` |
 | 键锁/屏显 | `keyWinLock`、`keyFnLock`、`keyOsd` |
 | 显示 | `displayMode`、`displayModeManagement`、`displayModeConfig.Standard`、`displayModeConfig.Gaming`、`displayModeConfig.Video`、`displayModeConfig.Reading`、`displayModeConfig.Custom` |
@@ -270,8 +285,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 不回放：`benchmarkMode` 是瞬时状态；电池模式与存档上限由厂商服务按注册表重放；`vendorConsole` 与 `displayModeRecover` 刻意不在集合内。
 - 稳定窗口：连接成功、订阅完成且首轮刷新收到设备数据后开始计时；连续 30 秒无断连才回放；断连或重连重置。
 - 轮次：每个 Core 进程只执行一轮；回放开始前由控制台新确认的写会从本轮移除，并保存给下一次进程；旧控制台 `NucSoftwareStudio` 运行时暂停写入。
-- 顺序（前）：四档 `cpuPower` → 四档 `gpuPower` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
-- `cpuPower` 与 `gpuPower` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读两个 blob，墙要先就位。
+- 顺序（前）：四档 `cpuPower` → 四档 `gpuPower` → 六档 `fanCurve` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
+- `cpuPower`、`gpuPower` 与 `fanCurve` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读三个 blob，覆盖值要先就位。
 - 顺序（后）：`keyboardLedsEnabled` → `keyboardColor` → 键盘 AC/DC 亮度 → 键盘 AC/DC 空闲 → 光条 AC/DC 颜色 → 光条呼吸 → 光条 AC/DC 空闲。
 - 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲不受开关门控；光条五项排在键盘之后，`0|0|0` 即保持熄灭，无关闭态跳过。
 - 每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。
@@ -286,7 +301,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | 组 | 字段 |
 |---|---|
 | 连接 | `schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features` |
-| 性能 | `profile`、`profiles`、`benchmarkMode`、`benchmarkModeKnown`、`passiveCooling`、`passiveCoolingKnown`、`whisperMode`、`whisperFps`、`fanCurveDefaults`、`fanCurveDefaultsKnown` |
+| 性能 | `profile`、`profiles`、`benchmarkMode`、`benchmarkModeKnown`、`passiveCooling`、`passiveCoolingKnown`、`whisperMode`、`whisperFps`、`fanCurveDefaults`、`fanCurveDefaultsKnown`、`fanCurve`、`fanCurveKnown`、`fanCurveBaseline`、`fanCurveBaselineKnown` |
 | 键锁/OSD | `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`、`keyOsd`、`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdAtUtc` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModes`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning`、`displayModeManagement`、`displayModeManagementKnown` |
 | 键盘 | `keyboardLedsEnabled`、`keyboardLedsEnabledKnown`、`keyboardColor`、`keyboardColorKnown`、`keyboardBrightnessAc`、`keyboardBrightnessDc`、`keyboardBrightnessKnown`、`keyboardIdleTimerAc`、`keyboardIdleTimerDc`、`keyboardIdleTimerKnown`、`keyboardEffect`、`keyboardEffectKnown` |
@@ -307,12 +322,14 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - `powerPluggedIn` 为 `ACLineStatus==1`；`powerKnown` 表示值不是 255；每次构建快照重读，不推进 `lastReadUtc`。
 - `fanCurveDefaults` 固定 12 表（3 档 × Cpu/Gpu × AC/DC），每项 `{ mode,type,ac,up,down,duty }`，三数组各 16 点；`duty` 是 EC 原始值 0–200，不是百分比；`255` 表示无温度阈值。
 - 曲线：`RestoreFanCurve` 在 1.0.3.11 是纯读，只组装 `Default_Curve_Table` 的 performance/standard/quiet；每进程一次，成功缓存全量输出，异常只置 `fanCurveDefaultsKnown=false`。
+- `fanCurve` 固定 6 项 `{ mode,type,custom,up,down,duty }`：blob 有该表 mask 时取 blob 行并 `custom=true`，否则取 `fanCurveBaseline` 行；`fanCurveKnown` 要求读到 6 张生效表与 6 张基线表，两者都缺 `Baseline` 时按本次 `fanCurveDefaults` 生成并持久化一次。
+- `fanCurveBaseline` 固定 6 项 `{ mode,type,up,down,duty }`，来自注册表 `Baseline`，不从 EC 读回；它既是安全下限的锚，也是「恢复默认」的基准。
 - 不可用：`GetFanCurve`/`SetFanTable` 解引用未赋值表，`UpdateFanCurveNotification` 零调用，Core 不消费。
 - `cpuPower` 固定四行 `{ mode,pl1,pl2 }`（Performance/Balanced/BatterySaver/Benchmark），取注册表 blob，缺失时铺实测原厂默认；`cpuPowerDefaults` 恒为 65/90、45/65、30/60、100/110。
 - `cpuPowerKnown` 不是「曾成功取得」标志：原厂默认始终已知，所以它恒 true，断连由 `connected` 表达。
 - `gpuPower` 固定四行 `{ mode,tgp,db }`，取 `GpuWalls` blob，缺失时铺实测原厂默认；`gpuPowerDefaults` 恒为 25/20、0/20、0/0、45/20，`gpuPowerKnown` 同样恒 true。0 表示该旋钮关闭。
 - blob 在 refresh 请求与每次 `cpuPower`/`gpuPower` 提交后重读；`status` 与 watch 帧只服务缓存快照，不触发重读——CLI 查墙要先 `refresh`。
-- 17 个 known 标志表示对应字段是否曾成功取得，初始 false；确认后读失败/断连不清除，字段保留上次有效值。
+- 22 个 known 标志表示对应字段是否曾成功取得，初始 false；确认后读失败/断连不清除，字段保留上次有效值。
 - 确认来源（一）：`benchmarkMode`/`auroraEnabled` 可由轮询或通知；`passiveCooling` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送未消费；键锁可由 refresh/回读/`KeyStateNotification`。
 - 确认来源（二）：`keyOsd` 只由注册表 `OSD\Enable` 确认；`displayMode` 由 refresh 回调；键盘/光条由 refresh/回读/对应通知；`fanCurveDefaults` 只由那一次 `RestoreFanCurve` 确认。`ApplySysMon` 只推进 `lastReadUtc` 与指标，不确认字段。
 - known 是有效性契约：缺键按 unknown，不得回退 false 或全局 `lastReadUtc`；新 UI + 旧 Core 缺键显示 `—` 是预期降级。
@@ -369,8 +386,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 边界
 
-- 写：31 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
-- 期望状态：版本 2 状态文件；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover` 不进入回放；旧控制台运行时暂停。
+- 写：32 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙与风扇曲线、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
+- 期望状态：版本 3 状态文件（加载接受 1/2/3）；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover` 不进入回放；旧控制台运行时暂停。
 - 安装器：安装前检测旧控制台，处理 NSS 两条启动链；服务注册与卸载见 `docs/installer.md`。
 - 服务：`NUCFixCore` 由安装器注册为 `LocalSystem`、自动启动、ImagePath 带引号；测试脚本可用 `sc.exe` 建临时实例。
 - 已知缺口：管道 ACL 仍允许 `BuiltinUsers`；Core 未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。

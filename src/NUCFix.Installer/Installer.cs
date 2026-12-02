@@ -198,6 +198,7 @@ namespace NUCFix.Installer
                 if (!RestoreVendorBinary(options, state, out restoreError))
                     throw new InvalidOperationException("restore failed: " + restoreError);
                 RemovePowerWallBlob();
+                RemoveFanCurveBlob();
 
                 DeleteInstallDirectory(state.InstallDir);
                 Shortcut.Delete(state.ShortcutPath);
@@ -439,6 +440,20 @@ namespace NUCFix.Installer
             catch (Exception ex) { InstallerLog.Write("power wall blob: " + ex.Message); }
         }
 
+        // Only the customised Curves value goes; Baseline stays so a later install still has
+        // the factory curve to validate against.
+        private static void RemoveFanCurveBlob()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NUCFix\FanCurve", true))
+                {
+                    if (key != null) key.DeleteValue("Curves", false);
+                }
+            }
+            catch (Exception ex) { InstallerLog.Write("fan curve blob: " + ex.Message); }
+        }
+
         private static void LogOutput(string prefix, string output)
         {
             if (string.IsNullOrEmpty(output)) return;
@@ -658,6 +673,7 @@ namespace NUCFix.Installer
                         if (!RestoreVendorBinary(options, state, out restoreError))
                             throw new InvalidOperationException("patcher restore failed: " + restoreError);
                         RemovePowerWallBlob();
+                        RemoveFanCurveBlob();
                     }
                 }
 

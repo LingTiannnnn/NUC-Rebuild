@@ -26,5 +26,12 @@
     "HelperType": "UniwillManager.NucFixGpuPowerWall",
     "RegistryKey": "HKEY_LOCAL_MACHINE\\SOFTWARE\\NUCFix\\PowerWall",
     "RegistryValue": "GpuWalls"
+  },
+  "FanCurve": {
+    "TableType": "UniwillManager.UWFanCurveTable",
+    "ExpectedSites": 3,
+    "HelperType": "UniwillManager.NucFixFanCurve",
+    "RegistryKey": "HKEY_LOCAL_MACHINE\\SOFTWARE\\NUCFix\\FanCurve",
+    "RegistryValue": "Curves"
   }
 }

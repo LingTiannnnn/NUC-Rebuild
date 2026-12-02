@@ -150,7 +150,11 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - 曲线读写在厂商实现中不可达：AC/DC 曲线表后备字段只在自身 getter/setter 出现，两个 setter 零调用，`.ctor` 只初始化 `Default_Curve_Table`；`GetRamFanTable`/`SetRamFanTable` 取恒 null 表后不判空，必然 NullReferenceException。12 组探针在健康通道上全部 `FaultException Code=Receiver`，`ContractDump` 证明线形一致，是厂商缺陷。
 - `RestoreFanCurve` 在 1.0.3.11 是纯读：只组装 `Default_Curve_Table` 的 performance/standard/quiet 三张表，方法内无 `PerfMode`/`ACPICtrl` 调用；12 组实测成功、每表 16 行、首次 31 ms，其余 0 ms；只读性依赖厂商版本。默认表由 `UWManager.Init` 经 EC 握手从 0xF00–0xF50 六个 16 字节块灌入。
 - 默认表：`Duty` 是 EC 原始值不是百分比，本机 0–200；温度 55–89 °C，`255` 是无阈值哨兵；有效点之后是填充。`metrics.Fan.fields` 是 `CpuFanSpeed`/`GpuFanSpeed` + `CpuFanDuty`/`GpuFanDuty`；p3 用连续 `CpuFanSpeed` 断言（1207 → 1207）。`UpdateFanCurveNotification` 无调用点，回调不能作回读源。
-- 注入点不在 `.ctor`：正确位置是 `LoadDefaultFanCurveTable` 末尾 `ret` 之前，那里四张表已由 `PerfMode::LoadFanModeDefaultTable` 填好；AC/DC 必须用独立表对象或深拷贝。现有生成器只改 catch handler，需要新增「指定偏移插入指令」能力。接管面只有三档风扇模式（经 `profileConfig`）与默认曲线只读；曲线编辑不接管。
+- 真机 12 组默认表（`staging/p56-fan-defaults.txt`）：AC/DC 逐字节相同（`RestoreFanCurve` 的 AC 参数只回填标签，数据同源）；有阈值的行数 m1 Cpu 8、m1 Gpu 9、m2 Cpu 7、m2 Gpu 7、m3 Cpu 5、m3 Gpu 6；升温阈值非严格递增（如 m1 Gpu 60/60/60），部分行 `down > up`（如 m1 Gpu 第 6 行 71 > 70）；首个 `up=255` 行可能仍带有效 `down`（m1 Cpu 第 8 行 down=89 duty=180）。所以安全规则不能按「严格递增」写，只能按「不低于原厂的攻击性」写。
+- 注入点：`UWPerformance::_ZwxbWGvwcWMNvm7DUVlcP0RLo8l` 内三处 `ldfld UWFanCurveTable::{performance|standard|quiet}_table`，下一指令都是 `callvirt PerfMode::SetEcRamFanModeAsync`，正好 3 点；Whisper 点（`whisper_table`，另一方法）字段名不同，天然不命中。`SetRamFanTable`/`RestoreRamFanDefaultTable` 里同名字段的 `ldfld` 后接 `stloc`，也不会误命中。
+- 写入链：`SetEcRamFanModeAsync` 是异步推送（表存字段后 `Task.Run` 落 EC）；EC 行地址 CPU 3840/3856/3872、GPU 3888/3904/3920，每行一次 1990 读改写；银行选择 3933/3934/3935 只出现在 `LoadFanModeDefaultTable`（读默认表前写 3933=253、3934=201、3935=模式序号），推送本身不写银行。实测切档后 EC 窗口 0xF00–0xF4F 逐字节等于推送表，`0xF5D–0xF5F` 随模式变化（模式 1=C8、模式 2=82）。
+- 物理生效实测（`staging/FanEcProbe.cs` 只读直读 EC）：静置时 EC 不随表变化（任何表下的 duty 都恒约 20、rpm 约 1150）；CPU 持续负载下风扇模式决定转速——原厂模式 1 duty 55 / rpm 3157，模式 2 duty 65 / rpm 3724；强制表（全部有效行 up=40、duty=200）在同一负载下 duty 峰值 90 / rpm 4749，随后随温度回落。EC 不逐值执行表里的 duty（表值 200 实测峰 90），转速是 EC 内部闭环的输出；表内容只作控制输入。`metrics.Cpu.fields.Temperature` 空闲时常为空、负载下才出现，物理判据用 `metrics.Fan.fields`。
+- 接管面：三档风扇模式（经 `profileConfig` 切档时推送）与默认曲线只读；曲线编辑经补丁 helper 在三个推送点接管（`UniwillManager.NucFixFanCurve::Resolve`），Whisper 表不接管。自定义行推送后重启厂商服务，新 Init 读回的仍是原厂行——重启会重置 EC 窗口，自定义表只活在本次服务生命周期内；实现因此在首次读到默认表时把 288 字节原厂基线持久化到注册表 `Baseline`，安全下限与「恢复默认」都以它为锚，而不依赖 EC 读回。
 
 ## 小键盘
 

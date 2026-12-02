@@ -79,6 +79,12 @@ namespace NUCFix.Core
         private readonly List<Dictionary<string, object>> _displayModes = new List<Dictionary<string, object>>();
         private readonly List<Dictionary<string, object>> _fanCurveDefaults = new List<Dictionary<string, object>>();
         private bool _fanCurveDefaultsKnown;
+        private readonly List<Dictionary<string, object>> _fanCurves = new List<Dictionary<string, object>>();
+        private bool _fanCurveKnown;
+        private readonly List<Dictionary<string, object>> _fanCurveBaseline = new List<Dictionary<string, object>>();
+        private readonly List<FanCurveTable> _fanCurveBaselineTables = new List<FanCurveTable>();
+        private bool _fanCurveBaselineKnown;
+        private byte[] _fanCurveBlob;
         private readonly List<Dictionary<string, object>> _powerWalls = new List<Dictionary<string, object>>();
         private bool _powerWallsKnown;
         private readonly List<Dictionary<string, object>> _gpuPowerWalls = new List<Dictionary<string, object>>();
@@ -590,6 +596,100 @@ namespace NUCFix.Core
             }
         }
 
+        // The factory baseline is the reference for the safety floors; the effective tables are
+        // the masked custom rows when present and the baseline rows otherwise. Neither is device
+        // data, so lastReadUtc is deliberately untouched.
+        public void SetFanCurveBaseline(byte[] baseline)
+        {
+            lock (_gate)
+            {
+                _fanCurveBaseline.Clear();
+                _fanCurveBaselineTables.Clear();
+                List<FanCurveTable> tables;
+                _fanCurveBaselineKnown = FanCurveState.TryParseBaseline(baseline, out tables);
+                if (_fanCurveBaselineKnown)
+                {
+                    foreach (FanCurveTable table in tables)
+                    {
+                        _fanCurveBaselineTables.Add(table);
+                        _fanCurveBaseline.Add(FanCurveRowMap(table, false));
+                    }
+                }
+                RebuildFanCurvesLocked();
+            }
+        }
+
+        public void SetFanCurves(byte[] blob)
+        {
+            lock (_gate)
+            {
+                _fanCurveBlob = blob;
+                RebuildFanCurvesLocked();
+            }
+        }
+
+        private void RebuildFanCurvesLocked()
+        {
+            _fanCurves.Clear();
+            _fanCurveKnown = _fanCurveBaselineKnown;
+            if (!_fanCurveBaselineKnown) return;
+
+            for (int mode = 1; mode <= FanCurveState.ModeNames.Length; mode++)
+            {
+                for (int t = 0; t < 2; t++)
+                {
+                    bool cpu = t == 0;
+                    FanCurveTable table = null;
+                    bool custom = _fanCurveBlob != null
+                        && FanCurveState.TryReadTable(_fanCurveBlob, mode, cpu, out table);
+                    if (!custom)
+                    {
+                        table = FindBaselineTableLocked(mode, cpu);
+                        if (table == null) { _fanCurveKnown = false; return; }
+                    }
+                    _fanCurves.Add(FanCurveRowMap(table, custom));
+                }
+            }
+        }
+
+        private FanCurveTable FindBaselineTableLocked(int mode, bool cpu)
+        {
+            foreach (FanCurveTable table in _fanCurveBaselineTables)
+            {
+                if (table.Mode == mode && table.Cpu == cpu) return table;
+            }
+            return null;
+        }
+
+        public FanCurveTable GetFanCurveBaseline(int mode, bool cpu)
+        {
+            lock (_gate)
+            {
+                FanCurveTable table = FindBaselineTableLocked(mode, cpu);
+                return table == null ? null : table.Copy();
+            }
+        }
+
+        private static Dictionary<string, object> FanCurveRowMap(FanCurveTable table, bool custom)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["mode"] = table.Mode;
+            map["type"] = FanCurveState.TypeName(table.Cpu);
+            map["custom"] = custom;
+            map["up"] = table.Up;
+            map["down"] = table.Down;
+            map["duty"] = table.Duty;
+            return map;
+        }
+
+        private static List<Dictionary<string, object>> CopyFanCurves(List<Dictionary<string, object>> source)
+        {
+            List<Dictionary<string, object>> copy = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> entry in source)
+                copy.Add(new Dictionary<string, object>(entry));
+            return copy;
+        }
+
         // The wall blob is registry state, not device data, so it deliberately does not touch
         // lastReadUtc. A missing or short blob stays unknown rather than falling back to factory.
         public void SetPowerWalls(byte[] blob)
@@ -914,6 +1014,10 @@ namespace NUCFix.Core
                 snap["lightbarLastColorDc"] = _lightbarLastColorDc;
                 snap["fanCurveDefaults"] = CopyFanCurveDefaults(_fanCurveDefaults);
                 snap["fanCurveDefaultsKnown"] = _fanCurveDefaultsKnown;
+                snap["fanCurve"] = CopyFanCurves(_fanCurves);
+                snap["fanCurveKnown"] = _fanCurveKnown;
+                snap["fanCurveBaseline"] = CopyFanCurves(_fanCurveBaseline);
+                snap["fanCurveBaselineKnown"] = _fanCurveBaselineKnown;
                 snap["cpuPower"] = CopyPowerWalls(_powerWalls);
                 snap["cpuPowerKnown"] = _powerWallsKnown;
                 snap["cpuPowerDefaults"] = PowerWallDefaults();
