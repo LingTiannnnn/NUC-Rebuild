@@ -33,9 +33,27 @@ namespace NUCFix.Ui
             public int Mode;
             public string Type = "";
             public bool Ac;
+            public bool Custom;
             public int[] Up = new int[0];
             public int[] Down = new int[0];
             public int[] Duty = new int[0];
+        }
+
+        private sealed class CurveEdit
+        {
+            public int Mode;
+            public string Type = "";
+            public int[] Up = new int[16];
+            public int[] Down = new int[16];
+            public int[] Duty = new int[16];
+            public int[] LiveUp = new int[16];
+            public int[] LiveDown = new int[16];
+            public int[] LiveDuty = new int[16];
+            public int[] BaseUp = new int[16];
+            public int[] BaseDown = new int[16];
+            public int[] BaseDuty = new int[16];
+            public int ValidRows;
+            public bool Changed;
         }
 
         private TextBlock _title;
@@ -49,20 +67,35 @@ namespace NUCFix.Ui
 
         private readonly List<FanRow> _rows = new List<FanRow>();
         private List<CurveTable> _curves = new List<CurveTable>();
-        private bool _curveKnown;
+        private bool _curveDefaultsKnown;
+        private List<CurveTable> _effective = new List<CurveTable>();
+        private List<CurveTable> _baseline = new List<CurveTable>();
+        private bool _fanCurveKnown;
+        private List<CurveEdit> _edits = new List<CurveEdit>();
         private int _curveMode = 1;
         private string _curveType = "Cpu";
-        private bool _curveAc = true;
+        private int _selectedCurveRow = -1;
         private WrapPanel _curveModeOptions;
         private WrapPanel _curveTypeOptions;
-        private WrapPanel _curveSideOptions;
         private TextBlock _curveNote;
+        private FanCurveChart _chart;
         private Grid _curveGrid;
-        private string _curveRenderKey = "";
+        private TextBlock _curvePointLabel;
+        private TextBlock _curveUpValue;
+        private TextBlock _curveDownValue;
+        private TextBlock _curveDutyValue;
+        private Button _curveUpInc;
+        private Button _curveUpDec;
+        private Button _curveDownInc;
+        private Button _curveDownDec;
+        private Button _curveDutyInc;
+        private Button _curveDutyDec;
+        private Button _curveRestore;
 
         private Dictionary<string, object> _snapshot;
         private bool _connected;
         private bool _benchmarkOn;
+        private bool _whisperOn;
         private bool _profilesAvailable;
         private bool _applying;
         private string _progressText = "";
@@ -82,12 +115,29 @@ namespace NUCFix.Ui
         public string StatusText { get { return _status.Text; } }
         public string PowerText { get { return _powerText.Text; } }
         public string RpmText { get { return _rpmText.Text; } }
-        public bool CurveKnown { get { return _curveKnown; } }
+        public bool CurveKnown { get { return _curveDefaultsKnown; } }
+        public bool FanCurveKnown { get { return _fanCurveKnown; } }
+        public bool CurveLocked { get { return _whisperOn || _benchmarkOn || !_connected || !_fanCurveKnown || !_curveDefaultsKnown; } }
         public int CurveTableCount { get { return _curves.Count; } }
         public int CurveMode { get { return _curveMode; } }
         public string CurveType { get { return _curveType; } }
-        public string CurveSide { get { return _curveAc ? "AC" : "DC"; } }
         public string CurveNote { get { return _curveNote.Text; } }
+        public int SelectedCurveRow { get { return _selectedCurveRow; } }
+        public int CurveStagedCount { get { int count = 0; foreach (CurveEdit edit in _edits) if (edit.Changed) count++; return count; } }
+        public bool CurveCustom
+        {
+            get
+            {
+                CurveEdit edit = CurrentEdit();
+                if (edit == null) return false;
+                for (int i = 0; i < _effective.Count; i++)
+                {
+                    CurveTable table = _effective[i];
+                    if (table.Mode == edit.Mode && table.Type == edit.Type) return table.Custom;
+                }
+                return false;
+            }
+        }
         public int StagedCount { get { return PendingChanges().Count; } }
 
         public string RowLabel(int index)
@@ -115,29 +165,39 @@ namespace NUCFix.Ui
         {
             get
             {
-                CurveTable table = FindCurve(_curveMode, _curveType, _curveAc);
-                return table == null ? 0 : table.Up.Length;
+                CurveEdit edit = CurrentEdit();
+                return edit == null ? 0 : LastVisibleRow(edit);
             }
         }
 
         public string CurveRowText(int index)
         {
-            CurveTable table = FindCurve(_curveMode, _curveType, _curveAc);
-            if (table == null || index < 0 || index >= table.Up.Length) return "";
-            return Threshold(table.Up[index]) + " / " + Threshold(table.Down[index]) + " / "
-                + table.Duty[index].ToString(CultureInfo.InvariantCulture);
+            CurveEdit edit = CurrentEdit();
+            if (edit == null || index < 0 || index >= 16) return "";
+            return Threshold(edit.Up[index]) + " / " + Threshold(edit.Down[index]) + " / "
+                + UiState.DutyPercentText(edit.Duty[index]);
         }
 
-        public void Show(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn)
+        public string CurveFieldText(string field)
+        {
+            CurveEdit edit = CurrentEdit();
+            if (edit == null || _selectedCurveRow < 0 || _selectedCurveRow >= 16) return "";
+            if (field == "up") return Threshold(edit.Up[_selectedCurveRow]);
+            if (field == "down") return Threshold(edit.Down[_selectedCurveRow]);
+            return UiState.DutyPercentText(edit.Duty[_selectedCurveRow]);
+        }
+
+        public void Show(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn, bool whisperOn)
         {
             _snapshot = snapshot;
             _connected = connected;
             _benchmarkOn = benchmarkOn;
+            _whisperOn = whisperOn;
             _applying = false;
             _progressText = "";
             _title.Text = "风扇";
             BuildRows();
-            RefreshCurves();
+            RefreshCurves(true);
             UpdateStatus();
             _status.Text = "调整后点击应用更改";
             if (_scroll != null)
@@ -147,12 +207,13 @@ namespace NUCFix.Ui
             }
         }
 
-        public void Update(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn)
+        public void Update(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn, bool whisperOn)
         {
             _snapshot = snapshot;
             _connected = connected;
-            if (benchmarkOn && !_benchmarkOn) ClearStaged();
+            if ((benchmarkOn && !_benchmarkOn) || (whisperOn && !_whisperOn)) ClearStaged();
             _benchmarkOn = benchmarkOn;
+            _whisperOn = whisperOn;
 
             List<FanRow> parsed = ParseProfiles(snapshot);
             _profilesAvailable = parsed.Count > 0;
@@ -184,7 +245,7 @@ namespace NUCFix.Ui
                 }
                 RenderRows();
             }
-            RefreshCurves();
+            RefreshCurves(false);
             UpdateStatus();
         }
 
@@ -208,6 +269,7 @@ namespace NUCFix.Ui
         {
             if (value < 1 || value > 3) return false;
             _curveMode = value;
+            _selectedCurveRow = FirstValidRow(CurrentEdit());
             RenderCurve();
             return true;
         }
@@ -216,20 +278,69 @@ namespace NUCFix.Ui
         {
             if (value != "Cpu" && value != "Gpu") return false;
             _curveType = value;
+            _selectedCurveRow = FirstValidRow(CurrentEdit());
             RenderCurve();
             return true;
         }
 
-        public bool SelectCurveSide(bool ac)
+        public bool SelectCurveRow(int row)
         {
-            _curveAc = ac;
+            CurveEdit edit = CurrentEdit();
+            if (edit == null || row < 1 || row >= edit.ValidRows) return false;
+            _selectedCurveRow = row;
             RenderCurve();
+            return true;
+        }
+
+        // field: "up" | "down" | "duty"; every write re-clamps against the neighbours and the
+        // factory baseline before it is staged.
+        public bool NudgeCurve(string field, int delta)
+        {
+            CurveEdit edit = CurrentEdit();
+            int row = _selectedCurveRow;
+            if (CurveLocked || _applying || edit == null || row < 0 || row >= edit.ValidRows) return false;
+            if (field == "up") ApplyPoint(edit, row, false, edit.Up[row] + delta, edit.Duty[row]);
+            else if (field == "down") ApplyPoint(edit, row, true, edit.Down[row] + delta, edit.Duty[row]);
+            else if (field == "duty") ApplyPoint(edit, row, false, edit.Up[row], edit.Duty[row] + delta);
+            else return false;
+            RenderCurve();
+            UpdateStatus();
+            return true;
+        }
+
+        public bool DragCurve(int row, bool downHandle, int temp, int duty)
+        {
+            CurveEdit edit = CurrentEdit();
+            if (CurveLocked || _applying || edit == null || row < 0 || row >= edit.ValidRows) return false;
+            ApplyPoint(edit, row, downHandle, temp, duty);
+            _selectedCurveRow = row;
+            RenderCurve();
+            UpdateStatus();
+            return true;
+        }
+
+        public bool RestoreCurveTable()
+        {
+            CurveEdit edit = CurrentEdit();
+            if (CurveLocked || _applying || edit == null) return false;
+            Array.Copy(edit.BaseUp, edit.Up, 16);
+            Array.Copy(edit.BaseDown, edit.Down, 16);
+            Array.Copy(edit.BaseDuty, edit.Duty, 16);
+            MarkCurveChanged(edit);
+            RenderCurve();
+            UpdateStatus();
             return true;
         }
 
         public List<KeyValuePair<string, string>> PendingChanges()
         {
             List<KeyValuePair<string, string>> changes = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i < _edits.Count; i++)
+            {
+                CurveEdit edit = _edits[i];
+                if (!edit.Changed) continue;
+                changes.Add(new KeyValuePair<string, string>("fanCurve", FormatCurve(edit)));
+            }
             for (int i = 0; i < _rows.Count; i++)
             {
                 FanRow row = _rows[i];
@@ -404,7 +515,7 @@ namespace NUCFix.Ui
             }
             _body.Children.Add(_rowsPanel);
 
-            _body.Children.Add(SectionTitle("厂商默认曲线（只读）"));
+            _body.Children.Add(SectionTitle("曲线编辑"));
             BuildCurveSection();
             RenderRows();
             UpdateInfo();
@@ -506,21 +617,118 @@ namespace NUCFix.Ui
             selectors.Margin = new Thickness(0, 0, 0, 8);
             selectors.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             selectors.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            selectors.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _curveModeOptions = AddSelector(selectors, 0, "风扇模式");
-            _curveTypeOptions = AddSelector(selectors, 1, "风扇");
-            _curveSideOptions = AddSelector(selectors, 2, "电源侧");
+            _curveModeOptions = AddSelector(selectors, 0, "目标档位");
+            _curveTypeOptions = AddSelector(selectors, 1, "目标风扇");
             _body.Children.Add(selectors);
 
             _body.Children.Add(_curveNote);
 
+            Grid pair = new Grid();
+            pair.Margin = new Thickness(0, 0, 0, 10);
+            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _chart = new FanCurveChart();
+            _chart.Height = 240;
+            _chart.Margin = new Thickness(0, 0, 16, 0);
+            _chart.PointSelected += delegate(int row) { _selectedCurveRow = row; RenderCurve(); };
+            _chart.PointDragged += delegate(int row, bool down, int temp, int duty) { DragCurve(row, down, temp, duty); };
+            Grid.SetColumn(_chart, 0);
+            pair.Children.Add(_chart);
+
             _curveGrid = new Grid();
+            _curveGrid.VerticalAlignment = VerticalAlignment.Top;
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _body.Children.Add(_curveGrid);
-            _curveRenderKey = "";
+            Grid.SetColumn(_curveGrid, 1);
+            pair.Children.Add(_curveGrid);
+
+            _body.Children.Add(pair);
+            _body.Children.Add(BuildCurveEditor());
+        }
+
+        private Grid BuildCurveEditor()
+        {
+            Grid grid = new Grid();
+            grid.Margin = new Thickness(0, 0, 0, 2);
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _curvePointLabel = new TextBlock();
+            _curvePointLabel.FontSize = 11;
+            _curvePointLabel.Foreground = Theme.Muted;
+            _curvePointLabel.VerticalAlignment = VerticalAlignment.Center;
+            _curvePointLabel.Text = "—";
+            AutomationProperties.SetAutomationId(_curvePointLabel, "Fan.Curve.Point");
+            Grid.SetColumn(_curvePointLabel, 0);
+            grid.Children.Add(_curvePointLabel);
+
+            _curveUpDec = AddCurveStepper(grid, 1, "升温阈值", "Fan.Curve.Up", "up", out _curveUpValue);
+            _curveDownDec = AddCurveStepper(grid, 2, "降温阈值", "Fan.Curve.Down", "down", out _curveDownValue);
+            _curveDutyDec = AddCurveStepper(grid, 3, "风扇转速", "Fan.Curve.Duty", "duty", out _curveDutyValue);
+
+            _curveRestore = Theme.OutlinedButton("恢复该表默认", delegate { RestoreCurveTable(); });
+            _curveRestore.MinWidth = 110;
+            _curveRestore.MinHeight = 28;
+            _curveRestore.Padding = new Thickness(10, 2, 10, 2);
+            AutomationProperties.SetAutomationId(_curveRestore, "Fan.Curve.Restore");
+            Grid.SetColumn(_curveRestore, 4);
+            grid.Children.Add(_curveRestore);
+            return grid;
+        }
+
+        private Button AddCurveStepper(Grid grid, int column, string title, string idPrefix, string field,
+            out TextBlock value)
+        {
+            StackPanel panel = new StackPanel();
+            panel.Margin = new Thickness(0, 0, 12, 0);
+            TextBlock label = new TextBlock();
+            label.Text = title;
+            label.FontSize = 10;
+            label.Foreground = Theme.Muted;
+            label.Margin = new Thickness(0, 0, 0, 3);
+            panel.Children.Add(label);
+
+            WrapPanel row = new WrapPanel();
+            panel.Children.Add(row);
+
+            string captured = field;
+            Button dec = Theme.BarButton("−", delegate { NudgeCurve(captured, -1); });
+            dec.MinWidth = 26;
+            dec.MinHeight = 26;
+            dec.Padding = new Thickness(0);
+            AutomationProperties.SetAutomationId(dec, idPrefix + ".Dec");
+            row.Children.Add(dec);
+
+            value = new TextBlock();
+            value.FontSize = 11;
+            value.FontFamily = Theme.MonoFont;
+            value.Foreground = Theme.Ink;
+            value.MinWidth = 36;
+            value.TextAlignment = TextAlignment.Center;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            value.Text = "—";
+            AutomationProperties.SetAutomationId(value, idPrefix + ".Value");
+            row.Children.Add(value);
+
+            Button inc = Theme.BarButton("+", delegate { NudgeCurve(captured, 1); });
+            inc.MinWidth = 26;
+            inc.MinHeight = 26;
+            inc.Padding = new Thickness(0);
+            AutomationProperties.SetAutomationId(inc, idPrefix + ".Inc");
+            row.Children.Add(inc);
+
+            Grid.SetColumn(panel, column);
+            grid.Children.Add(panel);
+            if (column == 1) _curveUpInc = inc;
+            else if (column == 2) _curveDownInc = inc;
+            else _curveDutyInc = inc;
+            return dec;
         }
 
         private static WrapPanel AddSelector(Grid grid, int column, string label)
@@ -582,20 +790,81 @@ namespace NUCFix.Ui
             }
         }
 
-        private void RefreshCurves()
+        private void RefreshCurves(bool resetStaged)
         {
             _curves = ParseCurves(_snapshot);
-            _curveKnown = _snapshot != null && UiState.GetBool(_snapshot, "fanCurveDefaultsKnown") && _curves.Count > 0;
+            _curveDefaultsKnown = _snapshot != null && UiState.GetBool(_snapshot, "fanCurveDefaultsKnown")
+                && _curves.Count > 0;
+            _effective = ParseCurveList(_snapshot, "fanCurve");
+            _baseline = ParseCurveList(_snapshot, "fanCurveBaseline");
+            _fanCurveKnown = _snapshot != null && UiState.GetBool(_snapshot, "fanCurveKnown")
+                && _effective.Count == 6 && _baseline.Count == 6;
+            RebuildEdits(resetStaged || !_fanCurveKnown);
+            CurveEdit current = CurrentEdit();
+            if (current == null || _selectedCurveRow < 1 || _selectedCurveRow >= current.ValidRows)
+                _selectedCurveRow = FirstValidRow(current);
             RenderCurve();
+        }
+
+        private void RebuildEdits(bool reset)
+        {
+            List<CurveEdit> rebuilt = new List<CurveEdit>();
+            for (int mode = 1; mode <= 3; mode++)
+            {
+                for (int t = 0; t < 2; t++)
+                {
+                    string type = t == 0 ? "Cpu" : "Gpu";
+                    CurveTable live = FindTable(_effective, mode, type);
+                    CurveTable baseTable = FindTable(_baseline, mode, type);
+                    CurveEdit edit = reset ? null : FindEdit(mode, type);
+                    if (edit == null)
+                    {
+                        edit = new CurveEdit();
+                        edit.Mode = mode;
+                        edit.Type = type;
+                    }
+                    edit.BaseUp = new int[16];
+                    edit.BaseDown = new int[16];
+                    edit.BaseDuty = new int[16];
+                    edit.LiveUp = new int[16];
+                    edit.LiveDown = new int[16];
+                    edit.LiveDuty = new int[16];
+                    if (live != null)
+                    {
+                        CopyRows(live.Up, edit.LiveUp);
+                        CopyRows(live.Down, edit.LiveDown);
+                        CopyRows(live.Duty, edit.LiveDuty);
+                    }
+                    if (baseTable != null)
+                    {
+                        CopyRows(baseTable.Up, edit.BaseUp);
+                        CopyRows(baseTable.Down, edit.BaseDown);
+                        CopyRows(baseTable.Duty, edit.BaseDuty);
+                        int valid = 0;
+                        while (valid < 16 && baseTable.Up[valid] != 255) valid++;
+                        edit.ValidRows = valid;
+                    }
+                    else
+                    {
+                        edit.ValidRows = 0;
+                    }
+
+                    if (reset || !edit.Changed)
+                    {
+                        Array.Copy(edit.LiveUp, edit.Up, 16);
+                        Array.Copy(edit.LiveDown, edit.Down, 16);
+                        Array.Copy(edit.LiveDuty, edit.Duty, 16);
+                        edit.Changed = false;
+                    }
+                    rebuilt.Add(edit);
+                }
+            }
+            _edits = rebuilt;
         }
 
         private void RenderCurve()
         {
-            if (_curveModeOptions == null) return;
-            string key = (_curveKnown ? "1" : "0") + "|" + _curveMode.ToString(CultureInfo.InvariantCulture)
-                + "|" + _curveType + "|" + (_curveAc ? "AC" : "DC") + "|" + _curves.Count.ToString(CultureInfo.InvariantCulture);
-            if (key == _curveRenderKey) return;
-            _curveRenderKey = key;
+            if (_curveModeOptions == null || _chart == null) return;
 
             RenderSelector(_curveModeOptions, new string[] { "1", "2", "3" },
                 _curveMode.ToString(CultureInfo.InvariantCulture), "Fan.Curve.Mode.",
@@ -604,36 +873,252 @@ namespace NUCFix.Ui
             RenderSelector(_curveTypeOptions, new string[] { "Cpu", "Gpu" }, _curveType, "Fan.Curve.Type.",
                 delegate(string value) { SelectCurveType(value); },
                 delegate(string value) { return value == "Cpu" ? "CPU" : "GPU"; });
-            RenderSelector(_curveSideOptions, new string[] { "AC", "DC" }, _curveAc ? "AC" : "DC", "Fan.Curve.Side.",
-                delegate(string value) { SelectCurveSide(value == "AC"); },
-                delegate(string value) { return value == "AC" ? "外接电源" : "电池"; });
 
-            CurveTable table = FindCurve(_curveMode, _curveType, _curveAc);
-            _curveGrid.Children.Clear();
-            _curveGrid.RowDefinitions.Clear();
-
-            if (!_curveKnown)
+            CurveEdit edit = CurrentEdit();
+            if (!_curveDefaultsKnown)
             {
                 _curveNote.Text = "厂商默认曲线不可用。";
+                SetCurveUnavailable();
                 return;
             }
-            if (table == null)
+            if (!_fanCurveKnown || edit == null)
             {
-                _curveNote.Text = "该组合没有默认曲线数据。";
+                _curveNote.Text = "自定义曲线状态不可用。";
+                SetCurveUnavailable();
                 return;
             }
 
-            _curveNote.Text = "曲线编辑受厂商接口限制未接管。Duty 是 EC 原始值，不是百分比；255 表示无温度阈值。";
+            _curveNote.Text = CurveLocked
+                ? (_whisperOn ? "Whisper 已开启，风扇曲线由厂商接管。"
+                    : _benchmarkOn ? "狂暴模式已开启，无法调整风扇曲线。"
+                    : "控制服务未连接。")
+                : "拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。"
+                    + "AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。";
+
+            _chart.SetEnabled(!CurveLocked && !_applying);
+            _chart.SetCurve(edit.Up, edit.Down, edit.Duty,
+                edit.BaseUp, edit.BaseDown, edit.BaseDuty, edit.ValidRows, 1, _selectedCurveRow);
+            RenderCurveTable(edit);
+            RenderCurveEditors(edit);
+        }
+
+        private void SetCurveUnavailable()
+        {
+            _chart.SetEnabled(false);
+            _chart.SetCurve(new int[16], new int[16], new int[16],
+                new int[16], new int[16], new int[16], 0, 0, -1);
+            _curveGrid.Children.Clear();
+            _curveGrid.RowDefinitions.Clear();
+            _curvePointLabel.Text = "—";
+            _curveUpValue.Text = "—";
+            _curveDownValue.Text = "—";
+            _curveDutyValue.Text = "—";
+            SetCurveButtonsEnabled(false, false);
+        }
+
+        private void SetCurveButtonsEnabled(bool pointEnabled, bool restoreEnabled)
+        {
+            _curveUpInc.IsEnabled = pointEnabled;
+            _curveUpDec.IsEnabled = pointEnabled;
+            _curveDownInc.IsEnabled = pointEnabled;
+            _curveDownDec.IsEnabled = pointEnabled;
+            _curveDutyInc.IsEnabled = pointEnabled;
+            _curveDutyDec.IsEnabled = pointEnabled;
+            _curveRestore.IsEnabled = restoreEnabled;
+        }
+
+        private void RenderCurveTable(CurveEdit edit)
+        {
+            _curveGrid.Children.Clear();
+            _curveGrid.RowDefinitions.Clear();
             AddCurveHeader();
-            for (int i = 0; i < table.Up.Length; i++)
+            int last = LastVisibleRow(edit);
+            for (int i = 1; i <= last; i++)
             {
                 _curveGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                int row = i + 1;
-                AddCurveCell(row, 0, i.ToString(CultureInfo.InvariantCulture), Theme.Muted, "Fan.Curve.Row." + i.ToString(CultureInfo.InvariantCulture));
-                AddCurveCell(row, 1, Threshold(table.Up[i]), Theme.Ink, null);
-                AddCurveCell(row, 2, i < table.Down.Length ? Threshold(table.Down[i]) : "—", Theme.Ink, null);
-                AddCurveCell(row, 3, i < table.Duty.Length ? table.Duty[i].ToString(CultureInfo.InvariantCulture) : "—", Theme.Ink, null);
+                AddCurveRowLine(i);
+
+                int captured = i;
+                Button select = Theme.BarButton(i.ToString(CultureInfo.InvariantCulture),
+                    delegate { SelectCurveRow(captured); });
+                select.MinWidth = 34;
+                select.MinHeight = 22;
+                select.Padding = new Thickness(0);
+                select.FontSize = 11;
+                select.IsEnabled = i < edit.ValidRows && !CurveLocked;
+                if (i == _selectedCurveRow) select.Background = Theme.BarHover;
+                AutomationProperties.SetAutomationId(select, "Fan.Curve.Row." + i.ToString(CultureInfo.InvariantCulture));
+                Grid.SetRow(select, i);
+                Grid.SetColumn(select, 0);
+                _curveGrid.Children.Add(select);
+
+                AddCurveCell(i, 1, Threshold(edit.Up[i]), Theme.Ink, null);
+                AddCurveCell(i, 2, Threshold(edit.Down[i]), Theme.Ink, null);
+                AddCurveCell(i, 3, UiState.DutyPercentText(edit.Duty[i]), Theme.Ink, null);
             }
+        }
+
+        private void AddCurveRowLine(int row)
+        {
+            Border line = new Border();
+            line.BorderBrush = Theme.Line;
+            line.BorderThickness = new Thickness(0, 0, 0, 1);
+            Grid.SetRow(line, row);
+            Grid.SetColumnSpan(line, 4);
+            _curveGrid.Children.Add(line);
+        }
+
+        private void RenderCurveEditors(CurveEdit edit)
+        {
+            bool valid = _selectedCurveRow >= 0 && _selectedCurveRow < edit.ValidRows;
+            bool enabled = valid && !CurveLocked && !_applying;
+            _curvePointLabel.Text = valid
+                ? "第 " + _selectedCurveRow.ToString(CultureInfo.InvariantCulture) + " 点"
+                : "—";
+            _curveUpValue.Text = valid ? Threshold(edit.Up[_selectedCurveRow]) : "—";
+            _curveDownValue.Text = valid ? Threshold(edit.Down[_selectedCurveRow]) : "—";
+            _curveDutyValue.Text = valid
+                ? UiState.DutyPercentText(edit.Duty[_selectedCurveRow]) : "—";
+            SetCurveButtonsEnabled(enabled, !CurveLocked && !_applying);
+        }
+
+        private CurveEdit CurrentEdit()
+        {
+            return FindEdit(_curveMode, _curveType);
+        }
+
+        private CurveEdit FindEdit(int mode, string type)
+        {
+            for (int i = 0; i < _edits.Count; i++)
+            {
+                CurveEdit edit = _edits[i];
+                if (edit.Mode == mode && edit.Type == type) return edit;
+            }
+            return null;
+        }
+
+        private static CurveTable FindTable(List<CurveTable> tables, int mode, string type)
+        {
+            for (int i = 0; i < tables.Count; i++)
+            {
+                CurveTable table = tables[i];
+                if (table.Mode == mode && table.Type == type) return table;
+            }
+            return null;
+        }
+
+        // Row 0 is the vendor's zero-duty boundary row and stays hidden, so selection starts at 1.
+        private static int FirstValidRow(CurveEdit edit)
+        {
+            return edit != null && edit.ValidRows > 1 ? 1 : -1;
+        }
+
+        // Rows 1..lastVisible are the user-facing curve table; the trailing all-sentinel rows
+        // are padding that the vendor table requires but nothing on screen edits.
+        private static int LastVisibleRow(CurveEdit edit)
+        {
+            for (int i = 15; i >= 1; i--)
+            {
+                if (edit.Up[i] != 255 || edit.Down[i] != 255) return i;
+            }
+            return 0;
+        }
+
+        private void ApplyPoint(CurveEdit edit, int row, bool downHandle, int temp, int duty)
+        {
+            edit.Duty[row] = ClampDuty(edit, row, duty);
+            if (downHandle)
+            {
+                edit.Down[row] = ClampDown(edit, row, temp);
+            }
+            else
+            {
+                edit.Up[row] = ClampUp(edit, row, temp);
+                if (row == 1 && edit.Up[0] > edit.Up[1]) edit.Up[0] = edit.Up[1];
+            }
+            MarkCurveChanged(edit);
+        }
+
+        private static int ClampUp(CurveEdit edit, int row, int value)
+        {
+            int low = 40;
+            int high = edit.BaseUp[row];
+            // Row 0 is hidden, so the first visible point is not held back by it; ApplyPoint
+            // drags the boundary row along to keep the vendor table ordered for Core.
+            if (row > 1 && edit.BaseUp[row - 1] != 255 && edit.Up[row - 1] > low) low = edit.Up[row - 1];
+            for (int i = row + 1; i < edit.ValidRows; i++)
+            {
+                if (edit.Up[i] < high) { high = Math.Max(edit.Up[i], low); break; }
+            }
+            if (value < low) value = low;
+            if (value > high) value = high;
+            return value;
+        }
+
+        private static int ClampDown(CurveEdit edit, int row, int value)
+        {
+            int low = 0;
+            int high = edit.BaseDown[row];
+            if (row > 0 && edit.BaseDown[row - 1] != 255 && edit.Down[row - 1] > low) low = edit.Down[row - 1];
+            for (int i = row + 1; i < edit.ValidRows; i++)
+            {
+                if (edit.Down[i] < high) { high = Math.Max(edit.Down[i], low); break; }
+            }
+            if (value < low) value = low;
+            if (value > high) value = high;
+            return value;
+        }
+
+        // The screen-side curve rule: duty never drops below the previous point and never rises
+        // above the next one. The factory tables themselves contain equal neighbours, so equality
+        // is allowed; Core keeps its own floor rules and is not changed.
+        private static int ClampDuty(CurveEdit edit, int row, int value)
+        {
+            int floor = (edit.BaseDuty[row] * 4 + 4) / 5;
+            if (edit.BaseUp[row] != 255 && edit.BaseUp[row] >= 80) floor = edit.BaseDuty[row];
+            if (row > 0 && edit.Duty[row - 1] > floor) floor = edit.Duty[row - 1];
+            if (value < floor) value = floor;
+            if (row + 1 < 16 && value > edit.Duty[row + 1]) value = edit.Duty[row + 1];
+            if (value > FanCurveChart.MaxDuty) value = FanCurveChart.MaxDuty;
+            return value;
+        }
+
+        private static void MarkCurveChanged(CurveEdit edit)
+        {
+            bool changed = false;
+            for (int i = 0; i < 16 && !changed; i++)
+            {
+                changed = edit.Up[i] != edit.LiveUp[i]
+                    || edit.Down[i] != edit.LiveDown[i]
+                    || edit.Duty[i] != edit.LiveDuty[i];
+            }
+            edit.Changed = changed;
+        }
+
+        private static string FormatCurve(CurveEdit edit)
+        {
+            string[] rows = new string[16];
+            for (int i = 0; i < 16; i++)
+            {
+                rows[i] = edit.Up[i].ToString(CultureInfo.InvariantCulture) + "/"
+                    + edit.Down[i].ToString(CultureInfo.InvariantCulture) + "/"
+                    + edit.Duty[i].ToString(CultureInfo.InvariantCulture);
+            }
+            return ModeName(edit.Mode) + "|" + edit.Type + "|" + string.Join(";", rows);
+        }
+
+        private static string ModeName(int mode)
+        {
+            if (mode == 2) return "Standard";
+            if (mode == 3) return "Quiet";
+            return "Performance";
+        }
+
+        private static void CopyRows(int[] source, int[] target)
+        {
+            Array.Clear(target, 0, target.Length);
+            if (source == null) return;
+            Array.Copy(source, target, Math.Min(source.Length, target.Length));
         }
 
         private void AddCurveHeader()
@@ -642,7 +1127,8 @@ namespace NUCFix.Ui
             AddCurveCell(0, 0, "点", Theme.Muted, null);
             AddCurveCell(0, 1, "升温阈值 °C", Theme.Muted, null);
             AddCurveCell(0, 2, "降温阈值 °C", Theme.Muted, null);
-            AddCurveCell(0, 3, "Duty", Theme.Muted, null);
+            AddCurveCell(0, 3, "风扇转速", Theme.Muted, null);
+            AddCurveRowLine(0);
         }
 
         private void AddCurveCell(int row, int column, string text, SolidColorBrush brush, string automationId)
@@ -728,6 +1214,10 @@ namespace NUCFix.Ui
             {
                 _status.Text = "狂暴模式已开启，无法调整风扇模式";
             }
+            else if (_whisperOn)
+            {
+                _status.Text = "Whisper 已开启，无法调整风扇曲线";
+            }
             else if (pending > 0)
             {
                 _status.Text = "有 " + pending.ToString(CultureInfo.InvariantCulture) + " 项未应用";
@@ -763,6 +1253,16 @@ namespace NUCFix.Ui
                 row.Note.Text = "";
                 row.RenderKey = "";
             }
+            for (int i = 0; i < _edits.Count; i++)
+            {
+                CurveEdit edit = _edits[i];
+                Array.Copy(edit.LiveUp, edit.Up, 16);
+                Array.Copy(edit.LiveDown, edit.Down, 16);
+                Array.Copy(edit.LiveDuty, edit.Duty, 16);
+                edit.Changed = false;
+            }
+            RenderRows();
+            RenderCurve();
         }
 
         private void UpdateChanged(FanRow row)
@@ -790,17 +1290,6 @@ namespace NUCFix.Ui
             for (int i = 0; i < rows.Count; i++)
             {
                 if (rows[i].Index == index) return rows[i];
-            }
-            return null;
-        }
-
-        private CurveTable FindCurve(int mode, string type, bool ac)
-        {
-            if (!_curveKnown) return null;
-            for (int i = 0; i < _curves.Count; i++)
-            {
-                CurveTable table = _curves[i];
-                if (table.Mode == mode && table.Type == type && table.Ac == ac) return table;
             }
             return null;
         }
@@ -839,10 +1328,15 @@ namespace NUCFix.Ui
 
         private static List<CurveTable> ParseCurves(Dictionary<string, object> snapshot)
         {
+            return ParseCurveList(snapshot, "fanCurveDefaults");
+        }
+
+        private static List<CurveTable> ParseCurveList(Dictionary<string, object> snapshot, string key)
+        {
             List<CurveTable> tables = new List<CurveTable>();
             if (snapshot == null) return tables;
             object value;
-            if (!snapshot.TryGetValue("fanCurveDefaults", out value)) return tables;
+            if (!snapshot.TryGetValue(key, out value)) return tables;
             IList list = value as IList;
             if (list == null) return tables;
 
@@ -854,6 +1348,7 @@ namespace NUCFix.Ui
                 table.Mode = ReadInt(map, "mode");
                 table.Type = Convert.ToString(map.ContainsKey("type") ? map["type"] : "", CultureInfo.InvariantCulture);
                 table.Ac = ReadBool(map, "ac");
+                table.Custom = ReadBool(map, "custom");
                 table.Up = ReadIntArray(map, "up");
                 table.Down = ReadIntArray(map, "down");
                 table.Duty = ReadIntArray(map, "duty");

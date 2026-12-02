@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -32,6 +33,8 @@ namespace NUCFix.Ui
 
         public static readonly string[] DisplayModeNames = { "Standard", "Gaming", "Video", "Reading", "Custom" };
         public static readonly string[] PowerWallModes = { "Performance", "Balanced", "BatterySaver", "Benchmark" };
+        public static readonly string[] FanCurveModes = { "Performance", "Standard", "Quiet" };
+        public const int FanCurveRows = 16;
 
         public static readonly ControlSpec[] All = new ControlSpec[]
         {
@@ -131,6 +134,7 @@ namespace NUCFix.Ui
             if (item == "profileConfig") return IsValidProfileConfig(value) ? value : null;
             if (item == "cpuPower") return CanonicalCpuPower(value);
             if (item == "gpuPower") return CanonicalGpuPower(value);
+            if (item == "fanCurve") return CanonicalFanCurve(value);
             if (item == "displayModeConfig") return CanonicalDisplayConfig(value);
             if (item == "hotkeyEnabled")
             {
@@ -319,6 +323,37 @@ namespace NUCFix.Ui
             if (tgp < 0 || tgp > 45 || db < 0 || db > 20) return null;
             return parts[0] + "|" + tgp.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + "|" + db.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // Mirrors Core's FanCurveState.TryParse, structure only. Baseline floors and sentinel
+        // rules stay in Core; this just rejects malformed text early.
+        public static string CanonicalFanCurve(string value)
+        {
+            string[] parts = value.Split('|');
+            if (parts.Length != 3) return null;
+            if (Array.IndexOf(FanCurveModes, parts[0]) < 0) return null;
+            if (parts[1] != "Cpu" && parts[1] != "Gpu") return null;
+
+            string[] rows = parts[2].Split(';');
+            if (rows.Length != FanCurveRows) return null;
+
+            StringBuilder text = new StringBuilder(parts[0]);
+            text.Append('|').Append(parts[1]).Append('|');
+            for (int i = 0; i < FanCurveRows; i++)
+            {
+                string[] cells = rows[i].Split('/');
+                if (cells.Length != 3) return null;
+                int up, down, duty;
+                if (!int.TryParse(cells[0], out up) || !int.TryParse(cells[1], out down)
+                    || !int.TryParse(cells[2], out duty)) return null;
+                if (up < 0 || up > 255 || down < 0 || down > 255) return null;
+                if (duty < 0 || duty > 200) return null;
+                if (i > 0) text.Append(';');
+                text.Append(up.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('/')
+                    .Append(down.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('/')
+                    .Append(duty.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return text.ToString();
         }
 
         // Mirrors Core's TryParseDisplayModeConfig. Core stays the authority; this only rejects
@@ -941,7 +976,9 @@ namespace NUCFix.Ui
             {
                 // The wall row carries a four-line summary. Give the label and the button their own
                 // band so the button sits level with the label instead of drifting into the lines
-                // below, and let the summary run the full row width.
+                // below, and let the summary run the full row width. The row is the group's last
+                // one, so it drops the trailing spacing to keep the card bottom tight.
+                rowGrid.Margin = new Thickness(0, 0, 0, 0);
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -963,11 +1000,12 @@ namespace NUCFix.Ui
 
                 Grid.SetRow(row.Current, 1);
                 Grid.SetColumnSpan(row.Current, 2);
-                row.Current.Margin = new Thickness(0, 6, 0, 0);
+                row.Current.Margin = new Thickness(0, 0, 0, 0);
                 rowGrid.Children.Add(row.Current);
 
                 Grid.SetRow(row.Note, 2);
                 Grid.SetColumnSpan(row.Note, 2);
+                row.Note.Margin = new Thickness(0);
                 rowGrid.Children.Add(row.Note);
             }
             else

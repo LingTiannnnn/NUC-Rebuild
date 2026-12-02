@@ -364,7 +364,7 @@ namespace NUCFix.Ui
                 if (group.Key == "fan")
                 {
                     _fanPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
-                        BenchmarkOn());
+                        BenchmarkOn(), WhisperOn());
                     NavigateTo("fan");
                     return;
                 }
@@ -642,7 +642,7 @@ namespace NUCFix.Ui
             _lightingPage.Update(snapshot, connected, LightingSupported(), LightbarSupported());
             _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
             _powerWallPage.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
-            _fanPage.Update(snapshot, connected, BenchmarkOn());
+            _fanPage.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
             _displayPage.Update(snapshot, connected);
 
             _monitorPage.SetSnapshot(snapshot);
@@ -1230,7 +1230,7 @@ namespace NUCFix.Ui
                 ? Convert.ToString(whisperValue) : "";
             bool whisperOn = whisperText.Length > 0 && whisperText != "Off" && whisperText != "Unknown";
             _powerWallPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
-            _fanPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+            _fanPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
         }
 
         private string DefaultsSummary()
@@ -1505,7 +1505,12 @@ namespace NUCFix.Ui
                 state["fanCurveRowCount"] = _fanPage.CurveRowCount;
                 state["fanCurveMode"] = _fanPage.CurveMode;
                 state["fanCurveType"] = _fanPage.CurveType;
-                state["fanCurveSide"] = _fanPage.CurveSide;
+                state["fanCurveKnown"] = _fanPage.FanCurveKnown;
+                state["fanCurveCustomized"] = _fanPage.CurveCustom;
+                state["fanCurveSelectedRow"] = _fanPage.SelectedCurveRow;
+                state["fanCurveRowText"] = _fanPage.CurveRowText(_fanPage.SelectedCurveRow);
+                state["fanCurveStaged"] = _fanPage.CurveStagedCount;
+                state["fanCurveLocked"] = _fanPage.CurveLocked;
                 state["fanCurveNote"] = _fanPage.CurveNote;
 
                 List<Dictionary<string, object>> fanRows = new List<Dictionary<string, object>>();

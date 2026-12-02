@@ -2395,17 +2395,19 @@ namespace NUCFix.Ui
             FanPage page = new FanPage();
             List<KeyValuePair<string, string>> applied = new List<KeyValuePair<string, string>>();
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
-            page.Show(FanSnapshot(), true, false);
+            page.Show(FanSnapshot(), true, false, false);
 
             Check(report, ref failures, page.RowCount == 3 &&
                 page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" && page.RowLabel(2) == "省电" &&
                 page.RowValues(0) == "1/1" && page.RowValues(1) == "1/1" && page.RowValues(2) == "1/1" &&
                 page.PendingChanges().Count == 0,
                 "fan: three profiles render with live fan modes");
-            Check(report, ref failures, page.CurveKnown && page.CurveTableCount == 12 &&
-                page.CurveRowCount == 16 && page.CurveRowText(0) == "70 / 40 / 40" &&
-                page.CurveRowText(9) == "— / — / 200",
-                "fan: the vendor default curve renders sixteen points with the 255 sentinel");
+            Check(report, ref failures, page.CurveKnown && page.FanCurveKnown && !page.CurveLocked &&
+                page.CurveTableCount == 12 && page.CurveRowCount == 8 &&
+                page.CurveMode == 1 && page.CurveType == "Cpu" && page.SelectedCurveRow == 1 &&
+                page.CurveRowText(0) == "70 / 40 / 20%" &&
+                page.CurveRowText(9) == "— / — / 100%",
+                "fan: the curve section hides the base row and the padding rows");
             Check(report, ref failures, page.RpmText.IndexOf("2400", StringComparison.Ordinal) >= 0 &&
                 page.PowerText.IndexOf("外接电源", StringComparison.Ordinal) >= 0,
                 "fan: live rpm and the current power side are shown");
@@ -2429,38 +2431,121 @@ namespace NUCFix.Ui
                 "fan: a completed apply clears the staged batch");
 
             Check(report, ref failures, page.SelectCurveMode(3) && page.SelectCurveType("Gpu") &&
-                page.SelectCurveSide(false) && page.CurveMode == 3 && page.CurveType == "Gpu" &&
-                page.CurveSide == "DC" && page.CurveRowCount == 16,
-                "fan: the curve selector switches mode, fan and power side");
+                page.CurveMode == 3 && page.CurveType == "Gpu" && page.CurveRowCount == 8 &&
+                page.SelectedCurveRow == 1,
+                "fan: the curve selector switches mode and fan type");
+            page.SelectCurveMode(1);
+            page.SelectCurveType("Cpu");
+            Check(report, ref failures, page.SelectCurveRow(1) && page.SelectedCurveRow == 1 &&
+                !page.SelectCurveRow(0) && !page.SelectCurveRow(9) && page.SelectedCurveRow == 1,
+                "fan: hidden and sentinel rows cannot be selected");
 
-            Check(report, ref failures, page.SelectMode("Balanced", false, 3) && page.StagedCount == 1,
-                "fan: a dc fan change is staged");
-            page.Update(FanSnapshot(), false, false);
-            Check(report, ref failures, page.IsLocked && page.StagedCount == 1 &&
-                !page.SelectMode("Balanced", true, 1),
-                "fan: disconnect locks the page and keeps the staged batch");
+            Check(report, ref failures, page.NudgeCurve("up", 50) &&
+                page.CurveFieldText("up") == "71" && page.NudgeCurve("up", -50) &&
+                page.CurveFieldText("up") == "40" && page.NudgeCurve("up", 1) &&
+                page.CurveFieldText("up") == "41",
+                "fan: the first point moves freely while later points follow the previous one");
+            Check(report, ref failures, page.NudgeCurve("down", 500) &&
+                page.CurveFieldText("down") == "41" && page.NudgeCurve("down", -500) &&
+                page.CurveFieldText("down") == "40",
+                "fan: the down threshold stays between its factory cap and the previous row");
+            Check(report, ref failures, page.NudgeCurve("duty", -1000) &&
+                page.CurveFieldText("duty") == "24%" && page.NudgeCurve("duty", 1000) &&
+                page.CurveFieldText("duty") == "40%",
+                "fan: duty clamps between the neighbouring points and the factory floor");
 
+            Check(report, ref failures, page.DragCurve(2, false, 100, 90) &&
+                page.SelectedCurveRow == 2 && page.CurveRowText(2) == "72 / 42 / 45%" &&
+                page.CurveStagedCount == 1 && page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "fanCurve" &&
+                page.PendingChanges()[0].Value.StartsWith(
+                    "Performance|Cpu|40/40/40;41/40/80;72/42/90;", StringComparison.Ordinal),
+                "fan: a dragged point clamps and stages one fanCurve write for its table");
+
+            Check(report, ref failures, page.NudgeCurve("duty", -1000) &&
+                page.CurveFieldText("duty") == "40%" && page.CurveRowText(2) == "72 / 42 / 40%",
+                "fan: duty never drops below the previous point");
+
+            Check(report, ref failures, page.RestoreCurveTable() &&
+                page.CurveRowText(0) == "70 / 40 / 20%" &&
+                page.CurveRowText(1) == "71 / 41 / 30%" && page.CurveRowText(2) == "72 / 42 / 40%" &&
+                page.CurveStagedCount == 0 && page.PendingChanges().Count == 0,
+                "fan: restore returns every row, including the hidden base row, to the factory baseline");
+
+            Dictionary<string, object> custom = FanSnapshot();
+            custom["fanCurve"] = FanCurveTables(true);
+            page.Show(custom, true, false, false);
+            Check(report, ref failures, page.CurveCustom,
+                "fan: a customised table is reported as custom");
+
+            page.Show(FanSnapshot(), true, false, false);
+            page.SelectMode("Balanced", true, 2);
+            page.NudgeCurve("duty", 20);
+            Check(report, ref failures, page.PendingChanges().Count == 2 &&
+                page.PendingChanges()[0].Key == "fanCurve" &&
+                page.PendingChanges()[1].Key == "profileConfig",
+                "fan: curve writes are applied before the profile configuration");
+
+            page.Show(FanSnapshot(), true, false, true);
+            Check(report, ref failures, page.CurveLocked && !page.NudgeCurve("duty", 20) &&
+                !page.DragCurve(1, false, 60, 60) && !page.RestoreCurveTable() &&
+                page.CurveNote == "Whisper 已开启，风扇曲线由厂商接管。",
+                "fan: whisper locks the curve editor");
+
+            page.Show(FanSnapshot(), true, true, false);
+            Check(report, ref failures, page.CurveLocked && !page.NudgeCurve("duty", 20) &&
+                page.CurveNote == "狂暴模式已开启，无法调整风扇曲线。",
+                "fan: benchmark mode locks the curve editor");
+
+            page.Show(FanSnapshot(), true, false, false);
+            page.NudgeCurve("duty", 20);
             Dictionary<string, object> locked = FanSnapshot();
             locked["benchmarkMode"] = true;
             locked["benchmarkModeKnown"] = true;
-            page.Update(locked, true, true);
-            Check(report, ref failures, page.IsLocked && page.StagedCount == 0,
-                "fan: benchmark mode locks the page and clears the staged batch");
+            page.Update(locked, true, true, false);
+            Check(report, ref failures, page.IsLocked && page.StagedCount == 0 &&
+                page.CurveStagedCount == 0,
+                "fan: benchmark mode rising clears the staged curves and fan modes");
+
+            page.Show(FanSnapshot(), true, false, false);
+            page.SelectMode("Balanced", false, 3);
+            page.Update(FanSnapshot(), false, false, false);
+            Check(report, ref failures, page.IsLocked && page.CurveLocked && page.StagedCount == 1 &&
+                page.CurveNote == "控制服务未连接。" && !page.SelectMode("Balanced", true, 1),
+                "fan: disconnect locks both editors and keeps the staged batch");
 
             Dictionary<string, object> noCurve = FanSnapshot();
             noCurve["fanCurveDefaultsKnown"] = false;
             FanPage bare = new FanPage();
-            bare.Show(noCurve, true, false);
-            Check(report, ref failures, !bare.CurveKnown && bare.CurveRowCount == 0 &&
+            bare.Show(noCurve, true, false, false);
+            Check(report, ref failures, !bare.CurveKnown && bare.CurveLocked &&
                 bare.CurveNote == "厂商默认曲线不可用。",
                 "fan: an unavailable default curve degrades to a note");
+
+            Dictionary<string, object> noState = FanSnapshot();
+            noState["fanCurveKnown"] = false;
+            FanPage stale = new FanPage();
+            stale.Show(noState, true, false, false);
+            Check(report, ref failures, stale.CurveLocked && !stale.NudgeCurve("duty", 20) &&
+                stale.CurveNote == "自定义曲线状态不可用。",
+                "fan: a missing fan curve state locks the editor with a note");
 
             Dictionary<string, object> noRpm = FanSnapshot();
             noRpm["metrics"] = new Dictionary<string, object>();
             FanPage quiet = new FanPage();
-            quiet.Show(noRpm, true, false);
+            quiet.Show(noRpm, true, false, false);
             Check(report, ref failures, quiet.RpmText == "风扇转速 —",
                 "fan: missing fan metrics show an unknown rpm");
+
+            string fanCurveText = FanCurveText();
+            Check(report, ref failures,
+                ControlSpec.CanonicalValue("fanCurve", fanCurveText) == fanCurveText
+                && ControlSpec.CanonicalValue("fanCurve", fanCurveText.Replace("Performance", "Turbo")) == null
+                && ControlSpec.CanonicalValue("fanCurve", fanCurveText.Replace("|Cpu|", "|Fan|")) == null
+                && ControlSpec.CanonicalValue("fanCurve",
+                    fanCurveText.Substring(0, fanCurveText.LastIndexOf(';')) + ";100/50/40;100/60/40") == null
+                && ControlSpec.CanonicalValue("fanCurve", fanCurveText.Replace("/200;", "/201;")) == null,
+                "fan: the console canonicalizer mirrors the Core curve structure");
         }
 
         private static void FanNavigationTest(StringBuilder report, ref int failures)
@@ -2484,7 +2569,14 @@ namespace NUCFix.Ui
                     UiState.GetInt(dump, "fanRowCount") == 3 &&
                     UiState.GetBool(dump, "fanCurveDefaultsKnown") &&
                     UiState.GetInt(dump, "fanCurveTableCount") == 12 &&
-                    UiState.GetInt(dump, "fanCurveRowCount") == 16 &&
+                    UiState.GetInt(dump, "fanCurveRowCount") == 8 &&
+                    UiState.GetBool(dump, "fanCurveKnown") &&
+                    UiState.GetInt(dump, "fanCurveMode") == 1 &&
+                    UiState.GetString(dump, "fanCurveType") == "Cpu" &&
+                    UiState.GetInt(dump, "fanCurveSelectedRow") == 1 &&
+                    UiState.GetInt(dump, "fanCurveStaged") == 0 &&
+                    !UiState.GetBool(dump, "fanCurveLocked") &&
+                    !UiState.GetBool(dump, "fanCurveCustomized") &&
                     UiState.GetString(dump, "fanRpm").IndexOf("2400", StringComparison.Ordinal) >= 0,
                     "fan navigation: the fan tile opens the fan page and dumps its fields");
 
@@ -3367,6 +3459,10 @@ namespace NUCFix.Ui
             snapshot["powerPluggedIn"] = true;
             snapshot["fanCurveDefaultsKnown"] = true;
             snapshot["fanCurveDefaults"] = FanCurveDefaults();
+            snapshot["fanCurveKnown"] = true;
+            snapshot["fanCurveBaselineKnown"] = true;
+            snapshot["fanCurve"] = FanCurveTables(false);
+            snapshot["fanCurveBaseline"] = FanCurveTables(false);
             Dictionary<string, object> fan = new Dictionary<string, object>();
             fan["ageMs"] = 1200;
             fan["fields"] = new Dictionary<string, object> { { "CpuFanSpeed", "2400" }, { "GpuFanSpeed", "0" } };
@@ -3416,6 +3512,48 @@ namespace NUCFix.Ui
                 }
             }
             return tables;
+        }
+
+        private static List<object> FanCurveTables(bool custom)
+        {
+            List<object> tables = new List<object>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (string type in new string[] { "Cpu", "Gpu" })
+                {
+                    List<object> up = new List<object>();
+                    List<object> down = new List<object>();
+                    List<object> duty = new List<object>();
+                    for (int i = 0; i < 16; i++)
+                    {
+                        up.Add(i < 9 ? 70 + i : 255);
+                        down.Add(i < 9 ? 40 + i : 255);
+                        duty.Add(i < 9 ? 40 + i * 20 : 200);
+                    }
+                    Dictionary<string, object> table = new Dictionary<string, object>();
+                    table["mode"] = mode;
+                    table["type"] = type;
+                    table["custom"] = custom;
+                    table["up"] = up;
+                    table["down"] = down;
+                    table["duty"] = duty;
+                    tables.Add(table);
+                }
+            }
+            return tables;
+        }
+
+        private static string FanCurveText()
+        {
+            StringBuilder text = new StringBuilder("Performance|Cpu|");
+            for (int i = 0; i < 16; i++)
+            {
+                if (i > 0) text.Append(';');
+                text.Append((i < 9 ? 70 + i : 255).ToString())
+                    .Append('/').Append((i < 9 ? 40 + i : 255).ToString())
+                    .Append('/').Append((i < 9 ? 40 + i * 20 : 200).ToString());
+            }
+            return text.ToString();
         }
 
         private static Dictionary<string, object> DefaultsCatalog()

@@ -260,6 +260,17 @@ namespace NUCFix.Ui
             }
         }
 
+        // The EC duty range is 0-200; the curve page shows it as a percentage and keeps the
+        // odd raw step visible as a half percent instead of rounding it away.
+        public static string DutyPercentText(int duty)
+        {
+            if (duty < 0) duty = 0;
+            if (duty > 200) duty = 200;
+            int whole = duty / 2;
+            return (duty % 2 == 0 ? whole.ToString(CultureInfo.InvariantCulture)
+                : whole.ToString(CultureInfo.InvariantCulture) + ".5") + "%";
+        }
+
         public static string PowerModeText(int value)
         {
             switch (value)
@@ -410,6 +421,7 @@ namespace NUCFix.Ui
             {
                 case "profile": return "性能配置";
                 case "profileConfig": return "性能配置";
+                case "fanCurve": return "风扇曲线";
                 case "benchmarkMode": return "狂暴模式";
                 case "profileNext": return "下一档位";
                 case "benchmarkToggle": return "狂暴模式开关";

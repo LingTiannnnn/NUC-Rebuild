@@ -439,6 +439,133 @@ function Get-GpuPowerWallValue($snapshot, [string]$mode) {
     return ''
 }
 
+function Get-FanCurveBlob {
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\FanCurve', $false)
+        if ($key -eq $null) { return $null }
+        $value = $key.GetValue('Curves')
+        if ($value -is [byte[]] -and $value.Length -eq 290) { return [byte[]]$value }
+        return $null
+    } catch {
+        return $null
+    }
+}
+
+# Only touches the Curves value; Baseline stays so the factory rows remain known.
+function Set-FanCurveBlob($blob) {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    if ($blob -eq $null) {
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\FanCurve', $true)
+        if ($key -ne $null) {
+            $key.DeleteValue('Curves', $false)
+            $key.Close()
+        }
+        return
+    }
+    $key = $base.CreateSubKey('SOFTWARE\NUCFix\FanCurve')
+    $key.SetValue('Curves', [byte[]]$blob, [Microsoft.Win32.RegistryValueKind]::Binary)
+    $key.Close()
+}
+
+function Format-FanCurveBlob($blob) {
+    if ($blob -eq $null) { return '<absent>' }
+    return ([BitConverter]::ToString([byte[]]$blob)).Replace('-', ' ')
+}
+
+function Get-FanCurveBaselineBlob {
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $base.OpenSubKey('SOFTWARE\NUCFix\FanCurve', $false)
+        if ($key -eq $null) { return $null }
+        $value = $key.GetValue('Baseline')
+        if ($value -is [byte[]] -and $value.Length -eq 288) { return [byte[]]$value }
+        return $null
+    } catch {
+        return $null
+    }
+}
+
+# Extracts one table from a registry blob: Curves carries the two-byte header, Baseline does not.
+function Get-FanCurveBlobTable($blob, [int]$mode, [string]$type) {
+    if ($blob -eq $null) { return $null }
+    $header = 0
+    if ($blob.Length -eq 290) { $header = 2 }
+    $bit = ($mode - 1) * 2
+    if ($type -ne 'Cpu') { $bit++ }
+    $off = $header + $bit * 48
+    $up = @(); $down = @(); $duty = @()
+    for ($i = 0; $i -lt 16; $i++) {
+        $up += [int]$blob[$off + $i * 3]
+        $down += [int]$blob[$off + $i * 3 + 1]
+        $duty += [int]$blob[$off + $i * 3 + 2]
+    }
+    return @{ mode = $mode; type = $type; up = $up; down = $down; duty = $duty }
+}
+
+function Get-FanCurveEntry($snapshot, [string]$key, [int]$mode, [string]$type) {
+    foreach ($entry in @($snapshot.$key)) {
+        if ($entry -ne $null -and [int]$entry.mode -eq $mode -and [string]$entry.type -eq $type) { return $entry }
+    }
+    return $null
+}
+
+# Builds the canonical fanCurve text from a snapshot table with optional per-row overrides.
+function Format-FanCurveText($table, [hashtable]$overrides = @{}) {
+    $rows = @()
+    for ($i = 0; $i -lt 16; $i++) {
+        $u = [int]$table.up[$i]
+        $d = [int]$table.down[$i]
+        $f = [int]$table.duty[$i]
+        if ($overrides.ContainsKey($i)) {
+            $o = $overrides[$i]
+            if ($o.ContainsKey('up')) { $u = [int]$o.up }
+            if ($o.ContainsKey('down')) { $d = [int]$o.down }
+            if ($o.ContainsKey('duty')) { $f = [int]$o.duty }
+        }
+        $rows += (([string]$u) + '/' + ([string]$d) + '/' + ([string]$f))
+    }
+    $modeName = @('Performance', 'Standard', 'Quiet')[[int]$table.mode - 1]
+    return ($modeName + '|' + [string]$table.type + '|' + ($rows -join ';'))
+}
+
+function Get-FanCurveText($snapshot, [string]$key, [int]$mode, [string]$type) {
+    $entry = Get-FanCurveEntry $snapshot $key $mode $type
+    if ($entry -eq $null) { return '' }
+    return (Format-FanCurveText $entry)
+}
+
+# The curve page shows EC duty 0-200 as 0%-100%; odd raw steps stay visible as .5%.
+function Format-DutyPercent([int]$duty) {
+    if ($duty % 2 -eq 0) { return ([string][int]($duty / 2) + '%') }
+    return ([string][int](($duty - 1) / 2) + '.5%')
+}
+
+# Mirrors the page's row text: 255 renders as an em dash, duty renders as a percentage.
+function Format-FanCurveRowText($table, [int]$row) {
+    $up = '—'
+    $down = '—'
+    if ([int]$table.up[$row] -ne 255) { $up = [string][int]$table.up[$row] }
+    if ([int]$table.down[$row] -ne 255) { $down = [string][int]$table.down[$row] }
+    return ($up + ' / ' + $down + ' / ' + (Format-DutyPercent ([int]$table.duty[$row])))
+}
+
+function Get-FanDuty($snapshot) {
+    $fan = $snapshot.metrics.Fan
+    if ($fan -eq $null) { return -1 }
+    $text = [string]$fan.fields.CpuFanDuty
+    if ([string]::IsNullOrEmpty($text)) { return -1 }
+    $value = 0
+    if (-not [int]::TryParse($text, [ref]$value)) { return -1 }
+    return $value
+}
+
 function Get-SavedMode($snapshot, [string]$type) {
     foreach ($mode in @($snapshot.displayModes)) {
         if ($mode -ne $null -and [string]$mode.type -eq $type) { return $mode }
@@ -664,6 +791,11 @@ function Test-PerfRestored($snapshot) {
     $gpuExpected = Format-PowerWallBlob $script:perfOriginals.gpuPowerWallBlob
     $gpuLive = Format-PowerWallBlob (Get-GpuPowerWallBlob)
     if ($gpuLive -ne $gpuExpected) { $mismatch += ('gpuPowerWall blob live=' + $gpuLive + ' expected=' + $gpuExpected) }
+    $fanCurveExpected = Format-FanCurveBlob $script:perfOriginals.fanCurveBlob
+    $fanCurveLive = Format-FanCurveBlob (Get-FanCurveBlob)
+    if ($fanCurveLive -ne $fanCurveExpected) {
+        $mismatch += ('fanCurve blob live=' + $fanCurveLive + ' expected=' + $fanCurveExpected)
+    }
     if ([string]$script:perfOriginals.whisperMode -ne 'Off') {
         $expected = [string]$script:perfOriginals.whisperFps
         $live = Get-LiveValue $snapshot 'whisperFps'
@@ -690,6 +822,10 @@ function Restore-Perf([string]$pipe = '') {
         Write-Host ('restored powerWall blob=' + (Format-PowerWallBlob $script:perfOriginals.powerWallBlob))
         Set-GpuPowerWallBlob $script:perfOriginals.gpuPowerWallBlob
         Write-Host ('restored gpuPowerWall blob=' + (Format-PowerWallBlob $script:perfOriginals.gpuPowerWallBlob))
+        # Same ordering for the fan curves: the profile writes below re-push the tables, and
+        # the helper only reads the blob at that moment.
+        Set-FanCurveBlob $script:perfOriginals.fanCurveBlob
+        Write-Host ('restored fanCurve blob=' + (Format-FanCurveBlob $script:perfOriginals.fanCurveBlob))
 
         if ((Get-LiveValue $snap 'benchmarkMode') -eq 'true' -and $targetBenchmark -ne 'true') {
             $null = Invoke-PerfSet benchmarkMode false $pipe
@@ -1063,8 +1199,17 @@ try {
     }
     $staged = Join-Path (Split-Path $live) 'UniwillService.nucfix.exe'
     if (Test-Path $staged) { Remove-Item $staged -Force }
-    & $patcher patch --in $live --to $staged --spec $spec | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw ("patch failed: " + $LASTEXITCODE) }
+    $patchText = @(& $patcher patch --in $live --to $staged --spec $spec 2>&1)
+    $patchCode = $LASTEXITCODE
+    $patchJoined = $patchText -join "`n"
+    if ($patchCode -ne 0) { throw ("patch failed: " + $patchCode + ', output=' + $patchJoined) }
+    if ($patchJoined -match '(?m)^sites\s*:\s*29\s*$' -and $patchJoined -match '(?m)^wallSites\s*:\s*8\s*$' -and
+        $patchJoined -match '(?m)^gpuSites\s*:\s*19\s*$' -and $patchJoined -match '(?m)^fanSites\s*:\s*3\s*$') {
+        Pass 'patch reports 29 catch, 8 cpu wall, 19 gpu wall and 3 fan curve sites'
+    }
+    else {
+        throw ('patch site counts disagree with the spec: output=' + $patchJoined)
+    }
     [System.IO.File]::Replace($staged, $live, [NullString]::Value)
     $patched = $true
     Start-Service -Name 'UniwillService'
@@ -1121,6 +1266,7 @@ try {
         lightbarIdleTimerDc = [string]$perfBefore.lightbarIdleTimerDc
         powerWallBlob = Get-PowerWallBlob
         gpuPowerWallBlob = Get-GpuPowerWallBlob
+        fanCurveBlob = Get-FanCurveBlob
         profiles = $profileOriginals
     }
 
@@ -1437,6 +1583,58 @@ try {
         if ($curveFanRpm -lt 0) { throw 'fan rpm metric is missing after the default curve read' }
         if ($fanRpmBefore -gt 0 -and $curveFanRpm -le 0) { throw 'fan stalled after the fan mode write and default curve read' }
         Pass ('fan rpm continuous across the fan write and default curve read: ' + $fanRpmBefore + ' -> ' + $curveFanRpm)
+
+        Step 'core commits a fan curve table'
+        if ((Normalize-Bool $curveSnap.fanCurveKnown) -ne 'true') { throw 'fan curve state is not known' }
+        $curveMode = 2
+        $curveType = 'Cpu'
+        $curveBase = Get-FanCurveEntry $curveSnap 'fanCurveBaseline' $curveMode $curveType
+        if ($curveBase -eq $null) { throw 'fan curve baseline for mode 2 Cpu is missing' }
+        $curveRows = 0
+        while ($curveRows -lt 16 -and [int]$curveBase.up[$curveRows] -ne 255) { $curveRows++ }
+        if ($curveRows -lt 2) { throw ('fan curve baseline has too few points: ' + $curveRows) }
+        $curveRow = -1
+        $curveFloor = 0
+        for ($i = 0; $i -lt $curveRows; $i++) {
+            $f = [int]$curveBase.duty[$i]
+            $floor = [int][Math]::Ceiling($f * 4 / 5)
+            if ([int]$curveBase.up[$i] -ge 80) { $floor = $f }
+            if ($f -lt 200 -and $floor -ge 1) { $curveRow = $i; $curveFloor = $floor; break }
+        }
+        if ($curveRow -lt 0) { throw 'no fan curve row with duty headroom' }
+        $curveDuty = [Math]::Min($curveFloor + 40, 200)
+        $curveTarget = Format-FanCurveText $curveBase @{ $curveRow = @{ duty = $curveDuty } }
+        $response = Invoke-PerfSet fanCurve $curveTarget
+        if ([string]$response.observed -ne $curveTarget) { throw ('fanCurve observed: ' + [string]$response.observed) }
+        $curveSnap2 = (Get-Snap).snapshot
+        if ((Get-FanCurveText $curveSnap2 'fanCurve' $curveMode $curveType) -ne $curveTarget) {
+            throw ('fanCurve snapshot did not update: ' + (Get-FanCurveText $curveSnap2 'fanCurve' $curveMode $curveType))
+        }
+        $curveBlob = Get-FanCurveBlob
+        if ($curveBlob -eq $null -or (($curveBlob[1] -band 4) -ne 4) -or
+            [int]$curveBlob[2 + 2 * 48 + $curveRow * 3 + 2] -ne $curveDuty) {
+            throw ('fanCurve blob: ' + (Format-FanCurveBlob $curveBlob))
+        }
+        Pass ('fanCurve row ' + $curveRow + ' duty ' + $curveDuty + ' confirmed, read back and pinned by the mode 2 CPU mask bit')
+        $curveOthers = @()
+        foreach ($m in @(1, 2, 3)) {
+            foreach ($t in @('Cpu', 'Gpu')) {
+                if ($m -eq $curveMode -and $t -eq $curveType) { continue }
+                if ((Get-FanCurveText $curveSnap2 'fanCurve' $m $t) -ne (Get-FanCurveText $curveSnap 'fanCurve' $m $t)) {
+                    $curveOthers += ([string]$m + '/' + $t)
+                }
+            }
+        }
+        if ($curveOthers.Count -ne 0) { throw ('fanCurve commit disturbed other tables: ' + ($curveOthers -join ', ')) }
+        Pass 'a fanCurve commit leaves the other five tables untouched'
+
+        Step 'fan curve safety rejections'
+        $belowTarget = Format-FanCurveText $curveBase @{ $curveRow = @{ duty = $curveFloor - 1 } }
+        $null = Invoke-PerfSetExpectError fanCurve $belowTarget ('row ' + $curveRow + ': duty must stay between ' + $curveFloor + ' and 200')
+        Pass 'fanCurve rejects a duty below the factory floor'
+        $badUpTarget = Format-FanCurveText $curveBase @{ 1 = @{ up = 40 } }
+        $null = Invoke-PerfSetExpectError fanCurve $badUpTarget 'row 1: up thresholds must not decrease'
+        Pass 'fanCurve rejects up thresholds that move later than the factory row'
 
         Step 'a foreign StopMonitoring kills the push and the watchdog restores it'
         # StopMonitoring is vendor-wide: any client calling it stops the push for every
@@ -2153,6 +2351,158 @@ try {
     if ($mismatch.Count -eq 0) { Pass 'performance state restored to pre-test values' }
     else { throw ('performance state after restore: ' + ($mismatch -join '; ')) }
 
+    Step 'fan curve reaches EC and survives a vendor restart'
+    $fanEcSnap = (Get-Snap).snapshot
+    if ((Normalize-Bool $fanEcSnap.fanCurveKnown) -ne 'true') { throw 'fan curve state is not known' }
+    $activeProfile = [string]$fanEcSnap.profile
+    $fanSide = 'dc'
+    if ((Normalize-Bool $fanEcSnap.powerPluggedIn) -eq 'true') { $fanSide = 'ac' }
+    # Every profile ships fan mode 1 here, so switching profiles never changes the fan mode and
+    # never re-pushes a table. The push only happens when the ACTIVE profile's fan mode moves,
+    # so drive that switch through profileConfig, which re-applies the active profile.
+    $activeCfg = [string]$script:perfOriginals.profiles[$activeProfile]
+    $cfgParts = $activeCfg.Split('|')
+    if ($cfgParts.Count -ne 5) { throw ('active profileConfig is malformed: ' + $activeCfg) }
+    $currentFan = [int]$cfgParts[2]
+    if ($fanSide -eq 'dc') { $currentFan = [int]$cfgParts[4] }
+    if ($currentFan -lt 1 -or $currentFan -gt 3) { throw ('active fan mode unknown: ' + $currentFan) }
+    $pushFanMode = 2
+    if ($currentFan -eq 2) { $pushFanMode = 1 }
+    $pushBase = Get-FanCurveEntry $fanEcSnap 'fanCurveBaseline' $pushFanMode 'Cpu'
+    if ($pushBase -eq $null) { throw 'push target fan curve baseline is missing' }
+    $pushOverrides = @{}
+    $pushRows = 0
+    while ($pushRows -lt 16 -and [int]$pushBase.up[$pushRows] -ne 255) {
+        $pushOverrides[$pushRows] = @{ up = 40; duty = 200 }
+        $pushRows++
+    }
+    if ($pushRows -lt 1) { throw 'push target fan curve has no editable rows' }
+    $pushTarget = Format-FanCurveText $pushBase $pushOverrides
+    $pushCfg = $cfgParts[0] + '|' + $cfgParts[1] + '|' + $pushFanMode + '|' + $cfgParts[3] + '|' + $pushFanMode
+    $dutyBefore = Get-FanDuty $fanEcSnap
+    if ($dutyBefore -lt 0) { throw 'fan duty metric is missing before the curve write' }
+    $response = Invoke-PerfSet fanCurve $pushTarget
+    if ([string]$response.observed -ne $pushTarget) { throw ('push fanCurve observed: ' + [string]$response.observed) }
+    # At idle the EC holds a flat low duty whatever the table says, so the curve only shows up
+    # while the CPU is hot. Hold a fixed CPU load across the switch and the poll; the burners
+    # die before the service restart below.
+    $burners = @()
+    $dutyPeak = -1
+    try {
+        for ($i = 0; $i -lt 8; $i++) {
+            $burners += Start-Process -FilePath 'pwsh.exe' -ArgumentList '-NoProfile', '-Command', '"for(;;){}"' `
+                -WindowStyle Hidden -PassThru
+        }
+        Start-Sleep -Seconds 12
+        Invoke-CoreRefresh
+        $dutyBefore = Get-FanDuty (Get-Snap).snapshot
+        if ($dutyBefore -lt 0) { throw 'fan duty metric is missing before the mode switch' }
+        $response = Invoke-PerfSet profileConfig $pushCfg
+        if ([string]$response.observed -ne $pushCfg) { throw ('fan mode switch observed: ' + [string]$response.observed) }
+        Pass ('fan mode ' + $currentFan + ' -> ' + $pushFanMode + ' on the active profile staged the vendor push under load')
+        $dutyPeak = $dutyBefore
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            Invoke-CoreRefresh
+            $dutyNow = Get-FanDuty (Get-Snap).snapshot
+            if ($dutyNow -gt $dutyPeak) { $dutyPeak = $dutyNow }
+        }
+    }
+    finally {
+        foreach ($b in $burners) {
+            if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    if ($dutyPeak -ge $dutyBefore + 15) {
+        Pass ('the custom table held a higher duty under load: ' + $dutyBefore + ' -> ' + $dutyPeak)
+    }
+    else {
+        Fail ('the custom table did not raise the duty under load: ' + $dutyBefore + ' -> ' + $dutyPeak +
+            ' side=' + $fanSide + ' profile=' + $activeProfile)
+    }
+    # EC RAM persistence: restart the vendor service while the custom rows sit in EC. A fresh
+    # Core process re-reads Default_Curve_Table, which Init rebuilt from EC RAM at start.
+    Stop-Service -Name 'UniwillService' -Force
+    if (-not (Wait-ServiceState 'Stopped' 30)) { throw 'service did not stop for the fan persistence probe' }
+    Start-Sleep -Seconds 1
+    Start-Service -Name 'UniwillService'
+    if (-not (Wait-ServiceState 'Running' 30)) { throw 'service did not restart for the fan persistence probe' }
+    $servicePid = (Get-Process -Name 'UniwillService').Id
+    $coreAfterFanRestart = Wait-CoreConnected 40
+    if ($coreAfterFanRestart -eq $null) { throw 'core did not reconnect after the fan persistence restart' }
+    $persistState = Join-Path $staging 'p3-fan-persist-state.json'
+    if (Test-Path $persistState) { Remove-Item $persistState -Force }
+    $fanProbeCore = $null
+    try {
+        $fanProbeCore = Start-ReplayCore 'NUCFix.Core.fanprobe' $persistState (Join-Path $staging 'p3-fanprobe-core.log')
+        $probeSnap = Wait-Snap 'NUCFix.Core.fanprobe' { param($s) (Normalize-Bool $s.fanCurveDefaultsKnown) -eq 'true' } 30
+        if ($probeSnap -eq $null) { throw 'fresh core did not read the fan curve defaults' }
+        $probeTable = Get-FanCurveEntry $probeSnap 'fanCurveDefaults' $pushFanMode 'Cpu'
+        if ($probeTable -eq $null) { throw 'fresh core default table is missing' }
+        $persisted = (Format-FanCurveText $probeTable) -ne (Format-FanCurveText $pushBase)
+        $probeRow = ([string]$probeTable.up[0] + '/' + [string]$probeTable.down[0] + '/' + [string]$probeTable.duty[0])
+        if ($persisted) {
+            Pass ('custom rows survived the vendor restart as the new defaults: row0=' + $probeRow)
+        }
+        else {
+            Pass ('vendor restart reloaded the factory rows into EC RAM: row0=' + $probeRow)
+        }
+    }
+    finally {
+        if ($fanProbeCore -ne $null) { Stop-Proc $fanProbeCore }
+        if (Test-Path $persistState) { Remove-Item $persistState -Force }
+    }
+    # A client that goes away can freeze the vendor-wide push; the watchdog resubscribes.
+    $pushAfterProbe = Get-Notifications
+    $pushRecovered = -1
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 3
+        $pushRecovered = Get-Notifications
+        if ($pushRecovered -gt $pushAfterProbe) { break }
+    }
+    if ($pushRecovered -gt $pushAfterProbe) {
+        Pass ('sysmon push flowed again after the persistence probe: ' + $pushAfterProbe + ' -> ' + $pushRecovered)
+    }
+    else {
+        Fail ('sysmon push stayed frozen after the persistence probe: ' + $pushAfterProbe + ' -> ' + $pushRecovered)
+    }
+    # The restore re-applies the active profile again: the vendor switches the fan mode back
+    # and re-pushes the table, which now reads the restored blob.
+    $response = Invoke-PerfSet fanCurve (Format-FanCurveText $pushBase)
+    if ([string]$response.observed -ne (Format-FanCurveText $pushBase)) { throw ('fan curve restore observed: ' + [string]$response.observed) }
+    Set-FanCurveBlob $script:perfOriginals.fanCurveBlob
+    Invoke-CoreRefresh
+    $response = Invoke-PerfSet profileConfig $activeCfg
+    if ([string]$response.observed -ne $activeCfg) { throw ('profileConfig restore observed: ' + [string]$response.observed) }
+    if ($dutyPeak -ge $dutyBefore + 15) {
+        $dutyBack = $dutyPeak
+        for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 2
+            Invoke-CoreRefresh
+            $dutyBack = Get-FanDuty (Get-Snap).snapshot
+            if ($dutyBack -le $dutyPeak - 15) { break }
+        }
+        if ($dutyBack -le $dutyPeak - 15) {
+            Pass ('factory rows pulled the running fan duty back: ' + $dutyPeak + ' -> ' + $dutyBack)
+        }
+        else {
+            Fail ('factory rows did not pull the running duty back within 90s: peak=' + $dutyPeak + ' now=' + $dutyBack)
+        }
+    }
+    $fanFinalSnap = (Get-Snap).snapshot
+    $finalExpected = Format-FanCurveText $pushBase
+    $startBlob = $script:perfOriginals.fanCurveBlob
+    if ($startBlob -ne $null -and ($startBlob[1] -band (1 -shl (($pushFanMode - 1) * 2))) -ne 0) {
+        $finalExpected = Format-FanCurveText (Get-FanCurveBlobTable $startBlob $pushFanMode 'Cpu')
+    }
+    if ((Get-FanCurveText $fanFinalSnap 'fanCurve' $pushFanMode 'Cpu') -eq $finalExpected) {
+        Pass 'the pushed fan curve reads back on the gate-start rows'
+    }
+    else {
+        Fail ('pushed fan curve did not return to the gate-start rows: ' +
+            (Get-FanCurveText $fanFinalSnap 'fanCurve' $pushFanMode 'Cpu'))
+    }
+
     Step 'ui writes new items through set-once'
     # The colour edit must go through the UI write path too: CoreCli alone never exercises
     # MainWindow's local canonicalization, which is where the displayModeConfig gap hid.
@@ -2674,15 +3024,187 @@ try {
                     if ($parts.Count -ne 5 -or [string]$row.values -ne ($parts[2] + '/' + $parts[4])) { $fanRowsOk = $false }
                 }
                 if ($fanRowsOk -and (Normalize-Bool $df.fanCurveDefaultsKnown) -eq 'true' -and
-                    [int]$df.fanCurveTableCount -eq 12 -and [int]$df.fanCurveRowCount -eq 16) {
+                    [int]$df.fanCurveTableCount -eq 12) {
                     Pass ('fan page shows the restored fan modes and the vendor default curve: ' + ($fanDetail -join ' '))
                 }
                 else {
                     Fail ('fan page state: rows=' + ($fanDetail -join ' ') + ' curveKnown=' + [string]$df.fanCurveDefaultsKnown +
-                        ' tables=' + [string]$df.fanCurveTableCount + ' points=' + [string]$df.fanCurveRowCount)
+                        ' tables=' + [string]$df.fanCurveTableCount)
                 }
                 if ([string]$df.fanRpm -ne '风扇转速 —') { Pass ('fan page shows live rpm: ' + [string]$df.fanRpm) }
                 else { Fail 'fan page rpm is unknown' }
+
+                # The UI holds the single pipe slot, so the expectations come from the registry
+                # blobs and the dump; CoreCli calls are impossible until the UI exits.
+                $uiBaseBlob = Get-FanCurveBaselineBlob
+                $uiBase1 = Get-FanCurveBlobTable $uiBaseBlob 1 'Cpu'
+                $uiBlobNow = Get-FanCurveBlob
+                $uiCustomText = 'false'
+                if ($uiBlobNow -ne $null -and ($uiBlobNow[1] -band 1) -ne 0) { $uiCustomText = 'true' }
+                $uiLive = $uiBase1
+                if ($uiCustomText -eq 'true') { $uiLive = Get-FanCurveBlobTable $uiBlobNow 1 'Cpu' }
+                if ($uiLive -eq $null -or $uiBase1 -eq $null) {
+                    Fail 'fan curve baseline value is missing from the registry'
+                }
+                else {
+                    # The page hides row 0 and the all-sentinel padding rows; its table row count
+                    # is the last row that still carries a threshold or duty value.
+                    $uiVisible = 0
+                    for ($i = 15; $i -ge 1; $i--) {
+                        if ([int]$uiLive.up[$i] -ne 255 -or [int]$uiLive.down[$i] -ne 255) { $uiVisible = $i; break }
+                    }
+                    $uiValidRows = 0
+                    while ($uiValidRows -lt 16 -and [int]$uiLive.up[$uiValidRows] -ne 255) { $uiValidRows++ }
+                    $uiRow1Text = Format-FanCurveRowText $uiLive 1
+                    if ((Normalize-Bool $df.fanCurveKnown) -eq 'true' -and
+                        [int]$df.fanCurveMode -eq 1 -and [string]$df.fanCurveType -eq 'Cpu' -and
+                        [int]$df.fanCurveRowCount -eq $uiVisible -and
+                        [int]$df.fanCurveSelectedRow -eq 1 -and [int]$df.fanCurveStaged -eq 0 -and
+                        (Normalize-Bool $df.fanCurveLocked) -eq 'false' -and
+                        (Normalize-Bool $df.fanCurveCustomized) -eq $uiCustomText -and
+                        [string]$df.fanCurveRowText -eq $uiRow1Text) {
+                        Pass ('fan page opens on mode 1 CPU at the first visible point: ' + [string]$df.fanCurveRowText)
+                    }
+                    else {
+                        Fail ('fan page curve state: known=' + [string]$df.fanCurveKnown + ' mode=' + [string]$df.fanCurveMode +
+                            ' type=' + [string]$df.fanCurveType + ' rows=' + [string]$df.fanCurveRowCount +
+                            ' row=' + [string]$df.fanCurveSelectedRow + ' staged=' + [string]$df.fanCurveStaged +
+                            ' locked=' + [string]$df.fanCurveLocked + ' customized=' + [string]$df.fanCurveCustomized +
+                            ' text=' + [string]$df.fanCurveRowText + ' expected=' + $uiRow1Text)
+                    }
+                    # The stepper moves one duty step, so it needs a point whose next neighbour
+                    # still sits above it; the screen-side rule clamps equal neighbours.
+                    $uiStepRow = -1
+                    for ($i = 1; $i -lt $uiValidRows; $i++) {
+                        if ([int]$uiLive.duty[$i] -lt [int]$uiLive.duty[$i + 1]) { $uiStepRow = $i; break }
+                    }
+                    if ($uiStepRow -lt 0) {
+                        Fail 'fan curve has no row with duty headroom for the stepper test'
+                    }
+                    else {
+                        $uiStepDuty = [int]$uiLive.duty[$uiStepRow]
+                        $uiStepText = Format-FanCurveRowText $uiLive $uiStepRow
+                        $uiIncDuty = $uiStepDuty + 1
+                        $uiIncText = ([string]$uiLive.up[$uiStepRow] + ' / ' + [string]$uiLive.down[$uiStepRow] +
+                            ' / ' + (Format-DutyPercent $uiIncDuty))
+                        $uiSelectRow = 1
+                        if ($uiValidRows -gt 2) { $uiSelectRow = 2 }
+                        if ($uiSelectRow -ne 1) {
+                            $uiSelectText = Format-FanCurveRowText $uiLive $uiSelectRow
+                            if (-not (Invoke-UiElement $ui1.Id ('Fan.Curve.Row.' + $uiSelectRow))) {
+                                Fail 'could not invoke the fan curve row button'
+                            }
+                            else {
+                                $drow = Wait-Dump $dump1 { param($d) [int]$d.fanCurveSelectedRow -eq 2 } 5
+                                if ($drow -eq $null -or [string]$drow.fanCurveRowText -ne $uiSelectText) {
+                                    Fail ('fan curve row select: selected=' + [string]$drow.fanCurveSelectedRow +
+                                        ' text=' + [string]$drow.fanCurveRowText + ' expected=' + $uiSelectText)
+                                }
+                                else {
+                                    Pass ('fan curve row button selects point 2: ' + $uiSelectText)
+                                }
+                            }
+                        }
+                        if ($uiStepRow -ne $uiSelectRow) {
+                            $null = Invoke-UiElement $ui1.Id ('Fan.Curve.Row.' + $uiStepRow)
+                            $uiStepSelect = Wait-Dump $dump1 { param($d) [int]$d.fanCurveSelectedRow -eq $uiStepRow } 5
+                            if ($uiStepSelect -eq $null) { Fail ('could not select the fan curve stepper row ' + $uiStepRow) }
+                        }
+                        if (-not (Invoke-UiElement $ui1.Id 'Fan.Curve.Duty.Inc')) {
+                            Fail 'could not invoke the duty stepper'
+                        }
+                        else {
+                            $dinc = Wait-Dump $dump1 { param($d) [int]$d.fanCurveStaged -ge 1 } 5
+                            if ($dinc -eq $null -or [string]$dinc.fanCurveRowText -ne $uiIncText) {
+                                Fail ('fan curve stepper: staged=' + [string]$dinc.fanCurveStaged + ' text=' + [string]$dinc.fanCurveRowText +
+                                    ' expected=' + $uiIncText)
+                            }
+                            else {
+                                Pass ('duty stepper stages point ' + $uiStepRow + ': staged=' + [string]$dinc.fanCurveStaged + ' ' + $uiIncText)
+                            }
+                            $null = Invoke-UiElement $ui1.Id 'Fan.Curve.Duty.Dec'
+                            $ddec = Wait-Dump $dump1 { param($d) [int]$d.fanCurveStaged -eq 0 } 5
+                            if ($ddec -eq $null -or [string]$ddec.fanCurveRowText -ne $uiStepText) {
+                                Fail ('fan curve stepper back: staged=' + [string]$ddec.fanCurveStaged + ' text=' + [string]$ddec.fanCurveRowText)
+                            }
+                            else {
+                                Pass 'stepping duty back to the live value clears the stage'
+                            }
+                            $null = Invoke-UiElement $ui1.Id 'Fan.Curve.Duty.Inc'
+                            $dinc2 = Wait-Dump $dump1 { param($d) [int]$d.fanCurveStaged -ge 1 } 5
+                            if ($dinc2 -eq $null) { Fail 'could not restage the duty step' }
+                            else {
+                                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                                $dapplyCurve = Wait-Dump $dump1 {
+                                    param($d) $d.writeState -eq 'done' -and [int]$d.fanCurveStaged -eq 0 -and
+                                        (Normalize-Bool $d.fanCurveCustomized) -eq 'true' -and
+                                        [string]$d.fanCurveRowText -eq $uiIncText
+                                } 20
+                                if ($dapplyCurve -eq $null) {
+                                    $dacLast = Read-Dump $dump1
+                                    Fail ('fan curve apply did not finish: writeState=' + [string]$dacLast.writeState +
+                                        ' staged=' + [string]$dacLast.fanCurveStaged + ' customized=' + [string]$dacLast.fanCurveCustomized +
+                                        ' text=' + [string]$dacLast.fanCurveRowText)
+                                }
+                                else {
+                                    Pass 'the fan page apply commits the curve and keeps it on screen'
+                                }
+                                $uiCurveBlob = Get-FanCurveBlob
+                                if ($uiCurveBlob -ne $null -and (($uiCurveBlob[1] -band 1) -eq 1) -and
+                                    [int]$uiCurveBlob[2 + 0 * 48 + $uiStepRow * 3 + 2] -eq $uiIncDuty) {
+                                    Pass ('the page apply pinned the mode 1 CPU row in the registry blob: duty=' + $uiIncDuty)
+                                }
+                                else {
+                                    Fail ('fan curve blob after the ui apply: ' + (Format-FanCurveBlob $uiCurveBlob) +
+                                        ' expected duty=' + $uiIncDuty)
+                                }
+                                $null = Invoke-UiElement $ui1.Id 'Fan.Curve.Restore'
+                                $drestoreCurve = Wait-Dump $dump1 {
+                                    param($d) [int]$d.fanCurveStaged -ge 1 -and [string]$d.fanCurveRowText -eq $uiStepText
+                                } 5
+                                if ($drestoreCurve -eq $null) {
+                                    $drcLast = Read-Dump $dump1
+                                    Fail ('fan curve restore stage: staged=' + [string]$drcLast.fanCurveStaged +
+                                        ' text=' + [string]$drcLast.fanCurveRowText + ' expected=' + $uiStepText)
+                                }
+                                else {
+                                    Pass 'the restore button stages the factory row again'
+                                    $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                                    $drestoreApply = Wait-Dump $dump1 {
+                                        param($d) $d.writeState -eq 'done' -and [int]$d.fanCurveStaged -eq 0 -and
+                                            [string]$d.fanCurveRowText -eq $uiStepText
+                                    } 20
+                                    if ($drestoreApply -eq $null) {
+                                        $draLast = Read-Dump $dump1
+                                        Fail ('fan curve restore apply: writeState=' + [string]$draLast.writeState +
+                                            ' staged=' + [string]$draLast.fanCurveStaged + ' text=' + [string]$draLast.fanCurveRowText)
+                                    }
+                                    else {
+                                        $restoredBlob = Get-FanCurveBlob
+                                        if ($restoredBlob -ne $null -and
+                                            [int]$restoredBlob[2 + 0 * 48 + $uiStepRow * 3 + 2] -eq $uiStepDuty) {
+                                            Pass 'the restored row is back on the factory duty in the registry blob'
+                                        }
+                                        else {
+                                            Fail ('fan curve blob after the restore apply: ' + (Format-FanCurveBlob $restoredBlob))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    # The pipe slot is the UI's, so the cleanup writes the registry blob directly
+                    # and only compares bytes; the next page-open refresh lets Core pick it up.
+                    Set-FanCurveBlob $script:perfOriginals.fanCurveBlob
+                    $curveFinal = Format-FanCurveBlob (Get-FanCurveBlob)
+                    $curveWant = Format-FanCurveBlob $script:perfOriginals.fanCurveBlob
+                    if ($curveFinal -eq $curveWant) {
+                        Pass ('fan curve blob restored to the gate-start value: ' + $curveWant)
+                    }
+                    else {
+                        Fail ('fan curve blob after cleanup: ' + $curveFinal + ' expected=' + $curveWant)
+                    }
+                }
                 if (Capture-Ui $ui1.Id $shotFan) { Pass ('screenshot saved (fan page): ' + $shotFan) } else { Fail 'fan page screenshot failed' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
                 $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
