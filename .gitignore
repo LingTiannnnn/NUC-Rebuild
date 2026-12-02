@@ -35,3 +35,4 @@ Thumbs.db
 
 # Qoder 本地工作目录
 /.qoder/
+.qoderignore
