@@ -456,35 +456,52 @@ namespace NUCFix.Ui
         private void BuildLayout()
         {
             Grid root = new Grid();
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            StackPanel header = new StackPanel();
-            header.Margin = new Thickness(18, 16, 18, 8);
+            // The other pages keep their content inside one white card; the display page joins
+            // them so the frame, title and footer read the same.
+            Border card = new Border();
+            card.Background = Theme.White;
+            card.BorderBrush = Theme.Line;
+            card.BorderThickness = new Thickness(1);
+            card.Margin = new Thickness(18, 14, 18, 0);
+            card.Padding = new Thickness(20);
+
+            Grid cardGrid = new Grid();
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
             _title = new TextBlock();
             _title.Text = "显示设置";
             _title.FontSize = 20;
-            _title.FontWeight = FontWeights.SemiBold;
+            _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
-            header.Children.Add(_title);
+            Grid.SetRow(_title, 0);
+            cardGrid.Children.Add(_title);
+
             _effect = new TextBlock();
             _effect.FontSize = 12;
             _effect.Foreground = Theme.Ink;
-            _effect.Margin = new Thickness(0, 6, 0, 0);
+            _effect.Margin = new Thickness(0, 6, 0, 8);
             _effect.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(_effect, "Display.EffectState");
-            header.Children.Add(_effect);
-            Grid.SetRow(header, 0);
-            root.Children.Add(header);
+            Grid.SetRow(_effect, 1);
+            cardGrid.Children.Add(_effect);
 
             _body = new StackPanel();
-            _body.Margin = new Thickness(18, 4, 18, 8);
+            _body.Margin = new Thickness(0, 4, 0, 0);
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             scroll.Content = _body;
-            Grid.SetRow(scroll, 1);
-            root.Children.Add(scroll);
+            Grid.SetRow(scroll, 2);
+            cardGrid.Children.Add(scroll);
+
+            card.Child = cardGrid;
+            Grid.SetRow(card, 0);
+            root.Children.Add(card);
 
             AddPairSection("console", "厂商色彩组件", _consoleButtons, "Display.VendorConsole.",
                 new string[] { "false", "true" }, ControlSpec.ConsoleLabel, out _consoleNote,
@@ -567,7 +584,7 @@ namespace NUCFix.Ui
             AutomationProperties.SetAutomationId(_applyButton, "SettingsApply");
             Grid.SetColumn(_applyButton, 2);
             footer.Children.Add(_applyButton);
-            Grid.SetRow(footer, 2);
+            Grid.SetRow(footer, 1);
             root.Children.Add(footer);
 
             Root = root;
@@ -601,7 +618,7 @@ namespace NUCFix.Ui
             TextBlock label = new TextBlock();
             label.Text = title;
             label.FontSize = 13;
-            label.FontWeight = FontWeights.SemiBold;
+            label.FontWeight = FontWeights.Bold;
             label.Foreground = Theme.Ink;
             label.Margin = new Thickness(0, 0, 0, 6);
             section.Children.Add(label);
