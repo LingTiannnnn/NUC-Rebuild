@@ -157,7 +157,7 @@
 | 屏显提示 | 开/关 | Core `keyOsd` |
 | 数字键盘 | 开/关 | UI 本地：系统 NumLock toggle |
 | 全屏时显示吐司 | 开/关 | `HKCU\Software\NUCFix\OsdShowInFullscreen` |
-| 全局快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyEnabled` |
+| 全局快捷键 | 开/关 | `HKCU\Software\NUCFix\HotkeyEnabled` |
 | 切档快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyProfileNext` |
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
 
