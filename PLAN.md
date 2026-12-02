@@ -47,15 +47,15 @@ build.cmd               csc 分段构建入口，产物落 src/<项目>/bin
 
 ## 当前状态
 
-- 阶段门 P0–P7 全部通过。最近结果：p2 42 项、p3 170 项、p4 116 项 PASS；e2e 在 P6 通过。明细见 `docs/gate-runs.md`。
-- 补丁与基线：规格锁 `UniwillService` 1.0.3.11 与原始 SHA-256，三类补丁各自计数——29 个 WCF 转发点异常边界 + 8 个 CPU 功耗墙写回点 + 19 个显卡功耗墙写回点功能注入，重复执行幂等；`baseline/` 含文件副本、注册表导出、驱动包导出与 manifest。`restore` 正常、`--degraded`、`--prune` 三条路径都验证过。
-- Core：单实例、单客户端、单写者；31 项白名单（29 个数据写项 + 2 个热键命令项）；版本 2 状态文件、36 键启动回放；强杀客户端/服务后自行收敛。
-- UI：三级控制台，六格全部可用（能力目录 23 项、19 项已接管）；监控、性能/电池、功耗墙（CPU 与显卡）、风扇、灯效、快捷开关、显示设置、恢复默认值与启动恢复状态都已接入。
+- 阶段门 P0–P9 全部通过：P9 的 p3 190 项；P8 的 p3 190 项、p4 120 项、p2 42 项、e2e exit 0。明细见 `docs/gate-runs.md`。
+- 补丁与基线：规格锁 `UniwillService` 1.0.3.11 与原始 SHA-256，四类补丁各自计数——29 个 WCF 转发点异常边界 + 8 个 CPU 功耗墙写回点 + 19 个显卡功耗墙写回点 + 3 个风扇曲线推送点功能注入，重复执行幂等；`baseline/` 含文件副本、注册表导出、驱动包导出与 manifest。`restore` 正常、`--degraded`、`--prune` 三条路径都验证过。
+- Core：单实例、单客户端、单写者；32 项白名单（30 个数据写项 + 2 个热键命令项）；版本 3 状态文件、42 键启动回放；强杀客户端/服务后自行收敛。
+- UI：三级控制台，六格全部可用（能力目录 23 项、19 项已接管）；监控、性能/电池、功耗墙（CPU 与显卡）、风扇（含六张曲线表编辑）、灯效、快捷开关、显示设置、恢复默认值与启动恢复状态都已接入。
 - 屏显：`NUCFix.Osd.exe` 置顶不抢焦点，承载 OSD 渲染与全局热键，支持全屏抑制、分段着色与断连提示；由 UI 按开关条件自启并监督。
 - 安装器：事务化 `install` / `uninstall` / `rollback`；九个阶段逐一注入失败均能回滚；NSS 守卫 Run 链与原生启动任务两条链按原值恢复；T0 缺失时走受管 `.bak` 降级。
-- 未接管：风扇曲线编辑、Whisper 的 CPU 与显卡功耗墙、GPU D-state、键盘逐键/效果模式、光条彩虹、机箱灯、充电速率、厂商 NumPad 写项。原因与后续方向见 `docs/review-deferred.md` 和能力目录。
+- 未接管：Whisper 的 CPU 与显卡功耗墙、GPU D-state、键盘逐键/效果模式、光条彩虹、机箱灯、充电速率、厂商 NumPad 写项。原因与后续方向见 `docs/review-deferred.md` 和能力目录。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
-- 没有未完成的阶段计划；新的工作从 `docs/review-deferred.md` 的「收口方向」和能力目录的未接管项出发。
+- 下一步从 `docs/review-deferred.md` 的「收口方向」和能力目录的未接管项出发。
 
 ## 构建与验收
 
@@ -77,6 +77,8 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 | P5 | 功能接管（P5.1–P5.19） | `tools/p3`，安装相关另跑 p4 |
 | P6 | 各档位功耗墙：功能补丁 + Core 写项 + 独立页 + 注册表清理 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
 | P7 | 各档位显卡功耗墙（TGP + 动态加速）：取证 + 功能补丁 + Core 写项 + 功耗墙页扩展 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
+| P8 | 自定义风扇曲线（3 模式 × CPU/GPU，AC/DC 共用）：取证 + 功能补丁 + Core 写项与安全下限 + 曲线图编辑 + 注册表清理 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
+| P9 | 风扇曲线页打磨：UI 跨点非递减钳制、风扇转速百分比、隐藏第 0 点与填充行、左右布局；显示页白卡统一 | `tools/p3` |
 | e2e | 补丁 → 订阅压测 → 还原 | `tools/e2e` |
 
 门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`。
@@ -89,12 +91,12 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 - **不改 WindowsApps 包内文件。** 原 NSS 自启通过启动任务与配置层禁用。
 - **版本守卫。** 安装器与补丁工具校验锁定版本与原厂哈希，不匹配直接拒绝，不做兼容猜测。
 - **冲突检测。** 旧控制台在运行即阻止安装与启动。
-- **三类补丁，各自计数各自幂等。** 异常边界 pass 只捕获 `WebSocketException`、`CommunicationException`、`TimeoutException`、`ObjectDisposedException`，29 点，不把主循环包进宽泛 `catch`；CPU 功耗墙功能 pass 8 点、显卡功耗墙功能 pass 19 点，纯插入不改原指令，helper 只引 BCL 且异常时返回原值。两个功能 pass 的 helper 各自独立类型，因为它们改的是同两个 apply 方法。三个期望计数分开校验，任一不符即拒绝出件。
+- **四类补丁，各自计数各自幂等。** 异常边界 pass 只捕获 `WebSocketException`、`CommunicationException`、`TimeoutException`、`ObjectDisposedException`，29 点，不把主循环包进宽泛 `catch`；CPU 功耗墙功能 pass 8 点、显卡功耗墙功能 pass 19 点、风扇曲线功能 pass 3 点，纯插入或栈净变化 0 的替换，helper 只引 BCL 且异常时返回原值。功能 pass 的 helper 各自独立类型，因为它们改的是同一批 apply 方法。四个期望计数分开校验，任一不符即拒绝出件。
 - **硬链接。** 服务二进制与驱动存储副本共享数据块，补丁/还原只替换目录项，绝不原地写字节。
 
 ## 补丁与还原
 
-补丁规格声明目标版本、原始 SHA-256、目标方法、注入内容与期望产物哈希；`patch` 前后都校验，失败不产生输出。异常边界 IL 注入受四条实测约束：try 入口求值栈为空、`leave` 落在 try 内、指向站点的分支重定向、多 catch 区间首尾相接不重叠；该 pass 覆盖整个 WCF 回调转发层，不只修单个事件。两个功耗墙 pass 按指令形态选点（`ldfld UWPowerModeData::PL1/PL2` 与 `::CTGP/bEnalbeCTGP/DB/bEnableDB`），保留原指令再插 helper 调用，注册表 blob 是值通道，厂商仍是唯一 EC 写者。
+补丁规格声明目标版本、原始 SHA-256、目标方法、注入内容与期望产物哈希；`patch` 前后都校验，失败不产生输出。异常边界 IL 注入受四条实测约束：try 入口求值栈为空、`leave` 落在 try 内、指向站点的分支重定向、多 catch 区间首尾相接不重叠；该 pass 覆盖整个 WCF 回调转发层，不只修单个事件。两个功耗墙 pass 按指令形态选点（`ldfld UWPowerModeData::PL1/PL2` 与 `::CTGP/bEnalbeCTGP/DB/bEnableDB`），保留原指令再插 helper 调用，注册表 blob 是值通道，厂商仍是唯一 EC 写者。风扇曲线 pass 按「`ldfld {performance|standard|quiet}_table` 后紧跟 `callvirt PerfMode::SetEcRamFanModeAsync`」选点，在 `ldfld` 后插入 `call Resolve(FanModeTable)`，helper 新建并深拷贝表对象，注册表 blob 同样是值通道。
 
 备份分三层：
 

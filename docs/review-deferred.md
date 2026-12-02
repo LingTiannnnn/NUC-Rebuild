@@ -159,16 +159,16 @@ WCF 契约没有 `GetKeyboardLedsEnabled`，Core 只能回读 `HKLM\SOFTWARE\Uni
 OSD 上报 helper 16 个调用点覆盖 type 0/1/3/4/5/6/8/9，没有 type 7（PowerAdapter）；插拔电源不产生 `OsdNotification`，属厂商无实现；渲染器忽略该类型，电源吐司由屏显进程自研检测。
 
 ### 风扇曲线读写接口在厂商实现中不可达 [不修]
-AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零调用，`GetRamFanTable`/`SetRamFanTable` 取恒 null 表后不判空，必然 NullReferenceException；12 组探针在健康通道上全部 `FaultException Code=Receiver`，线形对拍一致。不通过追加 IL 补丁「修好」这两张表，超出 29 点规格范围。
+AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零调用，`GetRamFanTable`/`SetRamFanTable` 取恒 null 表后不判空，必然 NullReferenceException；12 组探针在健康通道上全部 `FaultException Code=Receiver`，线形对拍一致。不通过追加 IL 补丁「修好」这两张表；曲线编辑改由补丁在三个 `SetEcRamFanModeAsync` 推送点接管（见 `docs/recon.md` 与 `docs/core.md` 的 `fanCurve`）。
 
 ### `RestoreFanCurve` 的只读性依赖厂商版本 [取证]
 本版本 `RestoreRamFanDefaultTable` 只读 `Default_Curve_Table`，方法内无 `PerfMode`/`ACPICtrl` 调用；Core 未加运行时二进制哈希守卫（Core 无该机制，安装器状态在 console/p3 下不存在）。约束是每进程只取一次、失败只置 `fanCurveDefaultsKnown=false`，p3 断言读取后转速仍上报、窗口内无新增事件。
 
-### 曲线安全下限与高温锁定是未来口径 [候选]
-若后续版本曲线可写，写入需以厂商默认表为基准：每点 duty 不低于默认值的 80%、高温段（默认升温阈值 ≥80 °C）不低于默认值、温度阈值严格递增，越界在 Core 写入口拒绝。80%/80 °C 来自方案论证，不是厂商契约；权威默认表只能取自 `RestoreFanCurve`；暂不实施。
+### 曲线安全下限与高温锁定 [已实施]
+实施口径（Core `FanCurveState.Validate`）：每点 duty ≥ ceil(原厂×0.8)、原厂升温阈值 ≥80 °C 的行 duty ≥ 原厂、升温阈值只能提前（下限 40 °C，不晚于原厂）、降温阈值不高于原厂且不递减、哨兵行锁定、越界在 Core 写入口拒绝。原厂表非严格递增且存在 `down > up`，严格递增会拒绝原厂表自己，所以规则按「不低于原厂攻击性」写，而不是按单调性。曲线页在 UI 侧另行钳制跨点非递减：后一点风扇转速不低于前一点、也不高于后一点，允许相邻相等（原厂表本身就存在相等的相邻点）；Core 校验不含这条规则，CLI 与启动回放路径不受它约束。残余风险：把阈值整体前移到 40 °C 会让风扇提前满转，这是用户显式选择；高温段 duty 地板按原厂行计算，改到更低温度触发的行没有额外上限。
 
-### 狂暴模式与曲线写入的互斥未实测 [不修]
-`SetRamFanTable` 只写 EC RAM 索引，IL 看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式；曲线不可写，当前无需该守卫。若后续接管曲线，按最严互斥并补真机取证。
+### 狂暴模式与曲线写入的互斥 [已实施]
+`SetRamFanTable` 只写 EC RAM 索引，IL 看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式；接管后按最严互斥实施：Whisper 开启或狂暴开启时 Core 拒绝曲线写入、UI 曲线区锁灰，退出后由厂商重套当前档。
 
 ### 光条彩虹不接管，尽管服务接受写入 [不修]
 能力清单只声明 `LightbarSingleColor`，不含 `LightbarMultiColor`；NSS 默认把 AC 设为 Rainbow，真机写 `Effect=Rainbow` 被服务接受并落注册表 `Effect_AC=1`。无法判断完整支持还是未声明残留；当前只接管单色，UI 不暴露彩虹，厂商为彩虹时提示应用后改单色。

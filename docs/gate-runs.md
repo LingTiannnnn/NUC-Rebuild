@@ -49,3 +49,12 @@
 | P7 | p4 | ba12637 | RESULT: PASS | 116 | 0 | - | tools/gate/launch.ps1 -Phase P7 -Gate p4 |
 | P7 | e2e | ba12637 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7 -Gate e2e |
 | P7 | e2e | 1511201 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P7 -Gate e2e |
+| P8 | p3 | 59eac7c | RESULT: FAIL (3) | 78 | 3 | forced curve did not raise the running fan duty within 60s: 20 -> 20; sysmon push is not flowing before the fault: 444 -> 444; exception: UniwillService pid changed during writes | tools/gate/launch.ps1 -Phase P8 -Gate p3 |
+| P8 | p3 | 59eac7c | RESULT: FAIL (4) | 122 | 4 | custom active table did not raise fan duty within 90s: 20 -> 20 temp=50 mode=1 side=ac profile=Performance; exception: core status failed: exit 1; core unavailable; cannot restore performance settings; restore core exit code 4 | tools/gate/launch.ps1 -Phase P8 -Gate p3 |
+| P8 | p3 | 59eac7c | RESULT: FAIL (2) | 187 | 2 | custom table for fan mode 2 did not raise fan duty within 90s: 20 -> 20 temp= side=ac profile=Performance; osd autostart restore: runValue= expected="E:\S.H.I.T\NUC Rebuild\src\NUCFix.Ui\bin\NUCFix.Osd.exe" process=False exp... | tools/gate/launch.ps1 -Phase P8 -Gate p3 |
+| P8 | p3 | 59eac7c | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase P8 -Gate p3 |
+| P8 | p4 | 59eac7c | RESULT: PASS | 120 | 0 | - | tools/gate/launch.ps1 -Phase P8 -Gate p4 |
+| P8 | p2 | 59eac7c | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P8 -Gate p2 |
+| P8 | e2e | 59eac7c | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P8 -Gate e2e |
+| P9 | p3 | 59eac7c | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase P9 -Gate p3 |
+| P9 | p3 | 59eac7c | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase P9 -Gate p3 |
