@@ -58,3 +58,7 @@
 | P8 | e2e | 59eac7c | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P8 -Gate e2e |
 | P9 | p3 | 59eac7c | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase P9 -Gate p3 |
 | P9 | p3 | 59eac7c | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase P9 -Gate p3 |
+| log | p2 | 2e2f6c4 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase log -Gate p2 |
+| log | p3 | 2e2f6c4 | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase log -Gate p3 |
+| log | p4 | 2e2f6c4 | RESULT: PASS | 120 | 0 | - | tools/gate/launch.ps1 -Phase log -Gate p4 |
+| log | e2e | 2e2f6c4 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase log -Gate e2e |
