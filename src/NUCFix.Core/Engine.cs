@@ -540,7 +540,7 @@ namespace NUCFix.Core
             if (_sysMonResubscribedUtc == DateTime.MinValue)
             {
                 string error;
-                bool ok = client.Subscribe(out error);
+                bool ok = client.Subscribe(out error, true);
                 _sysMonResubscribedUtc = now;
                 _log.Write("sysmon silent " + ((long)(now - _sysMonChangedUtc).TotalMilliseconds)
                     + "ms; resubscribed ok=" + ok + (string.IsNullOrEmpty(error) ? "" : " error=" + error));
@@ -727,7 +727,7 @@ namespace NUCFix.Core
             string partial = null;
             bool anySucceeded;
 
-            if (!client.Connect(out error))
+            if (!client.Connect(out error, _connectFailures == 0))
             {
                 FailConnect(client, error);
                 return;
@@ -735,7 +735,7 @@ namespace NUCFix.Core
 
             if (Stopped(client)) return;
 
-            if (!client.Subscribe(out error))
+            if (!client.Subscribe(out error, _connectFailures == 0))
             {
                 FailConnect(client, error);
                 return;

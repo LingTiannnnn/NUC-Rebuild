@@ -49,7 +49,7 @@ namespace NUCFix.Core
             }
         }
 
-        public bool Connect(out string error)
+        public bool Connect(out string error, bool logDetail)
         {
             error = null;
             try
@@ -78,7 +78,7 @@ namespace NUCFix.Core
             }
             catch (Exception ex)
             {
-                _log.Error("connect", ex);
+                if (logDetail) _log.Error("connect", ex);
                 // localized WCF messages do not survive every console code page intact;
                 // keep the pipe payload ASCII and the detail in the log
                 error = ex.GetType().Name;
@@ -87,7 +87,7 @@ namespace NUCFix.Core
             }
         }
 
-        public bool Subscribe(out string error)
+        public bool Subscribe(out string error, bool logDetail)
         {
             error = null;
             try
@@ -99,7 +99,7 @@ namespace NUCFix.Core
             }
             catch (Exception ex)
             {
-                _log.Error("subscribe", ex);
+                if (logDetail) _log.Error("subscribe", ex);
                 error = ex.GetType().Name;
                 return false;
             }

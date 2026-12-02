@@ -189,7 +189,6 @@ namespace NUCFix.Core
                 return;
             }
 
-            _log.Write("pipe client connected");
             Session session = null;
             StreamReader reader = null;
             StreamWriter writer = null;
@@ -226,7 +225,6 @@ namespace NUCFix.Core
                 if (reader != null) reader.Dispose();
                 server.Dispose();
                 Interlocked.Exchange(ref _activeClient, 0);
-                _log.Write("pipe client disconnected");
             }
         }
 

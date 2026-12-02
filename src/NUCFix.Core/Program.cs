@@ -88,6 +88,10 @@ namespace NUCFix.Core
                 }
             }
 
+            // Each service or console run gets a fresh core.log; --selftest and --help never
+            // reach this point, so checks cannot evict run history.
+            Logger.RotateForNewRun();
+
             if (!console)
             {
                 Logger serviceLog = new Logger(false);

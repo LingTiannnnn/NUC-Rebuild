@@ -51,6 +51,7 @@ namespace NUCFix.Core
             OsdEventCache();
             OsdPushPipe();
             SessionWatchdog();
+            LogRotation();
             ConsoleComponentKnowledge();
             PerformanceProfileRefresh();
             EngineLifecycle();
@@ -2138,6 +2139,49 @@ namespace NUCFix.Core
                 "watchdog: a silent client is ended once the handshake budget runs out");
             Check(!PipeServer.ShouldForceClose(0, 600000, true),
                 "watchdog: an idle but talking client is never ended by the handshake rule");
+        }
+
+        // The bak chain must shift by exactly one generation per run start and never grow
+        // past three backups; an empty or missing current file must evict nothing.
+        private static void LogRotation()
+        {
+            string directory = NewTempDirectory("log-bak");
+            string path = Path.Combine(directory, "core.log");
+
+            try
+            {
+                File.WriteAllText(path, "gen0");
+                File.WriteAllText(path + ".bak1", "gen-1");
+                File.WriteAllText(path + ".bak2", "gen-2");
+                File.WriteAllText(path + ".bak3", "gen-3");
+
+                Logger.RotateForNewRun(directory);
+
+                Check(!File.Exists(path), "log rotation: the current file is moved away");
+                Check(File.Exists(path + ".bak1") && File.ReadAllText(path + ".bak1") == "gen0",
+                    "log rotation: the current file becomes bak1");
+                Check(File.ReadAllText(path + ".bak2") == "gen-1", "log rotation: bak1 becomes bak2");
+                Check(File.ReadAllText(path + ".bak3") == "gen-2", "log rotation: bak2 becomes bak3");
+                Check(!File.Exists(path + ".bak4"), "log rotation: the oldest generation is dropped");
+
+                File.WriteAllText(path, "");
+                Logger.RotateForNewRun(directory);
+                Check(File.ReadAllText(path + ".bak1") == "gen0",
+                    "log rotation: an empty current file shifts nothing");
+
+                File.Delete(path);
+                Logger.RotateForNewRun(directory);
+                Check(File.ReadAllText(path + ".bak1") == "gen0",
+                    "log rotation: a missing current file shifts nothing");
+
+                string absent = Path.Combine(directory, "absent");
+                Logger.RotateForNewRun(absent);
+                Check(!Directory.Exists(absent), "log rotation: a missing directory is not created");
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
         }
 
         // The top-level guard must keep the loop iterating without swallowing a business failure.

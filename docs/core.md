@@ -51,7 +51,7 @@
 | `--selftest` | 进程内自检，不接触硬件 |
 
 - 环境变量：`NUCFIX_PIPE`、`NUCFIX_OSD_PIPE`、`NUCFIX_ADDRESS`、`NUCFIX_AUTOSTART_SERVICE=0`。
-- 日志：`%ProgramData%\NUCFix\logs\core.log`；超过 4 MB 轮转到 `core.log.1`；console 模式同时写 stdout。
+- 日志：`%ProgramData%\NUCFix\logs\core.log`；每次服务或 `--console` 启动时把现有日志轮转为 `core.log.bak1`（`bak1`→`bak2`→`bak3`，只保留 3 份）；单次运行内超过 4 MB 以同样方式轮转；`--selftest` 不轮转；console 模式同时写 stdout。
 - 启动拒绝：退出码 `3` 端点非回环；`4` 管道名已有实例；`5` 管道名不可用（被占用或实例已满）。
 - 互斥体：`Global\NUCFix.Core.instance.<pipe>`；无法创建全局对象时退化为会话内互斥，由管道占用探测兜底。
 - 占用探测：Core 先以客户端身份连接管道名，连上即视为占用；探测被拒绝访问只记警告，互斥体才是实例判据。
