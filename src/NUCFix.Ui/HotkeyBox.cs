@@ -6,8 +6,8 @@ using System.Windows.Input;
 namespace NUCFix.Ui
 {
     // A read-only box that records a key press instead of typing it. Escape leaves the previous
-    // binding alone, Backspace clears it, and a modifier-only press is ignored so the user can
-    // hold Ctrl+Shift+Alt before the main key.
+    // binding alone, Backspace reports a clear (the page stages "off"), and a modifier-only press
+    // is ignored so the user can hold Ctrl+Shift+Alt before the main key.
     internal sealed class HotkeyBox : TextBox
     {
         public HotkeyBox()

@@ -1396,6 +1396,65 @@ namespace NUCFix.Ui
                 }
             }
 
+            // Clearing a hotkey is a real preference: the capture stages "off", apply writes a
+            // present-but-empty REG_SZ, and the read side reports it as not listening. The user's
+            // binding is restored in finally, like the fullscreen flag above.
+            string bindingName = "HotkeyBenchmark";
+            object originalBinding = null;
+            using (Microsoft.Win32.RegistryKey key =
+                Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                originalBinding = key == null ? null : key.GetValue(bindingName);
+            }
+            try
+            {
+                using (Microsoft.Win32.RegistryKey key =
+                    Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.SetValue(bindingName, "Ctrl+Shift+Alt+J", Microsoft.Win32.RegistryValueKind.String);
+                }
+                SettingsPage cleared = new SettingsPage();
+                cleared.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+                typeof(SettingsPage).GetMethod("OnHotkeyCaptured",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    .Invoke(cleared, new object[] { "hotkeyBenchmark", "" });
+                Check(report, ref failures,
+                    cleared.RowState(7) == "staged" && cleared.RowSelected(7) == HotkeySpec.Off &&
+                    cleared.HasStagedHotkeys() && cleared.ApplyButton.IsEnabled,
+                    "shortcuts: clearing a hotkey stages an explicit off and lights apply");
+                Check(report, ref failures,
+                    ControlSpec.CanonicalValue("hotkeyProfileNext", "") == null &&
+                    ControlSpec.CanonicalValue("hotkeyProfileNext", HotkeySpec.Off) == HotkeySpec.Off &&
+                    ControlSpec.HotkeyProfileNextSpec.Labeler(HotkeySpec.Off) == "未设置" &&
+                    HotkeySpec.Normalize(HotkeySpec.Off) == null,
+                    "shortcuts: the off sentinel is stageable but never parses as a binding");
+
+                typeof(SettingsPage).GetMethod("Apply",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    .Invoke(cleared, null);
+                cleared.ApplyHotkeyPreferences();
+                cleared.ApplyCompleted(0, 0, false, "");
+                Check(report, ref failures,
+                    SettingsPage.ReadHotkeyBinding("hotkeyBenchmark") == HotkeySpec.Off &&
+                    cleared.RowCurrent(7) == "当前：未设置" && cleared.RowState(7) == "ready",
+                    "shortcuts: applying a cleared hotkey writes an empty value and reads back off");
+                Check(report, ref failures,
+                    cleared.SelectValue("hotkeyBenchmark", HotkeySpec.Off) &&
+                    !cleared.ApplyButton.IsEnabled,
+                    "shortcuts: clearing an already cleared hotkey stages nothing");
+            }
+            finally
+            {
+                using (Microsoft.Win32.RegistryKey key =
+                    Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    if (originalBinding == null) key.DeleteValue(bindingName, false);
+                    else key.SetValue(bindingName, originalBinding);
+                    if (key.ValueCount == 0)
+                        Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
+                }
+            }
+
             Check(report, ref failures, ControlSpec.CanonicalValue("keyWinLock", "True") == "true" &&
                 ControlSpec.CanonicalValue("keyFnLock", "FALSE") == "false" &&
                 ControlSpec.CanonicalValue("numLock", "TRUE") == "true" &&

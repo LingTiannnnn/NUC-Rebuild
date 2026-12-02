@@ -18,6 +18,10 @@ namespace NUCFix.Ui
         public const string DefaultProfileNext = "Ctrl+Shift+Alt+K";
         public const string DefaultBenchmark = "Ctrl+Shift+Alt+L";
 
+        // Staged form of a cleared binding. The registry stores an empty REG_SZ instead; staging
+        // needs a non-empty value because "" already means "nothing staged". TryParse rejects it.
+        public const string Off = "none";
+
         public static bool TryParse(string text, out uint modifiers, out uint key)
         {
             modifiers = 0;

@@ -189,6 +189,20 @@ namespace NUCFix.Osd
                 && !HotkeySpec.TryParse(null, out binding) && !HotkeySpec.TryParse("Ctrl+F25", out binding)
                 && !HotkeySpec.TryParse("Ctrl+Nope", out binding),
                 "osd hotkey: malformed or unknown bindings are refused");
+
+            Check(HotkeyHost.TryBinding("", HotkeySpec.DefaultProfileNext, out binding)
+                && binding.Key == 0 && binding.Modifiers == 0
+                && HotkeyHost.TryBinding(null, HotkeySpec.DefaultBenchmark, out binding)
+                && binding.Key == 0,
+                "osd hotkey: an explicitly cleared binding stays unregistered");
+            Check(HotkeyHost.TryBinding("nonsense", HotkeySpec.DefaultProfileNext, out binding)
+                && binding.Key == 'K' && binding.Modifiers != 0,
+                "osd hotkey: an invalid binding still falls back to the default");
+            Check(HotkeyPrefs.PrefText(null, HotkeySpec.DefaultProfileNext) == HotkeySpec.DefaultProfileNext
+                && HotkeyPrefs.PrefText("", HotkeySpec.DefaultProfileNext) == ""
+                && HotkeyPrefs.PrefText("Ctrl+Shift+Alt+J", HotkeySpec.DefaultProfileNext) == "Ctrl+Shift+Alt+J",
+                "osd hotkey: only a missing preference falls back to the default");
+
             Check(HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out binding)
                 && HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out binding),
                 "osd hotkey: both shipped defaults parse");

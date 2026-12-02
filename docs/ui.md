@@ -162,8 +162,8 @@
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
 
 - 前三行是 Core 写项，本组厂商项已全部接管；后五行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
-- `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。
-- 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
+- `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
+- 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
 - 数字键盘开＝87 键改键区出数字；写系统 NumLock toggle，不依赖后端、不进期望状态；吐司只在物理 Fn+NumLock 时出现，从 UI 写不弹。注入按键是异步的，同一帧读不到新态，所以应用后该行先停在用户选的值上，待某次刷新读到 toggle 与请求一致，再由通用的「staged 与实测相等才清」规则交还实测值——与其他开关同一条渲染链。
 - 充电速率不在能力目录内（厂商没有实现），不渲染控件也不显示为待接管。
@@ -173,7 +173,7 @@
 - 进程：`NUCFix.Osd.exe` 置顶、不抢焦点、不接收点击；工作区底部居中、任务栏之上；约 1.5 秒自动隐藏，新事件重置计时。
 - 条件自启：`keyOsd=true` 时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；`false` 时删值并结束进程。每次快照按观察到的 `keyOsd` 对账，同时看进程：开而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
 - 管道：经 `NUCFix.Osd.v1` 取事件，回送 `{"event":"intent","item":"profileNext"|"benchmarkToggle"}`；不连厂商服务；退避预算内管道始终不可达即自行退出，由 UI 冷却后重拉。
-- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。
+- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。
 - 全屏抑制：读 `HKCU\Software\NUCFix\OsdShowInFullscreen`；为 0 且前景窗口覆盖吐司所在屏的整个显示器矩形（排除桌面与 shell 窗口）时跳过。默认关；主显示器恒含 (0,0)，按 (0,0) 取屏与按主屏工作区定位是同一块。
 - 分段着色：三档性能（高性能/均衡/省电）整串加粗，色 `#6AC7E5`/白/`#00B260`；「狂暴模式」整串 `#E74856` 加粗；开关类与电源只染尾部状态词，开/已开启/已解锁/已连接 `#6AC7E5`，关/已关闭/已锁定/已断开 `#E74856`，其余白色；键盘亮度三档与未知文案白色。由 `OsdText.Segment` 决定，文案由 `OsdCodes` 拥有；面板底色 `0x22,0x26,0x2E`、alpha `0xCE`。
 - 断连：意图发不到 Core 时渲染器弹「控制服务已断开」（前缀白、尾词「已断开」红）；屏显关时不弹，与「关屏显只关渲染」一致。

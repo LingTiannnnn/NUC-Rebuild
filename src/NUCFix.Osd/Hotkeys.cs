@@ -133,6 +133,7 @@ namespace NUCFix.Osd
 
         public event Action<string> Pressed;
 
+        // "Registered" means held or intentionally cleared; Tick uses it to decide retries.
         public bool ProfileNextRegistered { get { return _profileNextRegistered; } }
         public bool BenchmarkRegistered { get { return _benchmarkRegistered; } }
 
@@ -170,7 +171,9 @@ namespace NUCFix.Osd
         private bool Register(int id, HotkeyBinding binding)
         {
             UnregisterHotKey(_source.Handle, id);
-            if (binding.Key == 0) return false;
+            // A cleared binding holds nothing; report it as satisfied so Tick retries neither it
+            // nor its sibling.
+            if (binding.Key == 0) return true;
             return RegisterHotKey(_source.Handle, id, binding.Modifiers, binding.Key);
         }
 
@@ -225,11 +228,16 @@ namespace NUCFix.Osd
             {
                 object flag = key.GetValue("HotkeyEnabled");
                 if (flag is int) enabled = (int)flag != 0;
-                string a = key.GetValue("HotkeyProfileNext") as string;
-                string b = key.GetValue("HotkeyBenchmark") as string;
-                if (!string.IsNullOrEmpty(a)) profileNext = a;
-                if (!string.IsNullOrEmpty(b)) benchmark = b;
+                profileNext = PrefText(key.GetValue("HotkeyProfileNext"), profileNext);
+                benchmark = PrefText(key.GetValue("HotkeyBenchmark"), benchmark);
             }
+        }
+
+        // Present-but-empty means the user cleared the binding; only a missing value falls back.
+        internal static string PrefText(object raw, string fallback)
+        {
+            string text = raw as string;
+            return text == null ? fallback : text;
         }
     }
 
@@ -262,6 +270,19 @@ namespace NUCFix.Osd
             return profileOk && benchmarkOk ? "" : "retry";
         }
 
+        // Empty text is an explicit clear: the slot stays unregistered. Invalid text still falls
+        // back to the shipped default, so a corrupted value cannot silently free the slot.
+        internal static bool TryBinding(string text, string fallback, out HotkeyBinding binding)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                binding = new HotkeyBinding();
+                return true;
+            }
+            if (HotkeySpec.TryParse(text, out binding)) return true;
+            return HotkeySpec.TryParse(fallback, out binding);
+        }
+
         public void Tick()
         {
             bool enabled;
@@ -290,17 +311,17 @@ namespace NUCFix.Osd
             else
             {
                 HotkeyBinding profileNext, benchmark;
-                if (!HotkeySpec.TryParse(profileText, out profileNext))
-                    HotkeySpec.TryParse(HotkeySpec.DefaultProfileNext, out profileNext);
-                if (!HotkeySpec.TryParse(benchmarkText, out benchmark))
-                    HotkeySpec.TryParse(HotkeySpec.DefaultBenchmark, out benchmark);
+                TryBinding(profileText, HotkeySpec.DefaultProfileNext, out profileNext);
+                TryBinding(benchmarkText, HotkeySpec.DefaultBenchmark, out benchmark);
                 _hotkeys.Apply(profileNext, benchmark);
                 _appliedProfile = profileText;
                 _appliedBenchmark = benchmarkText;
             }
             _registered = true;
-            LogOnce("profileNext=" + profileText + " ok=" + _hotkeys.ProfileNextRegistered
-                + " | benchmark=" + benchmarkText + " ok=" + _hotkeys.BenchmarkRegistered);
+            LogOnce("profileNext=" + (profileText.Length == 0 ? "(off)" : profileText)
+                + " ok=" + _hotkeys.ProfileNextRegistered
+                + " | benchmark=" + (benchmarkText.Length == 0 ? "(off)" : benchmarkText)
+                + " ok=" + _hotkeys.BenchmarkRegistered);
         }
 
         // The retry runs every second, so an unchanged result must not append a line every

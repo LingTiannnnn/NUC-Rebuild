@@ -98,11 +98,16 @@ namespace NUCFix.Ui
 
         public static readonly ControlSpec HotkeyProfileNextSpec =
             new ControlSpec("hotkeyProfileNext", "shortcuts", "切档快捷键",
-                new string[] { }, delegate(string value) { return value; });
+                new string[] { }, HotkeyLabel);
 
         public static readonly ControlSpec HotkeyBenchmarkSpec =
             new ControlSpec("hotkeyBenchmark", "shortcuts", "狂暴模式快捷键",
-                new string[] { }, delegate(string value) { return value; });
+                new string[] { }, HotkeyLabel);
+
+        private static string HotkeyLabel(string value)
+        {
+            return value == HotkeySpec.Off ? "未设置" : value;
+        }
 
         public static ControlSpec Find(string item)
         {
@@ -142,7 +147,8 @@ namespace NUCFix.Ui
                 if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
                 return null;
             }
-            if (item == "hotkeyProfileNext" || item == "hotkeyBenchmark") return HotkeySpec.Normalize(value);
+            if (item == "hotkeyProfileNext" || item == "hotkeyBenchmark")
+                return value == HotkeySpec.Off ? HotkeySpec.Off : HotkeySpec.Normalize(value);
             if (item == "profileNext" || item == "benchmarkToggle")
                 return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ? "true" : null;
 
@@ -703,8 +709,13 @@ namespace NUCFix.Ui
             string fallback = profileNext ? HotkeySpec.DefaultProfileNext : HotkeySpec.DefaultBenchmark;
             using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
             {
-                string raw = key == null ? null : key.GetValue(name) as string;
-                return HotkeySpec.Normalize(raw) ?? fallback;
+                object raw = key == null ? null : key.GetValue(name);
+                string text = raw as string;
+                if (text == null) return fallback;
+                // Present but empty is an explicit "do not listen"; a missing value still means
+                // the shipped default, matching the renderer's read.
+                if (text.Length == 0) return HotkeySpec.Off;
+                return HotkeySpec.Normalize(text) ?? fallback;
             }
         }
 
@@ -730,9 +741,11 @@ namespace NUCFix.Ui
             foreach (string[] binding in bindings)
             {
                 if (binding[2].Length == 0) continue;
+                // The sentinel stays inside the UI; the renderer reads present-but-empty as "off".
+                string stored = binding[2] == HotkeySpec.Off ? "" : binding[2];
                 using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
                 {
-                    key.SetValue(binding[1], binding[2], Microsoft.Win32.RegistryValueKind.String);
+                    key.SetValue(binding[1], stored, Microsoft.Win32.RegistryValueKind.String);
                 }
                 RemoveStaged(binding[0]);
             }
@@ -744,9 +757,8 @@ namespace NUCFix.Ui
             RowView row = FindRow(item);
             if (text.Length == 0)
             {
-                RemoveStaged(item);
-                if (row != null) row.Note.Text = "";
-                UpdateRows();
+                // Clearing is a real preference: stage "off" so Apply can persist it.
+                SelectValue(item, HotkeySpec.Off);
                 return;
             }
             string normalized = HotkeySpec.Normalize(text);
@@ -1185,7 +1197,7 @@ namespace NUCFix.Ui
                     row.Hotkey.Captured += delegate(string text) { OnHotkeyCaptured(captured, text); };
                     AutomationProperties.SetAutomationId(row.Hotkey, "Setting." + captured);
                 }
-                row.Hotkey.Binding = selected;
+                row.Hotkey.Binding = row.Spec.Labeler(selected);
                 row.Hotkey.IsEnabled = row.Enabled;
                 row.Options.Children.Add(row.Hotkey);
 
@@ -1193,7 +1205,7 @@ namespace NUCFix.Ui
                 hint.FontSize = 10;
                 hint.Foreground = Theme.Muted;
                 hint.VerticalAlignment = VerticalAlignment.Center;
-                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空";
+                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空（不监听）";
                 row.Options.Children.Add(hint);
                 return;
             }
