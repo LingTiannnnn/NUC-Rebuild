@@ -62,3 +62,5 @@
 | log | p3 | 2e2f6c4 | RESULT: PASS | 190 | 0 | - | tools/gate/launch.ps1 -Phase log -Gate p3 |
 | log | p4 | 2e2f6c4 | RESULT: PASS | 120 | 0 | - | tools/gate/launch.ps1 -Phase log -Gate p4 |
 | log | e2e | 2e2f6c4 | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase log -Gate e2e |
+| P10 | p2 | 413ecc7 | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P10 -Gate p2 |
+| P10 | p3 | 413ecc7 | RESULT: PASS | 194 | 0 | - | tools/gate/launch.ps1 -Phase P10 -Gate p3 |
