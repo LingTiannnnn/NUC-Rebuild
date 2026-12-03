@@ -47,6 +47,7 @@ namespace NUCFix.Core
         private const int SetBodyBudgetMs = 4500;
         private const int ConfirmWindowMs = 2000;
         private const int ConfirmPollMs = 100;
+        private const int RefreshBodyBudgetMs = 15000;
         // The vendor pushes each channel about every two seconds. StopMonitoring is a
         // vendor-wide switch, so any other client can stop the push for this one too.
         private const int SysMonSilenceMs = 15000;
@@ -208,7 +209,8 @@ namespace NUCFix.Core
 
                 string error;
                 bool anySucceeded;
-                bool complete = client.Refresh(out error, out anySucceeded);
+                DateTime deadlineUtc = DateTime.UtcNow.AddMilliseconds(RefreshBodyBudgetMs);
+                bool complete = client.Refresh(out error, out anySucceeded, deadlineUtc);
                 _cache.SetError(complete ? "" : "refresh partial: " + error);
                 return new RefreshOutcome { Snapshot = _cache.Build(), Read = anySucceeded };
             });
@@ -623,6 +625,7 @@ namespace NUCFix.Core
                 if (PerformanceControls.MatchesReadback(baseItem, item.Value, live))
                 {
                     replay.Complete(item, true, "");
+                    RemoveReplayFactoryCurve(item, baseItem);
                     FinishReplayItem();
                     return;
                 }
@@ -653,6 +656,7 @@ namespace NUCFix.Core
                 else
                 {
                     replay.Complete(item, write.Confirmed, write.Error);
+                    if (write.Confirmed) RemoveReplayFactoryCurve(item, baseItem);
                     _log.Write("startup replay item=" + item.Key + " value=" + item.Value
                         + " confirmed=" + write.Confirmed + " observed=" + write.Observed
                         + " error=" + (write.Error ?? ""));
@@ -673,12 +677,27 @@ namespace NUCFix.Core
             _cache.SetRestore(_replay.Status());
         }
 
+        private void RemoveReplayFactoryCurve(ReplayItem item, string baseItem)
+        {
+            ReplayController replay = _replay;
+            if (replay == null) return;
+            if (baseItem != "fanCurve" || !FanCurveState.IsFactoryText(item.Value)) return;
+            if (!replay.NoteManualRemoved(baseItem, item.Value)) return;
+            string error;
+            DesiredState state = replay.ValuesState();
+            if (_store.Save(state, out error)) replay.MarkSaved(state.SavedUtc);
+        }
+
         private void PersistConfirmed(string item, string canonical)
         {
             ReplayController replay = _replay;
             if (replay == null) return;
 
-            if (replay.NoteManualConfirmed(item, canonical))
+            bool removed = item == "fanCurve" && FanCurveState.IsFactoryText(canonical);
+            bool noted = removed
+                ? replay.NoteManualRemoved(item, canonical)
+                : replay.NoteManualConfirmed(item, canonical);
+            if (noted)
             {
                 string error;
                 DesiredState state = replay.ValuesState();
@@ -743,7 +762,8 @@ namespace NUCFix.Core
 
             if (Stopped(client)) return;
 
-            if (!client.Refresh(out error, out anySucceeded))
+            DateTime deadlineUtc = DateTime.UtcNow.AddMilliseconds(RefreshBodyBudgetMs);
+            if (!client.Refresh(out error, out anySucceeded, deadlineUtc))
             {
                 if (!client.IsOpen || !anySucceeded)
                 {

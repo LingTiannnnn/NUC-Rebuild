@@ -27,7 +27,8 @@ namespace NUCFix.Core
         private string _displayType = "";
         private int _displayIndex = -1;
 
-        // One attempt per process: the vendor's default tables are EC-derived constants.
+        // One attempt per client instance: the vendor's default tables are EC-derived constants.
+        // A reconnect builds a new client and retries; a budget-aborted attempt is not counted.
         private volatile bool _fanCurveDefaultsAttempted;
         private volatile List<FanCurveSetting> _fanCurveDefaultCurves;
 
@@ -105,11 +106,12 @@ namespace NUCFix.Core
             }
         }
 
-        public bool Refresh(out string error, out bool anySucceeded)
+        public bool Refresh(out string error, out bool anySucceeded, DateTime deadlineUtc)
         {
             error = null;
             anySucceeded = false;
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetFeatures(_proxy.GetSupportedFeatures());
@@ -120,6 +122,7 @@ namespace NUCFix.Core
                 error = "features " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetState(_proxy.GetCurrentState());
@@ -130,6 +133,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "state " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetProfiles(_proxy.GetCurrentProfiles());
@@ -140,6 +144,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "profiles " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 int charge = _proxy.GetBatteryChargingLevel();
@@ -152,6 +157,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "battery " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 WhisperModeType type = _proxy.GetWhisperModeType();
@@ -164,6 +170,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "whisper " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetKeyStates(_proxy.GetCurrentKeyStates());
@@ -174,6 +181,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "keys " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetDisplayModes(_proxy.GetSavedDisplayModes());
@@ -184,6 +192,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "display modes " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 // The callback updates the cache; re-apply the returned type as a fallback so
@@ -199,6 +208,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "display " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetKeyboardProfile(_proxy.GetCurrentKeyboardLedProfile());
@@ -233,6 +243,7 @@ namespace NUCFix.Core
             ReadPowerWalls();
             ReadGpuPowerWalls();
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 Tuple<int, int> timers = _proxy.GetIdleTimerValue();
@@ -244,6 +255,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "keyboard idle " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetLightbarProfile(_proxy.GetCurrentLightbarProfile());
@@ -254,6 +266,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "lightbar " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 Tuple<int, int> lightbarTimers = _proxy.GetLightBarIdleTimerValue();
@@ -265,6 +278,7 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "lightbar idle " + ex.GetType().Name;
             }
 
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
             try
             {
                 _cache.SetAurora(_proxy.GetProjectAuroraState());
@@ -275,15 +289,31 @@ namespace NUCFix.Core
                 error = (error == null ? "" : error + "; ") + "aurora " + ex.GetType().Name;
             }
 
-            ReadFanCurveDefaults();
+            if (RefreshAbandoned(ref error, deadlineUtc)) return false;
+            ReadFanCurveDefaults(deadlineUtc);
             ReadFanCurves();
 
             return error == null;
         }
 
+        // A wedged backend can burn SendTimeout (10s) on every call; a total budget keeps the
+        // single worker from being parked for minutes and lets the watchdog and reconnect run.
+        internal static bool RefreshBudgetExceeded(DateTime deadlineUtc, DateTime nowUtc, bool channelUsable)
+        {
+            return !channelUsable || nowUtc >= deadlineUtc;
+        }
+
+        private bool RefreshAbandoned(ref string error, DateTime deadlineUtc)
+        {
+            bool usable = IsOpen && !_faulted;
+            if (!RefreshBudgetExceeded(deadlineUtc, DateTime.UtcNow, usable)) return false;
+            error = (error == null ? "" : error + "; ") + (usable ? "refresh budget" : "refresh channel");
+            return true;
+        }
+
         // GetFanCurve and SetFanTable dereference AC/DC curve tables the vendor never assigns,
         // so RestoreFanCurve is the only reachable curve entry point on this version.
-        public void ReadFanCurveDefaults()
+        public void ReadFanCurveDefaults(DateTime deadlineUtc)
         {
             if (_fanCurveDefaultsAttempted) return;
             _fanCurveDefaultsAttempted = true;
@@ -296,7 +326,14 @@ namespace NUCFix.Core
                     foreach (FanType type in new FanType[] { FanType.Cpu, FanType.Gpu })
                     {
                         foreach (bool ac in new bool[] { true, false })
+                        {
+                            if (RefreshBudgetExceeded(deadlineUtc, DateTime.UtcNow, IsOpen && !_faulted))
+                            {
+                                _fanCurveDefaultsAttempted = false;
+                                return;
+                            }
                             curves.Add(proxy.RestoreFanCurve(mode, type, ac));
+                        }
                     }
                 }
                 _cache.SetFanCurveDefaults(curves);

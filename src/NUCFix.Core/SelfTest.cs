@@ -47,6 +47,7 @@ namespace NUCFix.Core
             FanCurveStateCache();
             FanCurveParsing();
             FanCurveRules();
+            RefreshBudget();
             LightbarStateCache();
             OsdEventCache();
             OsdPushPipe();
@@ -1902,6 +1903,41 @@ namespace NUCFix.Core
             value.Table.Duty[8] = 144;
             Check(FanCurveState.Validate(value, baseline) == "",
                 "fan curve: the transition row accepts the floor");
+
+            List<FanCurveSetting> settings = new List<FanCurveSetting>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (FanType type in new FanType[] { FanType.Cpu, FanType.Gpu })
+                {
+                    foreach (bool ac in new bool[] { true, false }) settings.Add(FanCurve(mode, type, ac));
+                }
+            }
+            byte[] baselineBytes = FanCurveState.BaselineFromDefaults(settings);
+            FanCurveTable factoryRow = FanCurveState.ReadBaselineTable(baselineBytes, 1, true);
+            FanCurveTable changedDuty = factoryRow != null ? factoryRow.Copy() : null;
+            FanCurveTable changedTransition = factoryRow != null ? factoryRow.Copy() : null;
+            if (changedDuty != null)
+            {
+                changedDuty.Duty[7] = 161;
+                changedTransition.Duty[8] = 179;
+            }
+            Check(baselineBytes != null && factoryRow != null &&
+                FanCurveState.MatchesBaseline(factoryRow, baselineBytes, 1, true) &&
+                !FanCurveState.MatchesBaseline(changedDuty, baselineBytes, 1, true) &&
+                !FanCurveState.MatchesBaseline(changedTransition, baselineBytes, 1, true) &&
+                !FanCurveState.MatchesBaseline(factoryRow, null, 1, true) &&
+                !FanCurveState.MatchesBaseline(factoryRow, new byte[10], 1, true),
+                "fan curve: a table equal to the factory rows matches the baseline, any byte change does not");
+        }
+
+        private static void RefreshBudget()
+        {
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Check(!UniwillClient.RefreshBudgetExceeded(now.AddSeconds(1), now, true) &&
+                UniwillClient.RefreshBudgetExceeded(now, now, true) &&
+                UniwillClient.RefreshBudgetExceeded(now.AddSeconds(-1), now, true) &&
+                UniwillClient.RefreshBudgetExceeded(now.AddSeconds(1), now, false),
+                "refresh: the total budget or a broken channel abandons the remaining reads");
         }
 
         private static void LightbarStateCache()

@@ -11,7 +11,7 @@
 - 单写者：所有 WCF 调用（含硬件写）都在一个工作线程上，命令合并、串行执行。
 - 写确认：只有 getter 回读等于规范串才更新 `desired`；写失败不回滚已确认的硬件写入。
 - 白名单：`set` 只接受 32 项（30 个数据项 + 2 个热键命令项），白名单外返回 `unknown item`。
-- 回放：只回放状态文件中的 32 个键；连接稳定 30 秒后执行一轮，完成项不重复。
+- 回放：只回放状态文件中的 42 个键；连接稳定 30 秒后执行一轮，完成项不重复。
 - 未知语义：读取失败或断连不清除 known 标志，字段保留上次有效值；缺键按 unknown 处理。
 - 网络：端点只接受回环地址；WCF 绑定 `Security=None`，控制流量不出本机。
 - OSD：第二条管道只推不读，供 `NUCFix.Osd.exe` 消费；主管道仍是启动判据。
@@ -63,13 +63,13 @@
 - 端点：`ws`/`http` + `Uri.IsLoopback`；其它地址直接拒绝启动。
 - 首连：`SysMonitorSubscribe` 全部 11 种 `SysMonType`，再读取特性、性能状态、电池、Whisper、Aurora 建立缓存。
 - 断连：通道 faulted 或关闭后旧客户端整体丢弃，按 1s → 2s → 4s → 8s → 10s 退避重连。
-- 超时：接收超时 8 秒是会话空闲超时，订阅通知会重置；单次请求/应答上限为发送超时 10 秒；一轮刷新约 13 次调用。
+- 超时：接收超时 8 秒是会话空闲超时，订阅通知会重置；单次请求/应答上限为发送超时 10 秒。一轮刷新是 14 次请求/应答 + 1 次单向显示模式回读，首连另加 12 次默认曲线读；刷新总预算 15 秒，超预算或通道失效即放弃余下读取，错误记 `refresh budget`/`refresh channel`。
 - 停机：`Stop` 用 `Join(5000)` 封顶，worker 是后台线程，超时后继续收尾；连接阶段另有 `OpenTimeout` 5 秒，最坏约 5.3 秒。
 - 拉起：连续失败 ≥2 次时尝试 `ServiceController.Start()`；启动后每 500 ms 轮询 Running，最多 15 秒；成功即重置退避。
 - 重连后重新订阅；缓存保留旧值并带 `updatedUtc`/`ageMs`；`reconnectCount` 递增，`lastError` 记录异常类型名。
 - 监控看门狗：以 `notifications` 计数为唯一活性判据（`lastReadUtc` 会被每 5 秒的组件重读推进，不能代替）。已连接但 15 秒无新推送即在现有通道上重调 `SysMonitorSubscribe` 并记日志；再 15 秒仍静默才丢弃会话走重连。连接成功时看门狗状态复位。
 - 为什么需要：`StopMonitoring()` 是厂商全局开关，别的客户端调它就把本 Core 的推送一起停掉，而通道仍健康、`connected` 仍 true。实测重订阅即可恢复，不必重连。
-- 部分读取：任一项失败仍视为可用连接，`lastError` 保留 `refresh partial: ...`；全部读取项失败或通道失效才重连。
+- 部分读取：任一项失败仍视为可用连接，`lastError` 保留 `refresh partial: ...`（超预算与通道失效按 `refresh budget`/`refresh channel` 记入同一串）；全部读取项失败或通道失效才重连。
 - 错误：`lastError` 只放异常类型名，WCF 本地化消息在代码页转换中会损坏 JSON；刷新异常保留内层类型。
 
 ## 主管道
@@ -168,9 +168,9 @@ u/d ∈ 0–255（255 是无阈值哨兵），f ∈ 0–200（EC 原始 Duty）
 - 值通道是注册表 `HKLM\SOFTWARE\NUCFix\FanCurve` 的 REG_BINARY `Curves`，290 字节：`[0]=version 1`、`[1]=mask`（bit=(mode-1)*2+type，type 0=Cpu/1=Gpu，置位=该表自定义）、`off=2+bit*48+row*3`，每行 `{up,down,duty}`。同键 `Baseline`（288 字节，只有表体）是首次接管时从厂商默认表持久化的原厂基线，卸载只删 `Curves`、保留 `Baseline`。
 - 补丁 helper 在三个 `SetEcRamFanModeAsync` 推送点接管：mask 未置位、blob 缺失或版本不符、任何异常都回退原表。回读确认的是注册表提交值，不是 EC 物理读数；异步推送按时间窗口做物理旁证。
 - 安全规则是「不低于原厂攻击性」，不是严格递增：哨兵行（原厂 up=255）升温阈值锁定；非哨兵行 up ∈ [40, 原厂值] 且非递减；down ≤ 原厂值且非递减；duty ≥ ceil(原厂 duty×0.8)，原厂 up ≥ 80 °C 的行 duty ≥ 原厂 duty。原厂表本身非严格递增且存在 down>up，严格规则会拒绝原厂表自己。
-- 提交流程：读改写 blob → `ReadFanCurves()` 回写缓存 → 重套当前档。写入非活动模式后，物理生效发生在下次切到该模式。Whisper 开启或狂暴开启时拒绝写入；基线未知时也拒绝。
+- 提交流程：读改写 blob → `ReadFanCurves()` 回写缓存 → 重套当前档。提交值与基线 16 行 up/down/duty 全等时清该表掩码位（blob 保留，mask 可为 0），不视为自定义。写入非活动模式后，物理生效发生在下次切到该模式。Whisper 开启或狂暴开启时拒绝写入；基线未知时也拒绝。
 - 快照：`fanCurve` 固定 6 项 `{ mode,type,custom,up,down,duty }`（生效值=自定义或基线）、`fanCurveKnown`、`fanCurveBaseline`（6 项）+ `fanCurveBaselineKnown`；`fanCurveDefaults` 12 表保持原口径。
-- desired 键 `fanCurve.<模式>.<Cpu|Gpu>` 共 6 个，排在 `gpuPower.*` 之后、`profileConfig.*` 之前：先落 blob，`profileConfig` 重套时厂商读到新值。
+- desired 键 `fanCurve.<模式>.<Cpu|Gpu>` 共 6 个，排在 `gpuPower.*` 之后、`profileConfig.*` 之前：先落 blob，`profileConfig` 重套时厂商读到新值。提交值与基线全等时该键从期望状态移除；回放确认同样移除。
 
 ### 显示
 
@@ -321,7 +321,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - `lightbarLastColorAc/Dc` 是开关行记忆：观察到非 `0|0|0` 更新，写 `0|0|0` 不清除；只在进程内，Core 重启后 UI 回退白色 `100|100|100`。
 - `powerPluggedIn` 为 `ACLineStatus==1`；`powerKnown` 表示值不是 255；每次构建快照重读，不推进 `lastReadUtc`。
 - `fanCurveDefaults` 固定 12 表（3 档 × Cpu/Gpu × AC/DC），每项 `{ mode,type,ac,up,down,duty }`，三数组各 16 点；`duty` 是 EC 原始值 0–200，不是百分比；`255` 表示无温度阈值。
-- 曲线：`RestoreFanCurve` 在 1.0.3.11 是纯读，只组装 `Default_Curve_Table` 的 performance/standard/quiet；每进程一次，成功缓存全量输出，异常只置 `fanCurveDefaultsKnown=false`。
+- 曲线：`RestoreFanCurve` 在 1.0.3.11 是纯读，只组装 `Default_Curve_Table` 的 performance/standard/quiet；每个客户端实例一次，重连即重试，成功缓存全量输出，异常只置 `fanCurveDefaultsKnown=false`；被预算中断的尝试不置已试标志。
 - `fanCurve` 固定 6 项 `{ mode,type,custom,up,down,duty }`：blob 有该表 mask 时取 blob 行并 `custom=true`，否则取 `fanCurveBaseline` 行；`fanCurveKnown` 要求读到 6 张生效表与 6 张基线表，两者都缺 `Baseline` 时按本次 `fanCurveDefaults` 生成并持久化一次。
 - `fanCurveBaseline` 固定 6 项 `{ mode,type,up,down,duty }`，来自注册表 `Baseline`，不从 EC 读回；它既是安全下限的锚，也是「恢复默认」的基准。
 - 不可用：`GetFanCurve`/`SetFanTable` 解引用未赋值表，`UpdateFanCurveNotification` 零调用，Core 不消费。

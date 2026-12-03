@@ -302,6 +302,29 @@ namespace NUCFix.Core
             return table;
         }
 
+        // The custom mask is the only "customised" signal; a table that matches the factory
+        // rows byte for byte must not keep it set.
+        public static bool MatchesBaseline(FanCurveTable table, byte[] baseline, int mode, bool cpu)
+        {
+            FanCurveTable factory = ReadBaselineTable(baseline, mode, cpu);
+            if (table == null || factory == null) return false;
+            for (int row = 0; row < RowCount; row++)
+            {
+                if (table.Up[row] != factory.Up[row] || table.Down[row] != factory.Down[row]
+                    || table.Duty[row] != factory.Duty[row]) return false;
+            }
+            return true;
+        }
+
+        public static bool IsFactoryText(string canonical)
+        {
+            FanCurveValue value;
+            if (!TryParse(canonical, out value)) return false;
+            byte[] baseline;
+            if (!TryReadBaseline(out baseline)) return false;
+            return MatchesBaseline(value.Table, baseline, value.Table.Mode, value.Table.Cpu);
+        }
+
         // Returns the custom table only when its mask bit is set; the fallback is the baseline.
         public static bool TryReadTable(byte[] blob, int mode, bool cpu, out FanCurveTable table)
         {
@@ -324,11 +347,16 @@ namespace NUCFix.Core
             int mode = table.Mode;
             if (mode < 1 || mode > ModeNames.Length) return false;
 
+            byte[] baseline;
+            bool hasBaseline = TryReadBaseline(out baseline);
+            bool factory = hasBaseline && MatchesBaseline(table, baseline, mode, table.Cpu);
+
             byte[] blob;
             if (!TryReadBlob(out blob))
             {
-                byte[] baseline;
-                if (!TryReadBaseline(out baseline)) return false;
+                // A table that already equals the factory rows needs no custom blob at all.
+                if (factory) return true;
+                if (!hasBaseline) return false;
                 blob = new byte[BlobLength];
                 blob[0] = BlobVersion;
                 Array.Copy(baseline, 0, blob, 2, BaselineLength);
@@ -342,7 +370,9 @@ namespace NUCFix.Core
                 blob[offset + row * 3 + 1] = (byte)table.Down[row];
                 blob[offset + row * 3 + 2] = (byte)table.Duty[row];
             }
-            blob[1] = (byte)(blob[1] | (1 << bit));
+            blob[1] = factory
+                ? (byte)(blob[1] & ~(1 << bit))
+                : (byte)(blob[1] | (1 << bit));
             return TryWriteBlob(blob);
         }
 

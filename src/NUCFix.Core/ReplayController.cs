@@ -228,6 +228,30 @@ namespace NUCFix.Core
             }
         }
 
+        // A table restored to the factory rows leaves no desired state behind, so the key is
+        // dropped instead of replayed on the next process.
+        public bool NoteManualRemoved(string item, string canonical)
+        {
+            string key;
+            if (!ReplayItems.TryKeyFor(item, canonical, out key)) return false;
+
+            lock (_gate)
+            {
+                _values.Remove(key);
+
+                foreach (ReplayItem replay in _items)
+                {
+                    if (replay.Key != key) continue;
+                    if (_scheduledKey == key) _scheduledKey = "";
+                    if (replay.Status == "pending" || replay.Status == "writing" || replay.Status == "skipped")
+                        replay.Status = "done";
+                }
+
+                if (!_roundDone && AllSettledLocked()) FinishLocked(_clock());
+                return true;
+            }
+        }
+
         public DesiredState ValuesState()
         {
             lock (_gate)
