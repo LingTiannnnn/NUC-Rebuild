@@ -3005,11 +3005,17 @@ try {
         Fail 'fan page navigation skipped: no ui'
     }
     else {
+        $refreshBeforeFan = [int](Read-Dump $dump1).refreshCount
         if (-not (Invoke-UiElement $ui1.Id 'Tile.fan')) {
             Fail 'could not invoke the fan tile'
         }
         else {
             $df = Wait-Dump $dump1 { param($d) $d.page -eq 'fan' -and $d.group -eq 'fan' -and [int]$d.fanRowCount -eq 3 } 10
+            $fanRefresh = Wait-Dump $dump1 {
+                param($d) [int]$d.refreshCount -ge $refreshBeforeFan + 1 -and $d.lastRefreshOutcome -eq 'fresh'
+            } 10
+            if ($fanRefresh -eq $null) { Fail 'fan page open did not refresh the curve blob' }
+            else { Pass ('fan page open refreshed the curve blob: ' + $refreshBeforeFan + ' -> ' + [int]$fanRefresh.refreshCount) }
             if ($df -eq $null) {
                 $dfLast = Read-Dump $dump1
                 Fail ('fan page did not open: page=' + [string]$dfLast.page + ' group=' + [string]$dfLast.group + ' rows=' + [string]$dfLast.fanRowCount)
@@ -3188,6 +3194,22 @@ try {
                                         else {
                                             Fail ('fan curve blob after the restore apply: ' + (Format-FanCurveBlob $restoredBlob))
                                         }
+                                        if ($restoredBlob -ne $null -and ($restoredBlob[1] -band 1) -eq 0) {
+                                            Pass 'the restore apply cleared the mode 1 CPU custom mask bit'
+                                        }
+                                        else {
+                                            Fail ('fan curve mask after the restore apply: ' + (Format-FanCurveBlob $restoredBlob))
+                                        }
+                                        $dRestoreMask = Wait-Dump $dump1 {
+                                            param($d) (Normalize-Bool $d.fanCurveCustomized) -eq 'false'
+                                        } 10
+                                        if ($dRestoreMask -ne $null) { Pass 'the customised flag clears after the restore apply' }
+                                        else { Fail 'the customised flag did not clear after the restore apply' }
+                                        $desiredAfterRestore = Get-Content -Raw $stateMain | ConvertFrom-Json
+                                        if (@($desiredAfterRestore.items | Where-Object { $_.key -eq 'fanCurve.Performance.Cpu' }).Count -eq 0) {
+                                            Pass 'the restored factory table leaves no fan curve key in the desired state'
+                                        }
+                                        else { Fail 'the desired state still lists fanCurve.Performance.Cpu after the restore' }
                                     }
                                 }
                             }
