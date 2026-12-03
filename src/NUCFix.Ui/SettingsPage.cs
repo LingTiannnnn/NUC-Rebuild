@@ -434,7 +434,7 @@ namespace NUCFix.Ui
         private bool _applying;
         private string _progressText = "";
         private string _lastWhisperFps = "60";
-        private string _lastCustomLimit = "80";
+        private string _lastCustomLimit = "";
         private string _pendingNumLock = "";
         private string _pendingFullscreen = "";
         private string _pendingHotkeyEnabled = "";
@@ -469,7 +469,7 @@ namespace NUCFix.Ui
             _progressText = "";
             _staged.Clear();
             _lastWhisperFps = "60";
-            _lastCustomLimit = "80";
+            _lastCustomLimit = "";
             int storedLimit = UiState.GetInt(snapshot, "batteryCharge");
             if (storedLimit == 70 || storedLimit == 80 || storedLimit == 90)
                 _lastCustomLimit = storedLimit.ToString();
@@ -559,8 +559,7 @@ namespace NUCFix.Ui
                 {
                     string level = _lastCustomLimit;
                     if (!IsValidLimit(level)) level = SelectedValue("batteryChargeLimit");
-                    if (!IsValidLimit(level)) level = "80";
-                    StageValue("batteryChargeLimit", level);
+                    if (IsValidLimit(level)) StageValue("batteryChargeLimit", level);
                 }
                 else
                 {

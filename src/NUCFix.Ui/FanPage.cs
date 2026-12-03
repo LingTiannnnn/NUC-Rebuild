@@ -327,6 +327,10 @@ namespace NUCFix.Ui
             Array.Copy(edit.BaseDown, edit.Down, 16);
             Array.Copy(edit.BaseDuty, edit.Duty, 16);
             MarkCurveChanged(edit);
+            // A table whose mask is still set must produce a write even when its rows already
+            // match the baseline, otherwise the restore could never clear the custom flag.
+            CurveTable live = FindTable(_effective, edit.Mode, edit.Type);
+            if (live != null && live.Custom) edit.Changed = true;
             RenderCurve();
             UpdateStatus();
             return true;
@@ -1078,7 +1082,7 @@ namespace NUCFix.Ui
             if (edit.BaseUp[row] != 255 && edit.BaseUp[row] >= 80) floor = edit.BaseDuty[row];
             if (row > 0 && edit.Duty[row - 1] > floor) floor = edit.Duty[row - 1];
             if (value < floor) value = floor;
-            if (row + 1 < 16 && value > edit.Duty[row + 1]) value = edit.Duty[row + 1];
+            if (row + 1 < edit.ValidRows && value > edit.Duty[row + 1]) value = edit.Duty[row + 1];
             if (value > FanCurveChart.MaxDuty) value = FanCurveChart.MaxDuty;
             return value;
         }

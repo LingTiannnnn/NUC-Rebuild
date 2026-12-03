@@ -948,17 +948,17 @@ namespace NUCFix.Ui
                 features.Contains("KeyWinLock") && features.Contains("KeyFnLock") &&
                 features.Contains("KeyOSD"),
                 "catalog: the feature string parses");
-            Check(report, ref failures, catalog.GroupState("performance", features, true) == "ready" &&
-                catalog.GroupState("fan", features, true) == "unsupported" &&
-                catalog.GroupState("lighting", features, true) == "pending" &&
-                catalog.GroupState("shortcuts", features, true) == "ready" &&
-                catalog.GroupState("display", features, true) == "pending" &&
-                catalog.GroupState("battery", features, true) == "pending",
+            Check(report, ref failures, catalog.GroupState("performance", features, true, true) == "ready" &&
+                catalog.GroupState("fan", features, true, true) == "unsupported" &&
+                catalog.GroupState("lighting", features, true, true) == "pending" &&
+                catalog.GroupState("shortcuts", features, true, true) == "ready" &&
+                catalog.GroupState("display", features, true, true) == "pending" &&
+                catalog.GroupState("battery", features, true, true) == "pending",
                 "catalog: group states follow takeover and feature support");
 
             MessageLog log = new MessageLog();
             ControlPage page = new ControlPage(log);
-            page.SetCatalog(catalog, features, true);
+            page.SetCatalog(catalog, features, true, true);
             Check(report, ref failures, page.TileState("performance") == "ready" &&
                 page.TileBadgeText(0) == "" &&
                 page.TileState("fan") == "unsupported" &&
@@ -976,14 +976,24 @@ namespace NUCFix.Ui
                 "catalog: tile and catalog counts are exposed");
 
             ControlPage bare = new ControlPage(new MessageLog());
-            bare.SetCatalog(CatalogModel.Parse(Snapshot(true, true, "")), features, true);
+            bare.SetCatalog(CatalogModel.Parse(Snapshot(true, true, "")), features, true, true);
             Check(report, ref failures, bare.UnknownTileCount == 6 && bare.TileBadgeText(0) == "目录未知",
                 "catalog: an absent directory renders every tile as unknown");
 
             ControlPage offline = new ControlPage(new MessageLog());
-            offline.SetCatalog(catalog, features, false);
+            offline.SetCatalog(catalog, features, false, true);
             Check(report, ref failures, offline.PendingTileCount == 6 && offline.UnknownTileCount == 0,
                 "catalog: disconnected snapshots keep the last tile states");
+
+            HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
+            ControlPage unreadFeatures = new ControlPage(new MessageLog());
+            unreadFeatures.SetCatalog(catalog, noFeatures, true, false);
+            Check(report, ref failures, unreadFeatures.TileState("fan") == "unknown" &&
+                unreadFeatures.TileState("shortcuts") == "unknown" &&
+                unreadFeatures.TileState("performance") == "ready" &&
+                unreadFeatures.UnsupportedTileCount == 0 &&
+                unreadFeatures.TileBadgeText(1) == "特性未知",
+                "catalog: unread features render gated groups as unknown, not unsupported");
         }
 
         private static Dictionary<string, object> FakeCatalog()
@@ -1222,6 +1232,17 @@ namespace NUCFix.Ui
                 remembered.PendingChanges()[0].Key == "batteryChargeLimit" &&
                 remembered.PendingChanges()[0].Value == "80",
                 "settings: the last custom limit survives a preset round trip");
+
+            Dictionary<string, object> nonPresetSnapshot = Snapshot(true, true, "");
+            nonPresetSnapshot["batteryMode"] = "AcMode";
+            nonPresetSnapshot["batteryCharge"] = 60;
+            SettingsPage nonPreset = new SettingsPage();
+            nonPreset.Show("battery", "电池", "充电上限", batteryItems, nonPresetSnapshot, batteryFeatures, true);
+            Check(report, ref failures, nonPreset.SelectValue("batteryMode", "Custom") &&
+                nonPreset.PendingChanges().Count == 1 &&
+                nonPreset.PendingChanges()[0].Key == "batteryMode" &&
+                nonPreset.RowCurrent(1) == "存档：60%",
+                "settings: custom mode keeps a non-preset stored limit instead of staging 80");
         }
 
         private static void ShortcutsPageTest(StringBuilder report, ref int failures)
@@ -2063,6 +2084,18 @@ namespace NUCFix.Ui
                 "lighting: apply sends the pending changes");
             page.ApplyCompleted(6, 0, false, "");
 
+            LightingPage disconnectedApply = new LightingPage();
+            List<KeyValuePair<string, string>> disconnectedWrites = null;
+            disconnectedApply.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { disconnectedWrites = writes; };
+            Dictionary<string, object> disconnectedStaged = LedSnapshot(true, "FF0000", 40, 60, true);
+            disconnectedApply.Show(disconnectedStaged, true, true, true);
+            disconnectedApply.SelectColor("#00ff00");
+            disconnectedApply.Update(disconnectedStaged, false, true, true);
+            disconnectedApply.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, !disconnectedApply.ApplyButton.IsEnabled && disconnectedWrites == null &&
+                disconnectedApply.StagedColor == "00FF00" && disconnectedApply.PendingChanges().Count == 1,
+                "lighting: a disconnected apply button stays disabled and keeps the staged batch");
+
             Dictionary<string, object> off = LedSnapshot(false, "FF0000", 40, 60, true);
             LightingPage offPage = new LightingPage();
             offPage.Show(off, true, true, true);
@@ -2530,6 +2563,15 @@ namespace NUCFix.Ui
                 page.CurveRowText(1) == "71 / 41 / 30%" && page.CurveRowText(2) == "72 / 42 / 40%" &&
                 page.CurveStagedCount == 0 && page.PendingChanges().Count == 0,
                 "fan: restore returns every row, including the hidden base row, to the factory baseline");
+
+            Dictionary<string, object> sentinel = FanSnapshot();
+            sentinel["fanCurve"] = RealCurveTables();
+            sentinel["fanCurveBaseline"] = RealCurveTables();
+            page.Show(sentinel, true, false, false);
+            Check(report, ref failures, page.CurveRowCount == 8 &&
+                page.SelectCurveRow(7) && page.NudgeCurve("duty", 100) &&
+                page.CurveFieldText("duty") == "100%" && !page.SelectCurveRow(8),
+                "fan: the last editable point ignores the trailing transition row duty");
 
             Dictionary<string, object> custom = FanSnapshot();
             custom["fanCurve"] = FanCurveTables(true);
@@ -3207,6 +3249,7 @@ namespace NUCFix.Ui
             string cancelPath = dumpPath + ".cancel";
             string failPath = dumpPath + ".fail";
             string lockPath = dumpPath + ".locked";
+            string unknownPath = dumpPath + ".unknown";
             try
             {
                 MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
@@ -3304,6 +3347,26 @@ namespace NUCFix.Ui
                     UiState.GetInt(lockDump, "defaultsApplied") == 8 &&
                     UiState.GetInt(lockDump, "defaultsFailed") == 0,
                     "defaults: a benchmark-on machine clears the gate before the guarded items");
+
+                MainWindow unknownFeatures = new MainWindow("NUCFix.UiSelftest.Unused", 1000, unknownPath, false);
+                FakeWriteClient unknownClient = new FakeWriteClient();
+                unknownFeatures.SetWriteClientForTest(unknownClient);
+                bool unknownPrompt = false;
+                unknownFeatures.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    unknownPrompt = true;
+                    return true;
+                });
+                Dictionary<string, object> unreadDefaults = DefaultsSnapshot();
+                unreadDefaults["features"] = "";
+                unreadDefaults["featureCount"] = -1;
+                CallWindow(unknownFeatures, "OnSnapshot", unreadDefaults, false, false);
+                CallWindow(unknownFeatures, "OnRestoreDefaults");
+                Dictionary<string, object> unreadDump = ReadDump(unknownPath);
+                Check(report, ref failures, unknownClient.Requests.Count == 0 && !unknownPrompt &&
+                    UiState.GetString(unreadDump, "defaultsState") == "ready" &&
+                    UiState.GetString(unreadDump, "lastMessage").IndexOf("特性未知", StringComparison.Ordinal) >= 0,
+                    "defaults: unread features refuse the batch with an unknown-feature reason");
             }
             finally
             {
@@ -3311,6 +3374,7 @@ namespace NUCFix.Ui
                 try { File.Delete(cancelPath); } catch { }
                 try { File.Delete(failPath); } catch { }
                 try { File.Delete(lockPath); } catch { }
+                try { File.Delete(unknownPath); } catch { }
             }
         }
 
@@ -3468,6 +3532,7 @@ namespace NUCFix.Ui
         {
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
             snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit";
+            snapshot["featureCount"] = 3;
             snapshot["catalog"] = DefaultsCatalog();
             snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
             snapshot["profile"] = "BatterySaver";
@@ -3513,6 +3578,7 @@ namespace NUCFix.Ui
         {
             Dictionary<string, object> snapshot = DefaultsSnapshot();
             snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit,FanPowerMode";
+            snapshot["featureCount"] = 4;
             snapshot["catalog"] = FanCatalog();
             snapshot["powerKnown"] = true;
             snapshot["powerPluggedIn"] = true;
@@ -3596,6 +3662,40 @@ namespace NUCFix.Ui
                     table["up"] = up;
                     table["down"] = down;
                     table["duty"] = duty;
+                    tables.Add(table);
+                }
+            }
+            return tables;
+        }
+
+        // Mirrors the machine's mode 1 CPU factory table: the transition row 8 carries duty 180,
+        // so the last editable point (row 7) must not be capped by it.
+        private static List<object> RealCurveTables()
+        {
+            int[] up = { 70, 72, 75, 78, 81, 84, 87, 89, 255, 255, 255, 255, 255, 255, 255, 255 };
+            int[] down = { 0, 40, 73, 76, 79, 82, 85, 87, 89, 255, 255, 255, 255, 255, 255, 255 };
+            int[] duty = { 0, 40, 40, 60, 90, 120, 140, 160, 180, 200, 200, 200, 200, 200, 200, 200 };
+            List<object> tables = new List<object>();
+            foreach (int mode in new int[] { 1, 2, 3 })
+            {
+                foreach (string type in new string[] { "Cpu", "Gpu" })
+                {
+                    List<object> upList = new List<object>();
+                    List<object> downList = new List<object>();
+                    List<object> dutyList = new List<object>();
+                    for (int i = 0; i < 16; i++)
+                    {
+                        upList.Add(up[i]);
+                        downList.Add(down[i]);
+                        dutyList.Add(duty[i]);
+                    }
+                    Dictionary<string, object> table = new Dictionary<string, object>();
+                    table["mode"] = mode;
+                    table["type"] = type;
+                    table["custom"] = false;
+                    table["up"] = upList;
+                    table["down"] = downList;
+                    table["duty"] = dutyList;
                     tables.Add(table);
                 }
             }

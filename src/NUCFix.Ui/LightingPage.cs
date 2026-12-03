@@ -1462,7 +1462,7 @@ namespace NUCFix.Ui
             }
 
             int pending = PendingChanges().Count;
-            _applyButton.IsEnabled = pending > 0;
+            _applyButton.IsEnabled = pending > 0 && _connected;
             if (pending > 0)
             {
                 _status.Text = "有 " + pending.ToString(CultureInfo.InvariantCulture) + " 项未应用";
@@ -1477,7 +1477,7 @@ namespace NUCFix.Ui
 
         private void Apply()
         {
-            if (_applying) return;
+            if (_applying || !_connected) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
             if (changes.Count == 0) return;
 

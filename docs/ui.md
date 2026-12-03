@@ -26,7 +26,7 @@
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
-- 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 目录未知；本机 6/0/0/0。
+- 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
 - 一级格显示标题、态徽标、一行范围摘要与进入/查看；占位页只显示原因，不出现控件、不发写请求。
 - 窗口标题「NUC控制台」；页头副标题按页切换：一级「控制台总览」、监控「监控面板」、设置/占位「控制台 · 分组名」、三级「控制台 · 性能档位高级设置」或「控制台 · 功耗墙」。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
@@ -79,11 +79,12 @@
 - 曲线区：模式（1/2/3）与 CPU/GPU 两个选择器（灰字「目标档位」「目标风扇」），没有 AC/DC 选择器——AC/DC 共用同一张表。选择器下方是左右两列：左侧自绘曲线图，右侧点表格（点/升温阈值 °C/降温阈值 °C/风扇转速，行间 1px 浅线、表头下列一条线）；两列下方是整行的选中点精确编辑（升温阈值/降温阈值/风扇转速各一组「− 值 +」阶梯按钮，步长 1）加「恢复该表默认」。
 - 曲线图横轴 40–100 °C，纵轴 0%–100%（EC duty 0–200 的显示换算）；虚线是原厂基线，实线是当前值；每点两个把手：实心圆点是升温阈值，空心圆点是降温阈值，纵向位置是该点风扇转速；粗体点是选中点，拖动与点击都会选中。
 - 第 0 点（原厂零占空边界行）与纯填充行不显示：表格从第 1 点到最后一个带值行（up 或 down 非 255），曲线也不画第 0 点；尾部过渡行（up=255、down/duty 有值）照常显示，保持只读。数据仍按 16 行整表提交。
-- 拖拽与阶梯按钮都先本地钳制：升温阈值只能提前（不小于 40，不晚于原厂与前后相邻点）、降温阈值不高于原厂且不递减、风扇转速 ≥ ceil(原厂×0.8)（原厂升温阈值 ≥ 80 °C 的行不低于原厂）、≤ 200，且不低于前一点、不高于后一点（允许相邻相等；这条跨点规则只在 UI 侧，Core 校验不含它）；最终以 Core 的校验为准，拒绝信息显示在页内。
+- 拖拽与阶梯按钮都先本地钳制：升温阈值只能提前（不小于 40，不晚于原厂与前后相邻点）、降温阈值不高于原厂且不递减、风扇转速 ≥ ceil(原厂×0.8)（原厂升温阈值 ≥ 80 °C 的行不低于原厂）、≤ 200，且不低于前一点、不高于后一点（允许相邻相等；这条跨点规则只在 UI 侧，Core 校验不含它）；「后一点」只比较可编辑行，最后一个可编辑点只受 200 上限约束，不受尾部过渡行 duty 限制；最终以 Core 的校验为准，拒绝信息显示在页内。
 - 第 1 点的升温阈值不受隐藏的第 0 点（原厂 70 °C）限制，可降到 40 °C；第 1 点低于 70 °C 时隐藏的第 0 行跟随下调，整表保持有序。这条跟随只发生在编辑时，「恢复该表默认」把 16 行（含第 0 行）全部还原为原厂基线。
 - `255` 渲染为 `—`（无温度阈值）；风扇转速按 `duty/2` 显示为 0%–100%，奇数原始值显示为 `.5%`；暂存串、注册表 blob 与快照仍是原始 0–200。
 - 暂存：按（模式, CPU/GPU）记 16 行；每个有改动的表产生一条 `fanCurve`，应用时排在 `profileConfig` 之前提交；应用完成后清空暂存。
 - 曲线区锁灰：Whisper 开启、狂暴开启、断连、`fanCurveKnown=false` 或 `fanCurveDefaultsKnown=false` 时只读（该表仍可浏览）；Whisper/狂暴进入时清空曲线暂存。
+- 进页时发一次 `refresh`：曲线 blob 只在刷新或曲线写入后重读，watch 帧只服务缓存。
 - 提示：可编辑时「拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。」；`fanCurveDefaultsKnown=false`「厂商默认曲线不可用。」；`fanCurveKnown=false`「自定义曲线状态不可用。」；锁灰原因显示「Whisper 已开启，风扇曲线由厂商接管。」/「狂暴模式已开启，无法调整风扇曲线。」/「控制服务未连接。」。
 - 曲线区没有 UIA 拖拽通道：门禁用行按钮与阶梯按钮驱动，拖拽算法由 UiSelfTest 直调 `DragCurve` 覆盖。
 - AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.AcFan.<档位>.<1|2|3>`、`Fan.DcFan.<档位>.<1|2|3>`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
@@ -279,7 +280,7 @@ batteryChargeLimit=80
 | 组 | 字段 |
 |---|---|
 | 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`）、`group`、`groupState` |
-| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/19 |
+| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`featuresKnown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/19 |
 | 键锁/OSD | `keyWinLock`/`keyWinLockKnown`、`keyFnLock`/`keyFnLockKnown`、`keyOsd`/`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdRunKeyPresent`、`osdProcessRunning`、`osdSyncError`、`shortcutRowCount`、`osdShowInFullscreen` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
@@ -312,7 +313,7 @@ batteryChargeLimit=80
 ## 边界
 
 - UI 只发意图：写请求经 Core 30 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
-- 六格全部可用；设备不支持与目录未知不渲染控件、不发写请求。
+- 六格全部可用；设备不支持、目录未知与特性未知不渲染控件、不发写请求。
 - 风扇接管三档 AC/DC 风扇模式、实时转速、默认曲线只读与六张曲线表的编辑（补丁在缺口接管，`GetFanCurve`/`SetFanTable` 本身仍是厂商缺陷，不修）。
 - 快捷开关接管 Windows 键、Fn 锁定、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。
 - 显示设置接管组件开关、色彩管理、模式选择、五模式色彩编辑与恢复默认；物理生效依赖厂商色彩组件，屏蔽态只改存档与注册表。

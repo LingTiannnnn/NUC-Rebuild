@@ -151,22 +151,23 @@ namespace NUCFix.Ui
             return _tileViews.TryGetValue(Groups[index].Key, out view) ? view.BadgeText.Text : "";
         }
 
-        public void SetCatalog(CatalogModel catalog, HashSet<string> features, bool connected)
+        public void SetCatalog(CatalogModel catalog, HashSet<string> features, bool connected, bool featuresKnown)
         {
             _catalog = catalog;
             _features = features ?? new HashSet<string>(StringComparer.Ordinal);
             if (!connected) return;
 
+            bool present = catalog != null && catalog.Present;
             for (int i = 0; i < Groups.Length; i++)
             {
                 ControlGroup group = Groups[i];
                 string state = catalog != null
-                    ? catalog.GroupState(group.Key, _features, true)
+                    ? catalog.GroupState(group.Key, _features, true, featuresKnown)
                     : "unknown";
                 _states[group.Key] = state;
 
                 TileView view;
-                if (_tileViews.TryGetValue(group.Key, out view)) ApplyTileState(view, state);
+                if (_tileViews.TryGetValue(group.Key, out view)) ApplyTileState(view, state, present);
             }
         }
 
@@ -180,7 +181,7 @@ namespace NUCFix.Ui
             return count;
         }
 
-        private static void ApplyTileState(TileView view, string state)
+        private static void ApplyTileState(TileView view, string state, bool catalogPresent)
         {
             if (state == "ready")
             {
@@ -201,7 +202,7 @@ namespace NUCFix.Ui
             {
                 view.Badge.Visibility = Visibility.Visible;
                 view.Badge.BorderBrush = Theme.Muted;
-                view.BadgeText.Text = "目录未知";
+                view.BadgeText.Text = catalogPresent ? "特性未知" : "目录未知";
                 view.BadgeText.Foreground = Theme.Muted;
                 view.Enter.Text = "查看 ›";
             }

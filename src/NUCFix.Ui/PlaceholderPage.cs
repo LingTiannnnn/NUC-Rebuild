@@ -26,7 +26,7 @@ namespace NUCFix.Ui
             BuildLayout();
         }
 
-        public void Show(string key, string title, string summary, string state)
+        public void Show(string key, string title, string summary, string state, bool catalogPresent)
         {
             ShownKey = key;
             ShownState = state;
@@ -46,10 +46,19 @@ namespace NUCFix.Ui
             {
                 _badge.Visibility = Visibility.Visible;
                 _badge.BorderBrush = Theme.Muted;
-                _badgeText.Text = "目录未知";
                 _badgeText.Foreground = Theme.Muted;
-                _body.Text = "Core 未提供「" + title + "」的能力目录。";
-                _reason.Text = "等待 Core 提供能力目录。";
+                if (catalogPresent)
+                {
+                    _badgeText.Text = "特性未知";
+                    _body.Text = "Core 未能读取「" + title + "」所需的设备特性。";
+                    _reason.Text = "等待 Core 重新读取设备特性。";
+                }
+                else
+                {
+                    _badgeText.Text = "目录未知";
+                    _body.Text = "Core 未提供「" + title + "」的能力目录。";
+                    _reason.Text = "等待 Core 提供能力目录。";
+                }
             }
             else if (state == "ready")
             {

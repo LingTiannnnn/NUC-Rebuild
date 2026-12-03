@@ -52,6 +52,7 @@ namespace NUCFix.Ui
         private string _groupState = "";
         private CatalogModel _catalog;
         private HashSet<string> _features = new HashSet<string>(StringComparer.Ordinal);
+        private bool _featuresKnown;
         private string _lastFooter;
         private string _errorPrimary = "—";
         private string _errorDetail = "";
@@ -366,6 +367,9 @@ namespace NUCFix.Ui
                     _fanPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
                         BenchmarkOn(), WhisperOn());
                     NavigateTo("fan");
+                    // The curve tables live in a registry blob that only a refresh re-reads, so
+                    // the watch stream alone can be behind the hardware when this page opens.
+                    RequestRefresh();
                     return;
                 }
 
@@ -384,7 +388,8 @@ namespace NUCFix.Ui
             }
             else
             {
-                _placeholderPage.Show(group.Key, group.Title, group.Summary, state);
+                _placeholderPage.Show(group.Key, group.Title, group.Summary, state,
+                    _catalog != null && _catalog.Present);
                 NavigateTo("placeholder");
             }
         }
@@ -444,7 +449,7 @@ namespace NUCFix.Ui
         private bool LightingSupported()
         {
             return _snapshot != null && UiState.GetBool(_snapshot, "connected")
-                && _catalog != null && _catalog.GroupState("lighting", _features, true) == "ready";
+                && _catalog != null && _catalog.GroupState("lighting", _features, true, _featuresKnown) == "ready";
         }
 
         // The lighting group is ready when either subsystem is supported, so the lightbar
@@ -634,7 +639,8 @@ namespace NUCFix.Ui
             bool connected = UiState.GetBool(snapshot, "connected");
             _catalog = CatalogModel.Parse(snapshot);
             _features = CatalogModel.FeatureSet(snapshot);
-            _controlPage.SetCatalog(_catalog, _features, connected);
+            _featuresKnown = CatalogModel.FeaturesKnown(snapshot);
+            _controlPage.SetCatalog(_catalog, _features, connected, _featuresKnown);
             if (_settingsPage.CurrentGroup.Length > 0)
             {
                 _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
@@ -1304,7 +1310,7 @@ namespace NUCFix.Ui
                 }
                 if (!_catalog.Supports(catalogItem, _features, true))
                 {
-                    problem = "本机不支持：" + spec.Label;
+                    problem = (_featuresKnown ? "本机不支持：" : "特性未知：") + spec.Label;
                     return false;
                 }
             }
@@ -1369,6 +1375,7 @@ namespace NUCFix.Ui
                 state["tileReady"] = _controlPage.ReadyTileCount;
                 state["tileUnsupported"] = _controlPage.UnsupportedTileCount;
                 state["tileUnknown"] = _controlPage.UnknownTileCount;
+                state["featuresKnown"] = _featuresKnown;
                 state["catalogItems"] = _controlPage.CatalogItems;
                 state["catalogTakenOver"] = _controlPage.CatalogTakenOver;
                 state["profile"] = _snapshot != null ? UiState.GetString(_snapshot, "profile") : "";

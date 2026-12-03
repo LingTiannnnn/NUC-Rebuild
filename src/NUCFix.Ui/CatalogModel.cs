@@ -113,22 +113,33 @@ namespace NUCFix.Ui
             return features != null && features.Contains(item.Feature);
         }
 
-        public string GroupState(string key, HashSet<string> features, bool connected)
+        // The feature list is authoritative only after GetSupportedFeatures succeeds; Core
+        // reports failure as featureCount<0, and a missing key is unknown by contract.
+        public static bool FeaturesKnown(Dictionary<string, object> snapshot)
+        {
+            if (snapshot == null || !snapshot.ContainsKey("featureCount")) return false;
+            return UiState.GetInt(snapshot, "featureCount") >= 0;
+        }
+
+        public string GroupState(string key, HashSet<string> features, bool connected, bool featuresKnown)
         {
             if (!Present || !_groups.ContainsKey(key)) return "unknown";
 
             bool anyTaken = false;
             bool anySupported = false;
+            bool anyUnknown = false;
             List<CatalogItem> items = _groups[key];
             foreach (CatalogItem item in items)
             {
                 if (!item.TakenOver) continue;
                 anyTaken = true;
                 if (Supports(item, features, connected)) anySupported = true;
+                else if (!featuresKnown && !string.IsNullOrEmpty(item.Feature)) anyUnknown = true;
             }
 
             if (!anyTaken) return "pending";
-            return anySupported ? "ready" : "unsupported";
+            if (anySupported) return "ready";
+            return anyUnknown ? "unknown" : "unsupported";
         }
     }
 }
