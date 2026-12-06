@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- C 功耗阶 Power Terrace: 三档阶梯，中档顶一枚控制点（设定在均衡档） -->
+  <path fill="#000" d="M32 224 V160 H96 V96 H160 V32 H224 V224 Z"/>
+  <rect x="110" y="78" width="36" height="36" rx="9" fill="#000"/>
+</svg>

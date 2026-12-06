@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>NUC控制台</title>
+  <!-- 融合2：块面纯色，滑轨与旋钮渐变 -->
+  <defs>
+    <linearGradient id="gTrack" x1="56" y1="112" x2="56" y2="144" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D8E6F1"/>
+      <stop offset="0.5" stop-color="#F6FBFD"/>
+      <stop offset="1" stop-color="#FDFEFF"/>
+    </linearGradient>
+    <linearGradient id="gKnob" x1="124" y1="100" x2="180" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC15C"/>
+      <stop offset="1" stop-color="#F08E14"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="192" height="192" rx="48" fill="#2D7CE8"/>
+  <rect x="56" y="112" width="144" height="32" rx="16" fill="url(#gTrack)"/>
+  <circle cx="152" cy="128" r="28" fill="url(#gKnob)"/>
+</svg>

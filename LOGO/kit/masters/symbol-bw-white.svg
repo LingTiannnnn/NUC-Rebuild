@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>NUC控制台</title>
+  <!-- 黑白版 · 白底黑标：白瓷贴 + 黑滑轨/旋钮（凸包轮廓） -->
+  <rect x="32" y="32" width="192" height="192" rx="48" fill="#FFFFFF"/>
+  <rect x="56" y="112" width="144" height="32" rx="16" fill="#000000"/>
+  <circle cx="152" cy="128" r="28" fill="#000000"/>
+</svg>

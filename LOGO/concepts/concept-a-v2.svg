@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- A 制曲 v2: 加长首尾钳制平段、端头平切，方形控制点 -->
+  <path d="M32 198 H96 C128 198 128 58 160 58 H224" fill="none" stroke="#000" stroke-width="30" stroke-linecap="butt" stroke-linejoin="round"/>
+  <rect x="101" y="101" width="54" height="54" rx="13" fill="#000"/>
+</svg>
