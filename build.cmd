@@ -10,6 +10,9 @@ if not exist "%CSC%" (
 )
 for %%I in ("%CSC%") do set "CSCDIR=%%~dpI"
 
+set "APPICON=LOGO\kit\exports\nuc-console-app.ico"
+set "HEADERMARK=LOGO\kit\exports\nuc-console-bw-black-256.png"
+
 if not exist "src\NUCFix.Patcher\bin" mkdir "src\NUCFix.Patcher\bin"
 if not exist "src\NUCFix.Contracts\bin" mkdir "src\NUCFix.Contracts\bin"
 
@@ -21,6 +24,7 @@ if errorlevel 1 exit /b 1
 
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Patcher\bin\NUCFix.Patcher.exe" ^
+  /win32icon:"%APPICON%" ^
   /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /r:System.ServiceModel.dll /r:"tools\lib\cecil_pkg\lib\net40\Mono.Cecil.dll" ^
   src\Shared\*.cs src\NUCFix.Patcher\*.cs
@@ -34,6 +38,7 @@ if not exist "tools\core-cli\bin" mkdir "tools\core-cli\bin"
 
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Core\bin\NUCFix.Core.exe" ^
+  /win32icon:"%APPICON%" ^
   /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /r:System.ServiceModel.dll /r:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
   src\Shared\*.cs src\NUCFix.Core\*.cs
@@ -51,6 +56,8 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
 
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Ui\bin\NUCFix.Ui.exe" ^
+  /win32icon:"%APPICON%" ^
+  /resource:"%HEADERMARK%",NUCFixHeaderMark ^
   /lib:"%CSCDIR%WPF" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
@@ -64,6 +71,7 @@ if not exist "src\NUCFix.Osd\bin" mkdir "src\NUCFix.Osd\bin"
 
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Osd\bin\NUCFix.Osd.exe" ^
+  /win32icon:"%APPICON%" ^
   /lib:"%CSCDIR%WPF" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
@@ -76,6 +84,7 @@ if not exist "src\NUCFix.Installer\bin" mkdir "src\NUCFix.Installer\bin"
 
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Installer\bin\NUCFix.Installer.exe" ^
+  /win32icon:"%APPICON%" ^
   /r:System.dll /r:System.Core.dll /r:System.Management.dll /r:System.Web.Extensions.dll ^
   src\Shared\*.cs src\NUCFix.Installer\*.cs
 if errorlevel 1 exit /b 1

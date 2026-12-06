@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace NUCFix.Ui
@@ -259,11 +260,44 @@ namespace NUCFix.Ui
             _subtitleText.Margin = new Thickness(0, 3, 0, 0);
             titles.Children.Add(title);
             titles.Children.Add(_subtitleText);
-            DockPanel.SetDock(titles, Dock.Left);
-            panel.Children.Add(titles);
+
+            StackPanel brand = new StackPanel();
+            brand.Orientation = Orientation.Horizontal;
+            ImageSource markSource = LoadHeaderMark();
+            if (markSource != null)
+            {
+                Image mark = new Image();
+                mark.Source = markSource;
+                mark.Width = 24;
+                mark.Height = 24;
+                mark.Stretch = Stretch.Uniform;
+                mark.VerticalAlignment = VerticalAlignment.Center;
+                mark.Margin = new Thickness(0, 0, 10, 0);
+                RenderOptions.SetBitmapScalingMode(mark, BitmapScalingMode.HighQuality);
+                AutomationProperties.SetAutomationId(mark, "HeaderMark");
+                brand.Children.Add(mark);
+            }
+            brand.Children.Add(titles);
+            DockPanel.SetDock(brand, Dock.Left);
+            panel.Children.Add(brand);
 
             header.Child = panel;
             return header;
+        }
+
+        private static ImageSource LoadHeaderMark()
+        {
+            using (Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("NUCFixHeaderMark"))
+            {
+                if (stream == null) return null;
+                BitmapImage image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = stream;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
         }
 
         private void NavigateTo(string page)
