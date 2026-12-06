@@ -189,6 +189,11 @@ function Get-LiveValue($snapshot, [string]$item) {
         return (Normalize-Bool $snapshot.$item)
     }
     if ($item -eq 'vendorConsole') { return (Normalize-Bool $snapshot.vendorConsoleEnabled) }
+    if ($item -eq 'lightbarEnabled') {
+        if (-not $snapshot.lightbarProfileKnown) { return '' }
+        if ([string]$snapshot.lightbarColorAc -ne '0|0|0' -or [string]$snapshot.lightbarColorDc -ne '0|0|0') { return 'true' }
+        return 'false'
+    }
     if ($item -eq 'batteryChargeLimit') { return [string]$snapshot.batteryCharge }
     if ($item -eq 'whisperFps') { return [string]$snapshot.whisperFps }
     if ($item -eq 'keyboardIdleTimerAc' -or $item -eq 'keyboardIdleTimerDc') {
@@ -727,6 +732,7 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
         $key -eq 'keyboardBrightnessAc' -or $key -eq 'keyboardBrightnessDc' -or
         $key -eq 'keyboardIdleTimerAc' -or $key -eq 'keyboardIdleTimerDc' -or
         $key -eq 'lightbarColorAc' -or $key -eq 'lightbarColorDc' -or
+        $key -eq 'lightbarEffectAc' -or $key -eq 'lightbarEffectDc' -or
         $key -eq 'lightbarBreathing' -or $key -eq 'lightbarIdleTimerAc' -or
         $key -eq 'lightbarIdleTimerDc') {
         return ((Get-LiveValue $snapshot $key) -eq $value)
@@ -763,7 +769,8 @@ function Test-PerfRestored($snapshot) {
     foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode',
         'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor',
         'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc',
-        'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
+        'lightbarColorAc', 'lightbarColorDc', 'lightbarEffectAc', 'lightbarEffectDc',
+        'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
         $expected = [string]$script:perfOriginals[$item]
         $live = Get-LiveValue $snapshot $item
         if ($live -ne $expected) { $mismatch += ($item + ' live=' + $live + ' expected=' + $expected) }
@@ -956,7 +963,7 @@ function Restore-Perf([string]$pipe = '') {
             $response = Invoke-PerfSet keyboardLedsEnabled $targetLightEnabled $pipe
             Write-Host ('restored keyboardLedsEnabled=' + [string]$response.observed)
         }
-        foreach ($lbItem in @('lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
+        foreach ($lbItem in @('lightbarEffectAc', 'lightbarEffectDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
             $lbTarget = [string]$script:perfOriginals[$lbItem]
             if (-not [string]::IsNullOrEmpty($lbTarget) -and
                 (Get-LiveValue (Get-Snap $pipe).snapshot $lbItem) -ne $lbTarget) {
@@ -1261,6 +1268,8 @@ try {
         keyboardIdleTimerDc = [string]$perfBefore.keyboardIdleTimerDc
         lightbarColorAc = [string]$perfBefore.lightbarColorAc
         lightbarColorDc = [string]$perfBefore.lightbarColorDc
+        lightbarEffectAc = [string]$perfBefore.lightbarEffectAc
+        lightbarEffectDc = [string]$perfBefore.lightbarEffectDc
         lightbarBreathing = Normalize-Bool $perfBefore.lightbarBreathing
         lightbarIdleTimerAc = [string]$perfBefore.lightbarIdleTimerAc
         lightbarIdleTimerDc = [string]$perfBefore.lightbarIdleTimerDc
@@ -1300,6 +1309,8 @@ try {
         -not $perfBefore.lightbarIdleTimerKnown -or
         ([string]$perfBefore.lightbarColorAc) -notmatch '^\d{1,3}\|\d{1,3}\|\d{1,3}$' -or
         ([string]$perfBefore.lightbarColorDc) -notmatch '^\d{1,3}\|\d{1,3}\|\d{1,3}$' -or
+        (@('Monocolor', 'Rainbow') -notcontains [string]$perfBefore.lightbarEffectAc) -or
+        (@('Monocolor', 'Rainbow') -notcontains [string]$perfBefore.lightbarEffectDc) -or
         [int]$perfBefore.lightbarIdleTimerAc -lt 0 -or [int]$perfBefore.lightbarIdleTimerAc -gt 18000 -or
         [int]$perfBefore.lightbarIdleTimerDc -lt 0 -or [int]$perfBefore.lightbarIdleTimerDc -gt 18000) {
         $colorInputCheck = [string]$script:perfOriginals.keyboardColorInput
@@ -1320,6 +1331,7 @@ try {
         ' idle=' + $script:perfOriginals.keyboardIdleTimerAc + '/' + $script:perfOriginals.keyboardIdleTimerDc +
         ' colorInput=' + $script:perfOriginals.keyboardColorInput +
         ' lightbar=' + $script:perfOriginals.lightbarColorAc + '/' + $script:perfOriginals.lightbarColorDc +
+        '/' + $script:perfOriginals.lightbarEffectAc + '/' + $script:perfOriginals.lightbarEffectDc +
         '/' + $script:perfOriginals.lightbarBreathing +
         ' lbIdle=' + $script:perfOriginals.lightbarIdleTimerAc + '/' + $script:perfOriginals.lightbarIdleTimerDc)
 
@@ -1358,6 +1370,13 @@ try {
     if ([string]$script:perfOriginals.lightbarColorAc -eq '100|0|0') { $lbAcTarget = '0|100|0' }
     $lbDcTarget = '0|0|100'
     if ([string]$script:perfOriginals.lightbarColorDc -eq '0|0|100') { $lbDcTarget = '0|100|0' }
+    $lbEffectAcTarget = 'Rainbow'
+    if ([string]$script:perfOriginals.lightbarEffectAc -eq 'Rainbow') { $lbEffectAcTarget = 'Monocolor' }
+    $lbEffectDcTarget = 'Rainbow'
+    if ([string]$script:perfOriginals.lightbarEffectDc -eq 'Rainbow') { $lbEffectDcTarget = 'Monocolor' }
+    $lbAcPreserveTarget = '0|0|100'
+    if ($lbAcTarget -eq $lbAcPreserveTarget) { $lbAcPreserveTarget = '100|0|0' }
+    if ($lbDcTarget -eq $lbAcPreserveTarget) { $lbAcPreserveTarget = '0|100|0' }
     $lbBreathingTarget = 'true'
     if ([string]$script:perfOriginals.lightbarBreathing -eq 'true') { $lbBreathingTarget = 'false' }
     $lbIdleAcTarget = 300
@@ -2213,11 +2232,13 @@ try {
         }
         Pass ('warm color respected the vendor scale: ' + $warmColorTarget + ' -> ' + $warmColorExpected)
 
-        # Lightbar: the main endpoint has no power operation, so "off" is the color 0|0|0.
-        # A single-side write must leave the other side and its effect untouched, and the
-        # switch memory must survive an extinguish write.
+        # Lightbar: the main endpoint has no power operation, so "off" is the color 0|0|0
+        # combined with Monocolor; Rainbow overrides a zero color. A single-side write must
+        # leave the other side untouched, and a color write must preserve the side effect.
         $lbAcOriginal = [string]$script:perfOriginals.lightbarColorAc
         $lbDcOriginal = [string]$script:perfOriginals.lightbarColorDc
+        $lbEffectAcOriginal = [string]$script:perfOriginals.lightbarEffectAc
+        $lbEffectDcOriginal = [string]$script:perfOriginals.lightbarEffectDc
         $lbBreathingOriginal = [string]$script:perfOriginals.lightbarBreathing
         $lbIdleAcOriginal = [string]$script:perfOriginals.lightbarIdleTimerAc
         $lbIdleDcOriginal = [string]$script:perfOriginals.lightbarIdleTimerDc
@@ -2227,22 +2248,62 @@ try {
         if ([string]$response.observed -ne $lbAcTarget -or
             (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
             -not $lbSnap.lightbarProfileKnown -or
-            [string]$lbSnap.lightbarEffectAc -ne 'Monocolor' -or
-            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcOriginal) {
-            throw ('lightbar AC color did not reach ' + $lbAcTarget + ' or disturbed the DC side: ' + [string]$response.observed)
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcOriginal -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcOriginal -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcOriginal) {
+            throw ('lightbar AC color did not reach ' + $lbAcTarget + ' or disturbed the DC side/effect: ' + [string]$response.observed)
         }
-        if ([string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget) {
-            throw ('lightbar switch memory did not record ' + $lbAcTarget + ': ' + [string]$lbSnap.lightbarLastColorAc)
+        if ([string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget -or
+            [string]$lbSnap.lightbarLastEffectAc -ne $lbEffectAcOriginal) {
+            throw ('lightbar switch memory did not record ' + $lbAcTarget + '/' + $lbEffectAcOriginal +
+                ': ' + [string]$lbSnap.lightbarLastColorAc + '/' + [string]$lbSnap.lightbarLastEffectAc)
         }
-        Pass ('lightbar AC color confirmed; the untouched DC side kept ' + $lbDcOriginal)
+        Pass ('lightbar AC color confirmed with effect ' + $lbEffectAcOriginal + '; the untouched DC side kept ' + $lbDcOriginal)
 
         $response = Invoke-PerfSet lightbarColorDc $lbDcTarget
         $lbSnap = (Get-Snap).snapshot
         if ([string]$response.observed -ne $lbDcTarget -or
-            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget) {
-            throw ('lightbar DC color did not reach ' + $lbDcTarget + ' or disturbed the AC side')
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcOriginal) {
+            throw ('lightbar DC color did not reach ' + $lbDcTarget + ' or disturbed the AC side/effect')
         }
-        Pass 'lightbar DC color confirmed without disturbing the AC side'
+        Pass 'lightbar DC color confirmed without disturbing the AC side or its effect'
+
+        $response = Invoke-PerfSet lightbarEffectAc $lbEffectAcTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $lbEffectAcTarget -or
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcTarget -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcOriginal) {
+            throw ('lightbar AC effect did not reach ' + $lbEffectAcTarget + ' or disturbed the profile')
+        }
+        if ([string]$lbSnap.lightbarLastEffectAc -ne $lbEffectAcTarget) {
+            throw ('lightbar last effect did not record ' + $lbEffectAcTarget + ': ' + [string]$lbSnap.lightbarLastEffectAc)
+        }
+        Pass ('lightbar AC effect=' + $lbEffectAcTarget + ' confirmed; colors and DC effect untouched')
+
+        $null = Invoke-PerfSet lightbarColorAc $lbAcPreserveTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcPreserveTarget -or
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcTarget) {
+            throw ('color write did not preserve the AC rainbow effect: color=' +
+                (Get-LiveValue $lbSnap 'lightbarColorAc') + ' effect=' + [string]$lbSnap.lightbarEffectAc)
+        }
+        $null = Invoke-PerfSet lightbarColorAc $lbAcTarget
+        Pass 'a color write preserves the current side effect'
+
+        $response = Invoke-PerfSet lightbarEffectDc $lbEffectDcTarget
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne $lbEffectDcTarget -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcTarget -or
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcTarget) {
+            throw ('lightbar DC effect did not reach ' + $lbEffectDcTarget + ' or disturbed the AC side')
+        }
+        Pass ('lightbar DC effect=' + $lbEffectDcTarget + ' confirmed with both colors intact')
 
         $response = Invoke-PerfSet lightbarBreathing $lbBreathingTarget
         $lbSnap = (Get-Snap).snapshot
@@ -2268,18 +2329,24 @@ try {
         Pass ('lightbar idle timers confirmed: ' + [string]$lbIdleAcTarget + '/' + [string]$lbIdleDcTarget)
 
         $null = Invoke-PerfSet lightbarColorAc '0|0|0'
+        $null = Invoke-PerfSet lightbarEffectAc 'Monocolor'
         $lbSnap = (Get-Snap).snapshot
         if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne '0|0|0' -or
-            [string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget) {
+            [string]$lbSnap.lightbarEffectAc -ne 'Monocolor' -or
+            [string]$lbSnap.lightbarLastColorAc -ne $lbAcTarget -or
+            [string]$lbSnap.lightbarLastEffectAc -ne $lbEffectAcTarget) {
             throw ('extinguishing lost the switch memory: live=' + (Get-LiveValue $lbSnap 'lightbarColorAc') +
-                ' memory=' + [string]$lbSnap.lightbarLastColorAc)
+                '/' + [string]$lbSnap.lightbarEffectAc +
+                ' memory=' + [string]$lbSnap.lightbarLastColorAc + '/' + [string]$lbSnap.lightbarLastEffectAc)
         }
         $null = Invoke-PerfSet lightbarColorAc $lbAcTarget
+        $null = Invoke-PerfSet lightbarEffectAc $lbEffectAcTarget
         $lbSnap = (Get-Snap).snapshot
-        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget) {
-            throw 'lightbar did not relight to the remembered color'
+        if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcTarget -or
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcTarget) {
+            throw 'lightbar did not relight to the remembered color and effect'
         }
-        Pass 'lightbar extinguish keeps the switch memory and relights to it'
+        Pass 'lightbar extinguish needs Monocolor plus zero and keeps both switch memories'
 
         $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
         $stateFile = $stateText | ConvertFrom-Json
@@ -2287,18 +2354,178 @@ try {
         foreach ($stateEntry in @($stateFile.items)) {
             if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
         }
+        if ([int]$stateFile.version -ne 4) {
+            throw ('desired state version is ' + [string]$stateFile.version + ', expected 4')
+        }
         if (-not $stateItems.ContainsKey('lightbarColorAc') -or $stateItems['lightbarColorAc'] -ne $lbAcTarget -or
             -not $stateItems.ContainsKey('lightbarColorDc') -or $stateItems['lightbarColorDc'] -ne $lbDcTarget -or
+            -not $stateItems.ContainsKey('lightbarEffectAc') -or $stateItems['lightbarEffectAc'] -ne $lbEffectAcTarget -or
+            -not $stateItems.ContainsKey('lightbarEffectDc') -or $stateItems['lightbarEffectDc'] -ne $lbEffectDcTarget -or
             -not $stateItems.ContainsKey('lightbarBreathing') -or $stateItems['lightbarBreathing'] -ne $lbBreathingTarget -or
             -not $stateItems.ContainsKey('lightbarIdleTimerAc') -or $stateItems['lightbarIdleTimerAc'] -ne [string]$lbIdleAcTarget -or
             -not $stateItems.ContainsKey('lightbarIdleTimerDc') -or $stateItems['lightbarIdleTimerDc'] -ne [string]$lbIdleDcTarget) {
             throw ('desired state file is missing confirmed lightbar values: ' + ($stateItems.Keys -join ','))
         }
-        if ($stateItems.ContainsKey('lightbarLastColorAc')) {
-            throw 'the non-replayable switch memory must not enter the desired state file'
+        if ($stateItems.ContainsKey('lightbarLastColorAc') -or $stateItems.ContainsKey('lightbarLastEffectAc')) {
+            throw 'the non-replayable switch memory must not enter the desired state items'
         }
-        Pass 'confirmed lightbar values are persisted; the switch memory is not'
+        if ($stateFile.memory -eq $null -or
+            [string]$stateFile.memory.lightbarLastColorAc -ne $lbAcTarget -or
+            [string]$stateFile.memory.lightbarLastColorDc -ne $lbDcTarget -or
+            [string]$stateFile.memory.lightbarLastEffectAc -ne $lbEffectAcTarget -or
+            [string]$stateFile.memory.lightbarLastEffectDc -ne $lbEffectDcTarget) {
+            throw ('desired state memory is missing the last lightbar profile: ' + ($stateFile.memory | ConvertTo-Json -Compress))
+        }
+        Pass 'confirmed lightbar values are persisted; switch memory lives in the memory section'
 
+        $preOffSnap = (Get-Snap).snapshot
+        $preOffColorAc = (Get-LiveValue $preOffSnap 'lightbarColorAc')
+        $preOffColorDc = (Get-LiveValue $preOffSnap 'lightbarColorDc')
+        $preOffEffectAc = [string]$preOffSnap.lightbarEffectAc
+        $preOffEffectDc = [string]$preOffSnap.lightbarEffectDc
+        $preOffBreathing = (Get-LiveValue $preOffSnap 'lightbarBreathing')
+
+        $response = Invoke-PerfSet lightbarEnabled 'false'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'false' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne '0|0|0' -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Monocolor' -or
+            [string]$lbSnap.lightbarEffectDc -ne 'Monocolor' -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne 'false' -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerAc') -ne [string]$lbIdleAcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerDc') -ne [string]$lbIdleDcTarget -or
+            [string]$lbSnap.lightbarLastColorAc -ne $preOffColorAc -or
+            [string]$lbSnap.lightbarLastColorDc -ne $preOffColorDc -or
+            [string]$lbSnap.lightbarLastEffectAc -ne $preOffEffectAc -or
+            [string]$lbSnap.lightbarLastEffectDc -ne $preOffEffectDc) {
+            throw ('master off did not clear both sides or lost the switch memory: ' +
+                (Get-LiveValue $lbSnap 'lightbarColorAc') + '/' + (Get-LiveValue $lbSnap 'lightbarColorDc') +
+                ' effect=' + [string]$lbSnap.lightbarEffectAc + '/' + [string]$lbSnap.lightbarEffectDc +
+                ' breathing=' + (Get-LiveValue $lbSnap 'lightbarBreathing'))
+        }
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if ($stateItems['lightbarColorAc'] -ne '0|0|0' -or $stateItems['lightbarColorDc'] -ne '0|0|0' -or
+            $stateItems['lightbarEffectAc'] -ne 'Monocolor' -or $stateItems['lightbarEffectDc'] -ne 'Monocolor' -or
+            $stateItems['lightbarBreathing'] -ne 'false' -or $stateItems.ContainsKey('lightbarEnabled')) {
+            throw ('master off desired items are wrong: ' + ($stateItems.Keys -join ','))
+        }
+        if ([string]$stateFile.memory.lightbarMasterColorAc -ne $preOffColorAc -or
+            [string]$stateFile.memory.lightbarMasterColorDc -ne $preOffColorDc -or
+            [string]$stateFile.memory.lightbarMasterEffectAc -ne $preOffEffectAc -or
+            [string]$stateFile.memory.lightbarMasterEffectDc -ne $preOffEffectDc -or
+            [string]$stateFile.memory.lightbarMasterBreathing -ne $preOffBreathing) {
+            throw ('master off did not save the full profile memory: ' + ($stateFile.memory | ConvertTo-Json -Compress))
+        }
+        Pass 'master off clears both sides, keeps timers and saves the profile memory'
+
+        $pipeMem = 'NUCFix.P3LbMem.v1'
+        $memStatePath = Join-Path $staging 'p3-lightbar-memory.json'
+        if (Test-Path $memStatePath) { Remove-Item $memStatePath -Force }
+        $memPayload = [ordered]@{
+            version = 4
+            savedUtc = [DateTime]::UtcNow.ToString('o')
+            items = @()
+            memory = $stateFile.memory
+        }
+        [System.IO.File]::WriteAllText($memStatePath, ($memPayload | ConvertTo-Json -Depth 6),
+            (New-Object System.Text.UTF8Encoding($false)))
+        $lbMemCore = $null
+        try {
+            $lbMemCore = Start-ReplayCore $pipeMem $memStatePath (Join-Path $staging 'p3-lightbar-memory-core.log')
+            $response = Invoke-PerfSet lightbarEnabled 'true' $pipeMem
+            $memSnap = (Get-Snap $pipeMem).snapshot
+            if ([string]$response.observed -ne 'true' -or
+                (Get-LiveValue $memSnap 'lightbarColorAc') -ne $preOffColorAc -or
+                (Get-LiveValue $memSnap 'lightbarColorDc') -ne $preOffColorDc -or
+                [string]$memSnap.lightbarEffectAc -ne $preOffEffectAc -or
+                [string]$memSnap.lightbarEffectDc -ne $preOffEffectDc -or
+                (Get-LiveValue $memSnap 'lightbarBreathing') -ne $preOffBreathing) {
+                throw ('a fresh core did not restore the master memory: ' +
+                    (Get-LiveValue $memSnap 'lightbarColorAc') + '/' + (Get-LiveValue $memSnap 'lightbarColorDc') +
+                    ' effect=' + [string]$memSnap.lightbarEffectAc + '/' + [string]$memSnap.lightbarEffectDc +
+                    ' breathing=' + (Get-LiveValue $memSnap 'lightbarBreathing'))
+            }
+            Pass 'a fresh core restores master on from the persisted memory'
+        }
+        finally {
+            if ($lbMemCore -ne $null) { Stop-Proc $lbMemCore }
+        }
+
+        $response = Invoke-PerfSet lightbarEnabled 'true'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'true' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne $preOffColorAc -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $preOffColorDc -or
+            [string]$lbSnap.lightbarEffectAc -ne $preOffEffectAc -or
+            [string]$lbSnap.lightbarEffectDc -ne $preOffEffectDc -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne $preOffBreathing) {
+            throw 'master on did not restore the profile it captured'
+        }
+        Pass 'master on restores both colors, effects and breathing'
+
+        $null = Invoke-PerfSet lightbarBreathing 'true'
+        $response = Invoke-PerfSet lightbarResetAc 'true'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'true' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne '100|100|100' -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Rainbow' -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne 'false' -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerAc') -ne '0' -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcTarget -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcTarget -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerDc') -ne [string]$lbIdleDcTarget) {
+            throw ('reset AC did not restore its defaults or disturbed the DC side: ' +
+                (Get-LiveValue $lbSnap 'lightbarColorAc') + '/' + [string]$lbSnap.lightbarEffectAc +
+                ' breathing=' + (Get-LiveValue $lbSnap 'lightbarBreathing') + ' timer=' + (Get-LiveValue $lbSnap 'lightbarIdleTimerAc'))
+        }
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if ($stateItems['lightbarColorAc'] -ne '100|100|100' -or $stateItems['lightbarEffectAc'] -ne 'Rainbow' -or
+            $stateItems['lightbarBreathing'] -ne 'false' -or $stateItems['lightbarIdleTimerAc'] -ne '0' -or
+            $stateItems['lightbarColorDc'] -ne $lbDcTarget -or $stateItems['lightbarEffectDc'] -ne $lbEffectDcTarget) {
+            throw ('reset AC desired items are wrong: ' + ($stateItems.Keys -join ','))
+        }
+        Pass 'reset AC replayed its defaults without touching the DC side'
+
+        $null = Invoke-PerfSet lightbarBreathing 'true'
+        $response = Invoke-PerfSet lightbarResetDc 'true'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'true' -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarEffectDc -ne 'Monocolor' -or
+            (Get-LiveValue $lbSnap 'lightbarIdleTimerDc') -ne '30' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne '100|100|100' -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Rainbow' -or
+            (Get-LiveValue $lbSnap 'lightbarBreathing') -ne 'true') {
+            throw ('reset DC did not restore its defaults, keep breathing or leave AC untouched: ' +
+                (Get-LiveValue $lbSnap 'lightbarColorDc') + '/' + [string]$lbSnap.lightbarEffectDc +
+                ' breathing=' + (Get-LiveValue $lbSnap 'lightbarBreathing') + ' timer=' + (Get-LiveValue $lbSnap 'lightbarIdleTimerDc'))
+        }
+        $stateText = [System.IO.File]::ReadAllText($stateMain, [System.Text.Encoding]::UTF8)
+        $stateFile = $stateText | ConvertFrom-Json
+        $stateItems = @{}
+        foreach ($stateEntry in @($stateFile.items)) {
+            if ($stateEntry -ne $null) { $stateItems[[string]$stateEntry.key] = [string]$stateEntry.value }
+        }
+        if ($stateItems['lightbarColorDc'] -ne '0|0|0' -or $stateItems['lightbarEffectDc'] -ne 'Monocolor' -or
+            $stateItems['lightbarIdleTimerDc'] -ne '30' -or $stateItems['lightbarBreathing'] -ne 'true' -or
+            $stateItems['lightbarColorAc'] -ne '100|100|100') {
+            throw ('reset DC desired items are wrong: ' + ($stateItems.Keys -join ','))
+        }
+        Pass 'reset DC replays its defaults, keeps breathing and leaves AC untouched'
+
+        $null = Invoke-PerfSet lightbarEffectAc $lbEffectAcOriginal
+        $null = Invoke-PerfSet lightbarEffectDc $lbEffectDcOriginal
         $null = Invoke-PerfSet lightbarColorAc $lbAcOriginal
         $null = Invoke-PerfSet lightbarColorDc $lbDcOriginal
         $null = Invoke-PerfSet lightbarBreathing $lbBreathingOriginal
@@ -2307,12 +2534,14 @@ try {
         $lbSnap = (Get-Snap).snapshot
         if ((Get-LiveValue $lbSnap 'lightbarColorAc') -ne $lbAcOriginal -or
             (Get-LiveValue $lbSnap 'lightbarColorDc') -ne $lbDcOriginal -or
+            [string]$lbSnap.lightbarEffectAc -ne $lbEffectAcOriginal -or
+            [string]$lbSnap.lightbarEffectDc -ne $lbEffectDcOriginal -or
             (Get-LiveValue $lbSnap 'lightbarBreathing') -ne $lbBreathingOriginal -or
             (Get-LiveValue $lbSnap 'lightbarIdleTimerAc') -ne $lbIdleAcOriginal -or
             (Get-LiveValue $lbSnap 'lightbarIdleTimerDc') -ne $lbIdleDcOriginal) {
             throw 'lightbar originals were not restored'
         }
-        Pass 'lightbar restored to its original profile and timers'
+        Pass 'lightbar restored to its original profile, effects and timers'
 
         $null = Invoke-PerfSet keyboardColor $lightColorInputOriginal
         $null = Invoke-PerfSet keyboardBrightnessAc $lightAcOriginal
@@ -2514,6 +2743,10 @@ try {
     # A non-active row, so the commit also proves the other three pairs survive untouched.
     $wallTarget = 'BatterySaver|35|65'
     $gpuWallTarget = 'BatterySaver|10|5'
+    $uiEffectAcTarget = 'Rainbow'
+    if ([string]$script:perfOriginals.lightbarEffectAc -eq 'Rainbow') { $uiEffectAcTarget = 'Monocolor' }
+    $uiEffectDcTarget = 'Rainbow'
+    if ([string]$script:perfOriginals.lightbarEffectDc -eq 'Rainbow') { $uiEffectDcTarget = 'Monocolor' }
     $uiTargets = [ordered]@{
         profileConfig = $pcTarget
         profile = $nextProfile
@@ -2540,6 +2773,8 @@ try {
         keyboardIdleTimerDc = [string]$idleDcTarget
         lightbarColorAc = $lbAcTarget
         lightbarColorDc = $lbDcTarget
+        lightbarEffectAc = $uiEffectAcTarget
+        lightbarEffectDc = $uiEffectDcTarget
         lightbarBreathing = $lbBreathingTarget
         lightbarIdleTimerAc = [string]$lbIdleAcTarget
         lightbarIdleTimerDc = [string]$lbIdleDcTarget
@@ -2547,7 +2782,7 @@ try {
     # profileNext runs before the profile target so the batch still ends on the expected profile;
     # benchmarkToggle turns benchmark on and the benchmarkMode write right after turns it back off.
     # cpuPower and gpuPower sit between benchmarkMode and whisperMode because their guards refuse both states.
-    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'cpuPower', 'gpuPower', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
+    $uiOrder = @('profileConfig', 'profileNext', 'profile', 'benchmarkToggle', 'benchmarkMode', 'cpuPower', 'gpuPower', 'whisperMode', 'whisperFps', 'batteryMode', 'batteryChargeLimit', 'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'displayModeConfig', 'keyboardLedsEnabled', 'keyboardColor', 'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc', 'lightbarColorAc', 'lightbarColorDc', 'lightbarEffectAc', 'lightbarEffectDc', 'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')
     if (Test-Path $dumpWrite) { Remove-Item $dumpWrite -Force }
     $setOnceArgs = ''
     foreach ($item in $uiOrder) {
@@ -2585,8 +2820,8 @@ try {
             }
             if ([string]$dw.keyboardColorRequested -eq [string]$uiTargets.keyboardColor -and
                 [string]$dw.lightingSelectedColor -eq [string]$uiTargets.keyboardColor -and
-                [int]$dw.lightingRowCount -eq 13) {
-                Pass 'ui shows the requested color and thirteen lighting rows'
+                [int]$dw.lightingRowCount -eq 14) {
+                Pass 'ui shows the requested color and fourteen lighting rows'
             }
             else {
                 Fail ('ui lighting page: requested=' + [string]$dw.keyboardColorRequested +
@@ -2663,6 +2898,8 @@ try {
     if ((Get-LiveValue $uiSnap 'keyboardIdleTimerDc') -ne [string]$uiTargets.keyboardIdleTimerDc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'lightbarColorAc') -ne [string]$uiTargets.lightbarColorAc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'lightbarColorDc') -ne [string]$uiTargets.lightbarColorDc) { $liveOk = $false }
+    if ([string]$uiSnap.lightbarEffectAc -ne [string]$uiTargets.lightbarEffectAc) { $liveOk = $false }
+    if ([string]$uiSnap.lightbarEffectDc -ne [string]$uiTargets.lightbarEffectDc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'lightbarBreathing') -ne [string]$uiTargets.lightbarBreathing) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'lightbarIdleTimerAc') -ne [string]$uiTargets.lightbarIdleTimerAc) { $liveOk = $false }
     if ((Get-LiveValue $uiSnap 'lightbarIdleTimerDc') -ne [string]$uiTargets.lightbarIdleTimerDc) { $liveOk = $false }
@@ -2697,7 +2934,7 @@ try {
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
         else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 19 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 20 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 14 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
@@ -2790,12 +3027,15 @@ try {
             Fail 'could not invoke the lighting tile'
         }
         else {
-            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 13 } 10
+            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 14 } 10
             if ($dl -eq $null) {
                 $dlLast = Read-Dump $dump1
                 Fail ('lighting page did not open: page=' + [string]$dlLast.page + ' group=' + [string]$dlLast.group + ' rows=' + [string]$dlLast.lightingRowCount)
             }
             else {
+                $lbMasterExpected = 'false'
+                if ([string]$script:perfOriginals.lightbarColorAc -ne '0|0|0' -or
+                    [string]$script:perfOriginals.lightbarColorDc -ne '0|0|0') { $lbMasterExpected = 'true' }
                 if ((Normalize-Bool $dl.keyboardLedsEnabledKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardColorKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardBrightnessKnown) -eq 'true' -and
@@ -2807,22 +3047,36 @@ try {
                     [string]$dl.keyboardBrightnessAc -eq [string]$script:perfOriginals.keyboardBrightnessAc -and
                     [string]$dl.keyboardBrightnessDc -eq [string]$script:perfOriginals.keyboardBrightnessDc -and
                     [string]$dl.keyboardIdleTimerAc -eq [string]$script:perfOriginals.keyboardIdleTimerAc -and
-                    [string]$dl.keyboardIdleTimerDc -eq [string]$script:perfOriginals.keyboardIdleTimerDc) {
+                    [string]$dl.keyboardIdleTimerDc -eq [string]$script:perfOriginals.keyboardIdleTimerDc -and
+                    (Normalize-Bool $dl.lightbarProfileKnown) -eq 'true' -and
+                    [string]$dl.lightbarColorAc -eq [string]$script:perfOriginals.lightbarColorAc -and
+                    [string]$dl.lightbarColorDc -eq [string]$script:perfOriginals.lightbarColorDc -and
+                    [string]$dl.lightbarEffectAc -eq [string]$script:perfOriginals.lightbarEffectAc -and
+                    [string]$dl.lightbarEffectDc -eq [string]$script:perfOriginals.lightbarEffectDc -and
+                    [string]$dl.lightbarSwitchEnabled -eq $lbMasterExpected) {
                     Pass ('lighting page shows the restored state and saved color request: ' +
                         (Normalize-Bool $dl.keyboardLedsEnabled) + '/' + [string]$dl.keyboardColor +
                         '/' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc +
                         '/idle=' + [string]$dl.keyboardIdleTimerAc + '/' + [string]$dl.keyboardIdleTimerDc +
-                        '/input=' + [string]$dl.keyboardColorRequested)
+                        '/input=' + [string]$dl.keyboardColorRequested +
+                        ' lightbar=' + [string]$dl.lightbarColorAc + '/' + [string]$dl.lightbarColorDc +
+                        '/' + [string]$dl.lightbarEffectAc + '/' + [string]$dl.lightbarEffectDc +
+                        '/master=' + [string]$dl.lightbarSwitchEnabled)
                 }
                 else {
                     Fail ('lighting page state: enabled=' + [string]$dl.keyboardLedsEnabled + '/' + [string]$dl.keyboardLedsEnabledKnown +
                         ' color=' + [string]$dl.keyboardColor + ' input=' + [string]$dl.keyboardColorRequested + '/' + [string]$dl.lightingSelectedColor +
                         ' brightness=' + [string]$dl.keyboardBrightnessAc + '/' + [string]$dl.keyboardBrightnessDc +
                         ' idle=' + [string]$dl.keyboardIdleTimerAc + '/' + [string]$dl.keyboardIdleTimerDc +
-                        ' expected=' + [string]$script:perfOriginals.keyboardLedsEnabled + '/' +
+                        ' lightbar=' + [string]$dl.lightbarColorAc + '/' + [string]$dl.lightbarColorDc +
+                        '/' + [string]$dl.lightbarEffectAc + '/' + [string]$dl.lightbarEffectDc +
+                        '/master=' + [string]$dl.lightbarSwitchEnabled + ' expected=' + [string]$script:perfOriginals.keyboardLedsEnabled + '/' +
                         [string]$script:perfOriginals.keyboardColor + '/' + [string]$script:perfOriginals.keyboardColorInput + '/' +
                         [string]$script:perfOriginals.keyboardBrightnessAc + '/' + [string]$script:perfOriginals.keyboardBrightnessDc +
-                        '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc)
+                        '/idle=' + [string]$script:perfOriginals.keyboardIdleTimerAc + '/' + [string]$script:perfOriginals.keyboardIdleTimerDc +
+                        '/lightbar=' + [string]$script:perfOriginals.lightbarColorAc + '/' + [string]$script:perfOriginals.lightbarColorDc +
+                        '/' + [string]$script:perfOriginals.lightbarEffectAc + '/' + [string]$script:perfOriginals.lightbarEffectDc +
+                        '/master=' + $lbMasterExpected)
                 }
                 if (Capture-Ui $ui1.Id $shotLighting) { Pass ('screenshot saved (lighting page): ' + $shotLighting) } else { Fail 'lighting page screenshot failed' }
                 if (Scroll-UiToBottom $ui1.Id) {
