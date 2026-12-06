@@ -108,6 +108,7 @@ namespace NUCFix.Core
             string stateError;
             DesiredState saved = _store.Load(out stateError);
             if (stateError.Length != 0) _log.Write("desired state: " + stateError);
+            _cache.SetLightbarMemory(saved.Memory);
             _replay = new ReplayController(saved, stateError, null, _log);
             _cache.SetRestore(_replay.Status());
 
@@ -265,9 +266,11 @@ namespace NUCFix.Core
             WorkItem work = _queue.Enqueue(null, delegate
             {
                 WriteResult write;
+                UniwillClient boundClient = null;
                 try
                 {
                     UniwillClient client = _client;
+                    boundClient = client;
                     if (client == null || !client.IsOpen || client.Faulted)
                     {
                         write = new WriteResult();
@@ -358,7 +361,28 @@ namespace NUCFix.Core
                     if (Convert.ToInt64(_cache.OsdFrame()["seq"]) == seqBeforeWrite)
                         _cache.ForceBenchmarkToast(write.Observed == "true");
                 }
-                if (write.Confirmed) PersistConfirmed(item, canonical);
+                if (write.Confirmed)
+                {
+                    bool impliedSaved = false;
+                    if (item.StartsWith("lightbar", StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            List<KeyValuePair<string, string>> implied =
+                                PerformanceControls.ImpliedDesired(boundClient, item, canonical);
+                            if (implied.Count > 0)
+                            {
+                                PersistConfirmedMany(implied);
+                                impliedSaved = true;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Write("implied desired failed item=" + item + " error=" + ex.GetType().Name);
+                        }
+                    }
+                    if (!impliedSaved) PersistConfirmed(item, canonical);
+                }
                 _log.Write("set item=" + item + " requested=" + canonical
                     + " observed=" + write.Observed + " confirmed=" + write.Confirmed
                     + " elapsed=" + write.ElapsedMs + "ms error=" + (write.Error ?? "")
@@ -683,9 +707,8 @@ namespace NUCFix.Core
             if (replay == null) return;
             if (baseItem != "fanCurve" || !FanCurveState.IsFactoryText(item.Value)) return;
             if (!replay.NoteManualRemoved(baseItem, item.Value)) return;
-            string error;
             DesiredState state = replay.ValuesState();
-            if (_store.Save(state, out error)) replay.MarkSaved(state.SavedUtc);
+            SaveDesiredState(replay, state);
         }
 
         private void PersistConfirmed(string item, string canonical)
@@ -699,14 +722,40 @@ namespace NUCFix.Core
                 : replay.NoteManualConfirmed(item, canonical);
             if (noted)
             {
-                string error;
                 DesiredState state = replay.ValuesState();
-                if (_store.Save(state, out error))
-                {
-                    replay.MarkSaved(state.SavedUtc);
-                }
+                SaveDesiredState(replay, state);
             }
             _cache.SetRestore(replay.Status());
+        }
+
+        private void PersistConfirmedMany(List<KeyValuePair<string, string>> pairs)
+        {
+            ReplayController replay = _replay;
+            if (replay == null || pairs == null || pairs.Count == 0) return;
+
+            bool noted = false;
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                if (string.IsNullOrEmpty(pairs[i].Value)) continue;
+                if (replay.NoteManualConfirmed(pairs[i].Key, pairs[i].Value)) noted = true;
+            }
+            if (noted)
+            {
+                DesiredState state = replay.ValuesState();
+                SaveDesiredState(replay, state);
+            }
+            _cache.SetRestore(replay.Status());
+        }
+
+        private void SaveDesiredState(ReplayController replay, DesiredState state)
+        {
+            if (replay == null || state == null) return;
+            state.Memory.Clear();
+            foreach (KeyValuePair<string, string> entry in _cache.LightbarMemory())
+                state.Memory[entry.Key] = entry.Value;
+            string error;
+            if (_store.Save(state, out error)) replay.MarkSaved(state.SavedUtc);
+            else if (!string.IsNullOrEmpty(error)) _log.Write("desired save failed: " + error);
         }
 
         private bool OldConsoleRunning()

@@ -12,6 +12,7 @@ namespace NUCFix.Core
     internal sealed class DesiredState
     {
         public readonly Dictionary<string, string> Items = new Dictionary<string, string>(StringComparer.Ordinal);
+        public readonly Dictionary<string, string> Memory = new Dictionary<string, string>(StringComparer.Ordinal);
         public string SavedUtc = "";
     }
 
@@ -45,8 +46,8 @@ namespace NUCFix.Core
             "displayModeConfig.Reading", "displayModeConfig.Custom",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc",
             "keyboardBrightnessDc", "keyboardIdleTimerAc", "keyboardIdleTimerDc",
-            "lightbarColorAc", "lightbarColorDc", "lightbarBreathing",
-            "lightbarIdleTimerAc", "lightbarIdleTimerDc"
+            "lightbarColorAc", "lightbarColorDc", "lightbarEffectAc", "lightbarEffectDc",
+            "lightbarBreathing", "lightbarIdleTimerAc", "lightbarIdleTimerDc"
         };
 
         public static string BaseItem(string key)
@@ -100,6 +101,7 @@ namespace NUCFix.Core
                 || key == "keyboardBrightnessDc" || key == "keyboardIdleTimerAc"
                 || key == "keyboardIdleTimerDc"
                 || key == "lightbarColorAc" || key == "lightbarColorDc"
+                || key == "lightbarEffectAc" || key == "lightbarEffectDc"
                 || key == "lightbarBreathing" || key == "lightbarIdleTimerAc"
                 || key == "lightbarIdleTimerDc";
         }
@@ -166,6 +168,7 @@ namespace NUCFix.Core
                 || item == "keyboardBrightnessDc" || item == "keyboardIdleTimerAc"
                 || item == "keyboardIdleTimerDc"
                 || item == "lightbarColorAc" || item == "lightbarColorDc"
+                || item == "lightbarEffectAc" || item == "lightbarEffectDc"
                 || item == "lightbarBreathing" || item == "lightbarIdleTimerAc"
                 || item == "lightbarIdleTimerDc")
             {
@@ -196,7 +199,7 @@ namespace NUCFix.Core
 
     internal sealed class DesiredStateStore
     {
-        public const int Version = 3;
+        public const int Version = 4;
 
         private readonly string _path;
         private readonly Logger _log;
@@ -210,6 +213,23 @@ namespace NUCFix.Core
         public string Path
         {
             get { return _path; }
+        }
+
+        private static bool IsLightbarMemoryValue(string key, string value)
+        {
+            if (string.IsNullOrEmpty(key) || value == null) return false;
+            int r, g, b;
+            LightBarEffect effect;
+            if (key == "lightbarLastColorAc" || key == "lightbarLastColorDc"
+                || key == "lightbarMasterColorAc" || key == "lightbarMasterColorDc")
+                return LightbarLighting.TryParseLevels(value, out r, out g, out b);
+            if (key == "lightbarLastEffectAc" || key == "lightbarLastEffectDc"
+                || key == "lightbarMasterEffectAc" || key == "lightbarMasterEffectDc")
+                return LightbarLighting.TryParseEffect(value, out effect);
+            if (key == "lightbarMasterBreathing")
+                return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+            return false;
         }
 
         public DesiredState Load(out string error)
@@ -236,7 +256,7 @@ namespace NUCFix.Core
                 object versionValue;
                 if (!root.TryGetValue("version", out versionValue)) throw new InvalidDataException("version is missing");
                 int version = Convert.ToInt32(versionValue, CultureInfo.InvariantCulture);
-                if (version != Version && version != 1 && version != 2)
+                if (version < 1 || version > Version)
                 {
                     error = "unsupported state version: " + version.ToString(CultureInfo.InvariantCulture);
                     return state;
@@ -269,6 +289,24 @@ namespace NUCFix.Core
                     state.Items[key] = value;
                 }
 
+                object memoryValue;
+                if (root.TryGetValue("memory", out memoryValue) && memoryValue != null)
+                {
+                    Dictionary<string, object> memory = memoryValue as Dictionary<string, object>;
+                    if (memory != null)
+                    {
+                        foreach (KeyValuePair<string, object> entry in memory)
+                        {
+                            string memoryKey = entry.Key;
+                            string memoryText = Convert.ToString(entry.Value, CultureInfo.InvariantCulture);
+                            if (IsLightbarMemoryValue(memoryKey, memoryText))
+                                state.Memory[memoryKey] = memoryText;
+                            else
+                                _log.Write("state memory skipped: " + (memoryKey ?? ""));
+                        }
+                    }
+                }
+
                 // Version 1 stored the P5.3 pre-compensated color, which equalled the live
                 // profile color. Under the new "respect vendor scaling" semantics replaying
                 // that value would dim a warm color again. Drop only warm legacy colors; the
@@ -284,6 +322,17 @@ namespace NUCFix.Core
                     {
                         state.Items.Remove("keyboardColor");
                     }
+                }
+
+                // Versions 1-3 wrote colors with the old "force Monocolor" rule. Persist that
+                // rule explicitly so an upgrade does not replay a color under a vendor Rainbow
+                // effect that the old build would have cleared.
+                if (version <= 3)
+                {
+                    if (state.Items.ContainsKey("lightbarColorAc") && !state.Items.ContainsKey("lightbarEffectAc"))
+                        state.Items["lightbarEffectAc"] = "Monocolor";
+                    if (state.Items.ContainsKey("lightbarColorDc") && !state.Items.ContainsKey("lightbarEffectDc"))
+                        state.Items["lightbarEffectDc"] = "Monocolor";
                 }
 
                 return state;
@@ -320,6 +369,14 @@ namespace NUCFix.Core
                     items.Add(item);
                 }
                 root["items"] = items;
+
+                Dictionary<string, object> memory = new Dictionary<string, object>();
+                foreach (KeyValuePair<string, string> entry in state.Memory)
+                {
+                    if (IsLightbarMemoryValue(entry.Key, entry.Value))
+                        memory[entry.Key] = entry.Value;
+                }
+                if (memory.Count > 0) root["memory"] = memory;
 
                 string json = new JavaScriptSerializer().Serialize(root);
                 string directory = System.IO.Path.GetDirectoryName(_path);

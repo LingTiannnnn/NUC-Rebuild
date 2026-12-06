@@ -43,8 +43,9 @@ namespace NUCFix.Core
             "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
             "keyboardIdleTimerAc", "keyboardIdleTimerDc",
-            "lightbarColorAc", "lightbarColorDc", "lightbarBreathing",
-            "lightbarIdleTimerAc", "lightbarIdleTimerDc",
+            "lightbarColorAc", "lightbarColorDc", "lightbarEffectAc", "lightbarEffectDc",
+            "lightbarBreathing", "lightbarIdleTimerAc", "lightbarIdleTimerDc",
+            "lightbarEnabled", "lightbarResetAc", "lightbarResetDc",
             "profileNext", "benchmarkToggle"
         };
 
@@ -59,6 +60,11 @@ namespace NUCFix.Core
         public static bool IsCommandItem(string item)
         {
             return item == "profileNext" || item == "benchmarkToggle";
+        }
+
+        public static bool IsTriggerItem(string item)
+        {
+            return item == "lightbarResetAc" || item == "lightbarResetDc";
         }
 
         private static ProfileIndex NextProfile(ProfileIndex current)
@@ -98,6 +104,28 @@ namespace NUCFix.Core
                         error = "invalid value: " + ShortValue(raw);
                         return false;
                     }
+                }
+                canonical = "true";
+                return true;
+            }
+
+            if (IsTriggerItem(item))
+            {
+                bool trigger;
+                if (raw is bool) trigger = (bool)raw;
+                else
+                {
+                    string text = raw as string;
+                    if (text == null || !bool.TryParse(text, out trigger))
+                    {
+                        error = "invalid value: " + ShortValue(raw);
+                        return false;
+                    }
+                }
+                if (!trigger)
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
                 }
                 canonical = "true";
                 return true;
@@ -195,6 +223,19 @@ namespace NUCFix.Core
                     return false;
                 }
                 canonical = LightbarLighting.FormatLevels(r, g, b);
+                return true;
+            }
+
+            if (item == "lightbarEffectAc" || item == "lightbarEffectDc")
+            {
+                string text = raw as string;
+                LightBarEffect effect;
+                if (text == null || !LightbarLighting.TryParseEffect(text, out effect))
+                {
+                    error = "invalid value: " + ShortValue(raw);
+                    return false;
+                }
+                canonical = LightbarLighting.FormatEffect(effect);
                 return true;
             }
 
@@ -330,7 +371,8 @@ namespace NUCFix.Core
         public static bool IsBoolItem(string item)
         {
             return item == "benchmarkMode" || item == "passiveCooling" || item == "keyboardLedsEnabled"
-                || item == "lightbarBreathing" || item == "keyOsd" || item == "vendorConsole"
+                || item == "lightbarBreathing" || item == "lightbarEnabled"
+                || item == "keyOsd" || item == "vendorConsole"
                 || item == "displayModeManagement"
                 || IsKeyLockItem(item);
         }
@@ -354,6 +396,7 @@ namespace NUCFix.Core
         {
             if (requested == null || observed == null) return false;
             if (IsCommandItem(item)) return observed == _commandTarget;
+            if (IsTriggerItem(item)) return observed == "true";
             if (item == "keyboardColor")
             {
                 if (observed == requested) return true;
@@ -362,6 +405,69 @@ namespace NUCFix.Core
                     && observed == KeyboardLighting.FormatColor(KeyboardLighting.ProjectColor(color));
             }
             return observed == requested;
+        }
+
+        // A confirmed composite write (master switch, side reset) or a color write that
+        // preserves the side effect must persist every field it actually changed. The list is
+        // read back after the write so the caller stores observed values, not intentions.
+        public static List<KeyValuePair<string, string>> ImpliedDesired(
+            UniwillClient client, string item, string canonical)
+        {
+            List<KeyValuePair<string, string>> pairs = new List<KeyValuePair<string, string>>();
+            if (item == "lightbarColorAc" || item == "lightbarColorDc")
+            {
+                LightbarProfile profile = client.ReadLightbarProfile();
+                if (profile == null || profile.AcSetting == null || profile.DcSetting == null) return pairs;
+                bool ac = item == "lightbarColorAc";
+                pairs.Add(new KeyValuePair<string, string>(item, canonical));
+                pairs.Add(new KeyValuePair<string, string>(
+                    ac ? "lightbarEffectAc" : "lightbarEffectDc",
+                    LightbarLighting.FormatEffect((ac ? profile.AcSetting : profile.DcSetting).Effect)));
+                return pairs;
+            }
+
+            if (item == "lightbarEnabled")
+            {
+                LightbarProfile profile = client.ReadLightbarProfile();
+                if (profile == null || profile.AcSetting == null || profile.DcSetting == null) return pairs;
+                AddProfilePairs(pairs, profile);
+                return pairs;
+            }
+
+            if (item == "lightbarResetAc" || item == "lightbarResetDc")
+            {
+                LightbarProfile profile = client.ReadLightbarProfile();
+                if (profile == null || profile.AcSetting == null || profile.DcSetting == null) return pairs;
+                bool ac = item == "lightbarResetAc";
+                if (ac)
+                {
+                    pairs.Add(new KeyValuePair<string, string>("lightbarColorAc", LightbarLighting.FormatLevels(profile.AcSetting)));
+                    pairs.Add(new KeyValuePair<string, string>("lightbarEffectAc", LightbarLighting.FormatEffect(profile.AcSetting.Effect)));
+                    pairs.Add(new KeyValuePair<string, string>("lightbarBreathing", profile.BreathingEnable ? "true" : "false"));
+                }
+                else
+                {
+                    pairs.Add(new KeyValuePair<string, string>("lightbarColorDc", LightbarLighting.FormatLevels(profile.DcSetting)));
+                    pairs.Add(new KeyValuePair<string, string>("lightbarEffectDc", LightbarLighting.FormatEffect(profile.DcSetting.Effect)));
+                }
+                Tuple<int, int> timers = client.ReadLightbarIdleTimers();
+                if (timers != null)
+                    pairs.Add(new KeyValuePair<string, string>(
+                        ac ? "lightbarIdleTimerAc" : "lightbarIdleTimerDc",
+                        (ac ? timers.Item1 : timers.Item2).ToString(CultureInfo.InvariantCulture)));
+                return pairs;
+            }
+
+            return pairs;
+        }
+
+        private static void AddProfilePairs(List<KeyValuePair<string, string>> pairs, LightbarProfile profile)
+        {
+            pairs.Add(new KeyValuePair<string, string>("lightbarColorAc", LightbarLighting.FormatLevels(profile.AcSetting)));
+            pairs.Add(new KeyValuePair<string, string>("lightbarEffectAc", LightbarLighting.FormatEffect(profile.AcSetting.Effect)));
+            pairs.Add(new KeyValuePair<string, string>("lightbarColorDc", LightbarLighting.FormatLevels(profile.DcSetting)));
+            pairs.Add(new KeyValuePair<string, string>("lightbarEffectDc", LightbarLighting.FormatEffect(profile.DcSetting.Effect)));
+            pairs.Add(new KeyValuePair<string, string>("lightbarBreathing", profile.BreathingEnable ? "true" : "false"));
         }
 
         // Re-sending a color that the profile already holds (either the request itself or the
@@ -729,6 +835,27 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "lightbarEffectAc" || item == "lightbarEffectDc")
+            {
+                LightBarEffect effect;
+                if (!LightbarLighting.TryParseEffect(canonical, out effect))
+                    throw new LightbarProfileNotFoundException();
+                client.ApplyLightbarEffect(item == "lightbarEffectAc", effect);
+                return;
+            }
+
+            if (item == "lightbarEnabled")
+            {
+                client.ApplyLightbarEnabled(canonical == "true");
+                return;
+            }
+
+            if (item == "lightbarResetAc" || item == "lightbarResetDc")
+            {
+                client.ApplyLightbarReset(item == "lightbarResetAc");
+                return;
+            }
+
             if (item == "lightbarBreathing")
             {
                 client.ApplyLightbarBreathing(canonical == "true");
@@ -877,13 +1004,49 @@ namespace NUCFix.Core
                     .ToString(CultureInfo.InvariantCulture);
             }
 
-            if (item == "lightbarColorAc" || item == "lightbarColorDc" || item == "lightbarBreathing")
+            if (item == "lightbarColorAc" || item == "lightbarColorDc"
+                || item == "lightbarEffectAc" || item == "lightbarEffectDc"
+                || item == "lightbarBreathing" || item == "lightbarEnabled")
             {
                 LightbarProfile profile = client.ReadLightbarProfile();
                 if (profile == null || profile.AcSetting == null || profile.DcSetting == null)
                     throw new LightbarProfileNotFoundException();
                 if (item == "lightbarBreathing") return profile.BreathingEnable ? "true" : "false";
+                if (item == "lightbarEnabled")
+                {
+                    bool anyOn = !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(profile.AcSetting))
+                        || !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(profile.DcSetting));
+                    return anyOn ? "true" : "false";
+                }
+                if (item == "lightbarEffectAc" || item == "lightbarEffectDc")
+                    return LightbarLighting.FormatEffect(
+                        (item == "lightbarEffectAc" ? profile.AcSetting : profile.DcSetting).Effect);
                 return LightbarLighting.FormatLevels(item == "lightbarColorAc" ? profile.AcSetting : profile.DcSetting);
+            }
+
+            if (item == "lightbarResetAc" || item == "lightbarResetDc")
+            {
+                LightbarProfile profile = client.ReadLightbarProfile();
+                if (profile == null || profile.AcSetting == null || profile.DcSetting == null)
+                    throw new LightbarProfileNotFoundException();
+                Tuple<int, int> timers = client.ReadLightbarIdleTimers();
+                if (timers == null) return "";
+                bool ac = item == "lightbarResetAc";
+                LightbarSetting setting = ac ? profile.AcSetting : profile.DcSetting;
+                bool defaultColor = ac
+                    ? setting.Effect == LightbarLighting.DefaultAcEffect
+                        && setting.R_Brightness == LightbarLighting.DefaultAcR
+                        && setting.G_Brightness == LightbarLighting.DefaultAcG
+                        && setting.B_Brightness == LightbarLighting.DefaultAcB
+                    : setting.Effect == LightbarLighting.DefaultDcEffect
+                        && setting.R_Brightness == LightbarLighting.DefaultDcR
+                        && setting.G_Brightness == LightbarLighting.DefaultDcG
+                        && setting.B_Brightness == LightbarLighting.DefaultDcB;
+                bool defaultTimer = ac
+                    ? timers.Item1 == LightbarLighting.DefaultIdleAcSeconds
+                    : timers.Item2 == LightbarLighting.DefaultIdleDcSeconds;
+                bool breathingOk = !ac || !profile.BreathingEnable;
+                return defaultColor && defaultTimer && breathingOk ? "true" : "";
             }
 
             if (item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc")

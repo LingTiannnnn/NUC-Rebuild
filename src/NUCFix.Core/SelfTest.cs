@@ -225,7 +225,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 32, "catalog: thirty-two control items");
+            Check(PerformanceControls.KnownItems.Length == 37, "catalog: thirty-seven control items");
 
             string commandCanonical;
             string commandError;
@@ -343,10 +343,10 @@ namespace NUCFix.Core
                     if (id == "batteryChargeRate") osdBatteryHasRate = true;
                 }
             }
-            Check(osdItemCount == 23 && osdTakenOver == 19, "catalog: 23 items / 19 taken over");
+            Check(osdItemCount == 23 && osdTakenOver == 20, "catalog: 23 items / 20 taken over");
             Check(!osdShortcutsHasNumPad && !osdBatteryHasRate,
                 "catalog: neither keyNumPad nor batteryChargeRate is a vendor write item");
-            Check(CapabilityCatalog.TakenOverItems.Length == 19, "catalog: taken-over list has 19 entries");
+            Check(CapabilityCatalog.TakenOverItems.Length == 20, "catalog: taken-over list has 20 entries");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -513,6 +513,28 @@ namespace NUCFix.Core
             Check(PerformanceControls.TryCanonicalize("lightbarBreathing", "True", out lbCanonical, out lbError)
                 && lbCanonical == "true",
                 "catalog: lightbar breathing is a bool item");
+            Check(PerformanceControls.TryCanonicalize("lightbarEffectAc", "Rainbow", out lbCanonical, out lbError)
+                && lbCanonical == "Rainbow"
+                && PerformanceControls.TryCanonicalize("lightbarEffectDc", "monocolor", out lbCanonical, out lbError)
+                && lbCanonical == "Monocolor"
+                && !PerformanceControls.TryCanonicalize("lightbarEffectAc", "Breathing", out lbCanonical, out lbError),
+                "catalog: lightbar effect accepts only the two vendor effects");
+            Check(PerformanceControls.IsBoolItem("lightbarEnabled")
+                && PerformanceControls.TryCanonicalize("lightbarEnabled", true, out lbCanonical, out lbError)
+                && lbCanonical == "true"
+                && PerformanceControls.TryCanonicalize("lightbarEnabled", "false", out lbCanonical, out lbError)
+                && lbCanonical == "false",
+                "catalog: the lightbar master switch is a bool item");
+            Check(PerformanceControls.IsTriggerItem("lightbarResetAc")
+                && PerformanceControls.TryCanonicalize("lightbarResetAc", true, out lbCanonical, out lbError)
+                && lbCanonical == "true"
+                && !PerformanceControls.TryCanonicalize("lightbarResetDc", false, out lbCanonical, out lbError),
+                "catalog: side resets accept only a true trigger");
+            string lbKey;
+            Check(!ReplayItems.TryKeyFor("lightbarEnabled", "true", out lbKey)
+                && !ReplayItems.TryKeyFor("lightbarResetAc", "true", out lbKey)
+                && !ReplayItems.TryKeyFor("lightbarResetDc", "true", out lbKey),
+                "catalog: master switch and side resets stay transient");
             Check(PerformanceControls.TryCanonicalize("lightbarIdleTimerAc", "18000", out lbCanonical, out lbError)
                 && lbCanonical == "18000"
                 && PerformanceControls.TryCanonicalize("lightbarIdleTimerDc", "0", out lbCanonical, out lbError)
@@ -554,15 +576,15 @@ namespace NUCFix.Core
                 }
             }
             Check(itemCount == 23, "catalog: twenty-three entries are exposed");
-            Check(takenOver.Count == 19, "catalog: nineteen entries are taken over");
+            Check(takenOver.Count == 20, "catalog: twenty entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
                 "catalog: taken-over entries match the declared directory");
             Check(takenOver.Contains("fanPower"), "catalog: fan group is taken over");
             Check(!PerformanceControls.IsKnownItem("fanPower"),
                 "catalog: fanPower is a directory umbrella, not a write item");
             Check(takenOver.Contains("lightbarSingleColor"), "catalog: lightbar single color is taken over");
-            Check(!takenOver.Contains("lightbarMultiColor") && !takenOver.Contains("chassisLed"),
-                "catalog: lightbar multi color and chassis led stay pending");
+            Check(takenOver.Contains("lightbarMultiColor") && !takenOver.Contains("chassisLed"),
+                "catalog: lightbar multi color is taken over and chassis led stays pending");
             Check(!PerformanceControls.IsKnownItem("lightbarEnabledAc"),
                 "catalog: the lightbar switch row is not a write item");
             Check(PerformanceControls.IsKnownItem("profileConfig"),
@@ -750,6 +772,14 @@ namespace NUCFix.Core
                     "keyboardIdleTimerAc", "300",
                     "keyboardIdleTimerDc", "60");
                 saved.Items["fanTable"] = "x";
+                saved.Memory["lightbarLastColorAc"] = "100|0|0";
+                saved.Memory["lightbarLastEffectAc"] = "Rainbow";
+                saved.Memory["lightbarMasterColorAc"] = "100|100|100";
+                saved.Memory["lightbarMasterColorDc"] = "0|0|0";
+                saved.Memory["lightbarMasterEffectAc"] = "Rainbow";
+                saved.Memory["lightbarMasterEffectDc"] = "Monocolor";
+                saved.Memory["lightbarMasterBreathing"] = "false";
+                saved.Memory["lightbarUnknownKey"] = "x";
                 Check(store.Save(saved, out error), "state: save succeeds");
                 Check(!File.Exists(path + ".tmp"), "state: save leaves no temp file");
 
@@ -768,13 +798,20 @@ namespace NUCFix.Core
                     && loaded.Items["keyboardIdleTimerDc"] == "60"
                     && !loaded.Items.ContainsKey("fanTable"),
                     "state: roundtrip keeps only replayable items");
+                Check(loaded.Memory.Count == 7
+                    && loaded.Memory["lightbarLastColorAc"] == "100|0|0"
+                    && loaded.Memory["lightbarLastEffectAc"] == "Rainbow"
+                    && loaded.Memory["lightbarMasterEffectAc"] == "Rainbow"
+                    && !loaded.Memory.ContainsKey("lightbarUnknownKey"),
+                    "state: lightbar memory roundtrips and unknown memory keys are dropped");
 
                 DesiredState replacement = ReplayState("profile", "BatterySaver");
                 Check(store.Save(replacement, out error), "state: replace succeeds");
                 loaded = store.Load(out error);
                 Check(error.Length == 0 && loaded.Items.Count == 1 && loaded.Items["profile"] == "BatterySaver"
+                    && loaded.Memory.Count == 0
                     && !File.Exists(path + ".tmp"),
-                    "state: replace exposes only the latest state");
+                    "state: replace exposes only the latest state and memory");
             }
             finally
             {
@@ -796,7 +833,7 @@ namespace NUCFix.Core
                 Check(state.Items.Count == 0 && error.Length != 0,
                     "state: corrupt json becomes an empty state");
 
-                File.WriteAllText(path, "{\"version\":4,\"items\":[]}");
+                File.WriteAllText(path, "{\"version\":5,\"items\":[]}");
                 state = store.Load(out error);
                 Check(state.Items.Count == 0 && error.IndexOf("version", StringComparison.Ordinal) >= 0,
                     "state: an unknown version becomes an empty state");
@@ -847,8 +884,17 @@ namespace NUCFix.Core
                     && cool.Items["keyboardColor"] == "00FF00",
                     "state: v1 keeps a cool keyboard color");
 
-                Check(store.Save(cool, out error) && File.ReadAllText(path).IndexOf("\"version\":3", StringComparison.Ordinal) >= 0,
-                    "state: a migrated state saves as version 3");
+                File.WriteAllText(path,
+                    "{\"version\":1,\"items\":[{\"key\":\"lightbarColorAc\",\"value\":\"100|0|0\"},"
+                    + "{\"key\":\"lightbarColorDc\",\"value\":\"0|0|0\"}]}");
+                DesiredState lightbar = store.Load(out error);
+                Check(error.Length == 0 && lightbar.Items.Count == 4
+                    && lightbar.Items["lightbarEffectAc"] == "Monocolor"
+                    && lightbar.Items["lightbarEffectDc"] == "Monocolor",
+                    "state: v1 lightbar colors gain an explicit Monocolor effect");
+
+                Check(store.Save(cool, out error) && File.ReadAllText(path).IndexOf("\"version\":4", StringComparison.Ordinal) >= 0,
+                    "state: a migrated state saves as version 4");
             }
             finally
             {
@@ -942,17 +988,23 @@ namespace NUCFix.Core
                 "replay: keyboard lighting and idle timer values must be canonical");
             Check(ReplayItems.IsReplayableValue("lightbarColorAc", "0|0|0")
                 && ReplayItems.IsReplayableValue("lightbarColorDc", "100|100|100")
+                && ReplayItems.IsReplayableValue("lightbarEffectAc", "Rainbow")
+                && ReplayItems.IsReplayableValue("lightbarEffectDc", "Monocolor")
                 && ReplayItems.IsReplayableValue("lightbarBreathing", "false")
                 && ReplayItems.IsReplayableValue("lightbarIdleTimerAc", "0")
                 && ReplayItems.IsReplayableValue("lightbarIdleTimerDc", "18000"),
                 "replay: lightbar values are replayable including the extinguished color");
             Check(!ReplayItems.IsReplayableValue("lightbarColorAc", "101|0|0")
+                && !ReplayItems.IsReplayableValue("lightbarEffectAc", "Breathing")
                 && !ReplayItems.IsReplayableValue("lightbarIdleTimerAc", "18001")
-                && !ReplayItems.IsReplayableValue("lightbarLastColorAc", "100|0|0"),
-                "replay: lightbar rejects non canonical values and the non replayable memory key");
-            Check(ReplayItems.TryKeyFor("lightbarColorAc", "1|2|3", out key) && key == "lightbarColorAc",
+                && !ReplayItems.IsReplayableValue("lightbarLastColorAc", "100|0|0")
+                && !ReplayItems.IsReplayableValue("lightbarMasterColorAc", "100|0|0"),
+                "replay: lightbar rejects non canonical values and the non replayable memory keys");
+            Check(ReplayItems.TryKeyFor("lightbarColorAc", "1|2|3", out key) && key == "lightbarColorAc"
+                && ReplayItems.TryKeyFor("lightbarEffectAc", "Rainbow", out key) && key == "lightbarEffectAc"
+                && ReplayItems.TryKeyFor("lightbarEffectDc", "Monocolor", out key) && key == "lightbarEffectDc",
                 "replay: lightbar writes map to their own key");
-            Check(ReplayItems.Order.Length == 42, "replay: the fixed order holds forty-two items");
+            Check(ReplayItems.Order.Length == 44, "replay: the fixed order holds forty-four items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -1096,13 +1148,15 @@ namespace NUCFix.Core
                 "keyboardIdleTimerDc", "60",
                 "lightbarColorAc", "100|0|0",
                 "lightbarColorDc", "0|0|100",
+                "lightbarEffectAc", "Rainbow",
+                "lightbarEffectDc", "Monocolor",
                 "lightbarBreathing", "false",
                 "lightbarIdleTimerAc", "0",
                 "lightbarIdleTimerDc", "30");
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 42,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 44,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -1122,16 +1176,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 42
+                && Convert.ToInt32(status["done"]) == 44
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 42
+                && Convert.ToInt32(status["attempts"]) == 44
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 42,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 44,
                 "replay: a process runs one round");
         }
 
@@ -1946,7 +2000,7 @@ namespace NUCFix.Core
             Dictionary<string, object> snap = cache.Build();
             Check(!(bool)snap["lightbarProfileKnown"] && !(bool)snap["lightbarIdleTimerKnown"]
                 && (string)snap["lightbarColorAc"] == "" && (int)snap["lightbarIdleTimerAc"] == -1
-                && (string)snap["lightbarLastColorAc"] == "",
+                && (string)snap["lightbarLastColorAc"] == "" && (string)snap["lightbarLastEffectAc"] == "",
                 "snapshot: lightbar starts unknown");
 
             cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Monocolor, 100, 0, 0, 0, 0, 100, false));
@@ -1957,7 +2011,9 @@ namespace NUCFix.Core
                 && (string)snap["lightbarEffectAc"] == "Monocolor"
                 && !(bool)snap["lightbarBreathing"]
                 && (string)snap["lightbarLastColorAc"] == "100|0|0"
-                && (string)snap["lightbarLastColorDc"] == "0|0|100",
+                && (string)snap["lightbarLastColorDc"] == "0|0|100"
+                && (string)snap["lightbarLastEffectAc"] == "Monocolor"
+                && (string)snap["lightbarLastEffectDc"] == "Monocolor",
                 "snapshot: one profile read carries colors, effects, breathing and the switch memory");
 
             cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Monocolor, 0, 0, 0, 0, 0, 0, true));
@@ -1971,8 +2027,35 @@ namespace NUCFix.Core
             cache.SetLightbarProfile(MakeLightbarProfile(LightBarEffect.Rainbow, 100, 100, 100, 0, 0, 0, false));
             snap = cache.Build();
             Check((string)snap["lightbarEffectAc"] == "Rainbow"
-                && (string)snap["lightbarColorAc"] == "100|100|100",
-                "snapshot: a vendor rainbow effect is reported as it is");
+                && (string)snap["lightbarColorAc"] == "100|100|100"
+                && (string)snap["lightbarLastEffectAc"] == "Rainbow",
+                "snapshot: a vendor rainbow effect is reported and remembered");
+
+            LightbarProfile masterProfile = MakeLightbarProfile(LightBarEffect.Rainbow,
+                100, 100, 100, 0, 0, 100, true);
+            cache.CaptureLightbarMaster(masterProfile);
+            LightbarProfile master;
+            Check(cache.TryGetLightbarMaster(out master)
+                && master.AcSetting.Effect == LightBarEffect.Rainbow
+                && master.AcSetting.R_Brightness == 100
+                && master.DcSetting.R_Brightness == 0
+                && master.DcSetting.B_Brightness == 100
+                && master.BreathingEnable,
+                "snapshot: the master switch remembers the whole profile");
+            Dictionary<string, string> memory = cache.LightbarMemory();
+            Check(memory["lightbarMasterColorAc"] == "100|100|100"
+                && memory["lightbarMasterEffectAc"] == "Rainbow"
+                && memory["lightbarMasterBreathing"] == "true"
+                && memory["lightbarLastEffectAc"] == "Rainbow",
+                "snapshot: lightbar memory exposes the master profile and side memory");
+
+            StateCache reloaded = new StateCache();
+            reloaded.SetLightbarMemory(memory);
+            LightbarProfile reloadedMaster;
+            Check(reloaded.TryGetLightbarMaster(out reloadedMaster)
+                && reloadedMaster.AcSetting.Effect == LightBarEffect.Rainbow
+                && reloadedMaster.BreathingEnable,
+                "snapshot: persisted lightbar memory reloads into a new cache");
 
             cache.SetLightbarIdleTimers(0, 30);
             snap = cache.Build();

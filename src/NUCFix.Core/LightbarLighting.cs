@@ -15,6 +15,20 @@ namespace NUCFix.Core
         public const int MaxLevel = 100;
         public const int MaxIdleSeconds = 18000;
 
+        // NSS client defaults: AC starts as rainbow white, DC as monocolor off. The timer
+        // defaults are the same pair the vendor registry ships with.
+        public const LightBarEffect DefaultAcEffect = LightBarEffect.Rainbow;
+        public const int DefaultAcR = 100;
+        public const int DefaultAcG = 100;
+        public const int DefaultAcB = 100;
+        public const LightBarEffect DefaultDcEffect = LightBarEffect.Monocolor;
+        public const int DefaultDcR = 0;
+        public const int DefaultDcG = 0;
+        public const int DefaultDcB = 0;
+        public const bool DefaultBreathing = false;
+        public const int DefaultIdleAcSeconds = 0;
+        public const int DefaultIdleDcSeconds = 30;
+
         public static bool TryParseLevels(string text, out int r, out int g, out int b)
         {
             r = 0;
@@ -68,12 +82,61 @@ namespace NUCFix.Core
 
         public static LightbarSetting Monocolor(int r, int g, int b)
         {
+            return Create(LightBarEffect.Monocolor, r, g, b);
+        }
+
+        public static LightbarSetting Create(LightBarEffect effect, int r, int g, int b)
+        {
             LightbarSetting setting = new LightbarSetting();
-            setting.Effect = LightBarEffect.Monocolor;
+            setting.Effect = effect;
             setting.R_Brightness = r;
             setting.G_Brightness = g;
             setting.B_Brightness = b;
             return setting;
+        }
+
+        public static LightbarSetting WithColor(LightbarSetting setting, int r, int g, int b)
+        {
+            LightbarSetting copy = Copy(setting);
+            copy.R_Brightness = r;
+            copy.G_Brightness = g;
+            copy.B_Brightness = b;
+            return copy;
+        }
+
+        public static LightbarSetting WithEffect(LightbarSetting setting, LightBarEffect effect)
+        {
+            LightbarSetting copy = Copy(setting);
+            copy.Effect = effect;
+            return copy;
+        }
+
+        public static LightbarSetting DefaultAc()
+        {
+            return Create(DefaultAcEffect, DefaultAcR, DefaultAcG, DefaultAcB);
+        }
+
+        public static LightbarSetting DefaultDc()
+        {
+            return Create(DefaultDcEffect, DefaultDcR, DefaultDcG, DefaultDcB);
+        }
+
+        public static bool TryParseEffect(string text, out LightBarEffect effect)
+        {
+            effect = LightBarEffect.Monocolor;
+            if (string.IsNullOrEmpty(text)) return false;
+            if (string.Equals(text, "Monocolor", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(text, "Rainbow", StringComparison.OrdinalIgnoreCase))
+            {
+                effect = LightBarEffect.Rainbow;
+                return true;
+            }
+            return false;
+        }
+
+        public static string FormatEffect(LightBarEffect effect)
+        {
+            return effect == LightBarEffect.Rainbow ? "Rainbow" : "Monocolor";
         }
     }
 }

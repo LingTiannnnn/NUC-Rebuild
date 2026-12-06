@@ -71,6 +71,14 @@ namespace NUCFix.Core
         private bool _lightbarIdleTimerKnown;
         private string _lightbarLastColorAc = "";
         private string _lightbarLastColorDc = "";
+        private string _lightbarLastEffectAc = "";
+        private string _lightbarLastEffectDc = "";
+        private bool _lightbarMasterKnown;
+        private string _lightbarMasterColorAc = "";
+        private string _lightbarMasterColorDc = "";
+        private string _lightbarMasterEffectAc = "";
+        private string _lightbarMasterEffectDc = "";
+        private bool _lightbarMasterBreathing;
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
@@ -868,8 +876,16 @@ namespace NUCFix.Core
                 _lightbarEffectDc = profile.DcSetting.Effect.ToString();
                 _lightbarBreathing = profile.BreathingEnable;
                 _lightbarProfileKnown = true;
-                if (!LightbarLighting.IsExtinguished(_lightbarColorAc)) _lightbarLastColorAc = _lightbarColorAc;
-                if (!LightbarLighting.IsExtinguished(_lightbarColorDc)) _lightbarLastColorDc = _lightbarColorDc;
+                if (!LightbarLighting.IsExtinguished(_lightbarColorAc))
+                {
+                    _lightbarLastColorAc = _lightbarColorAc;
+                    _lightbarLastEffectAc = _lightbarEffectAc;
+                }
+                if (!LightbarLighting.IsExtinguished(_lightbarColorDc))
+                {
+                    _lightbarLastColorDc = _lightbarColorDc;
+                    _lightbarLastEffectDc = _lightbarEffectDc;
+                }
                 MarkRead();
             }
         }
@@ -882,6 +898,127 @@ namespace NUCFix.Core
                 _lightbarIdleTimerDc = dc;
                 _lightbarIdleTimerKnown = true;
                 MarkRead();
+            }
+        }
+
+        public void CaptureLightbarMaster(LightbarProfile profile)
+        {
+            if (profile == null || profile.AcSetting == null || profile.DcSetting == null) return;
+            lock (_gate)
+            {
+                _lightbarMasterColorAc = LightbarLighting.FormatLevels(profile.AcSetting);
+                _lightbarMasterColorDc = LightbarLighting.FormatLevels(profile.DcSetting);
+                _lightbarMasterEffectAc = LightbarLighting.FormatEffect(profile.AcSetting.Effect);
+                _lightbarMasterEffectDc = LightbarLighting.FormatEffect(profile.DcSetting.Effect);
+                _lightbarMasterBreathing = profile.BreathingEnable;
+                _lightbarMasterKnown = true;
+            }
+        }
+
+        public bool TryGetLightbarMaster(out LightbarProfile profile)
+        {
+            profile = null;
+            lock (_gate)
+            {
+                if (!_lightbarMasterKnown) return false;
+                int ar, ag, ab, dr, dg, db;
+                LightBarEffect acEffect, dcEffect;
+                if (!LightbarLighting.TryParseLevels(_lightbarMasterColorAc, out ar, out ag, out ab)) return false;
+                if (!LightbarLighting.TryParseLevels(_lightbarMasterColorDc, out dr, out dg, out db)) return false;
+                if (!LightbarLighting.TryParseEffect(_lightbarMasterEffectAc, out acEffect)) return false;
+                if (!LightbarLighting.TryParseEffect(_lightbarMasterEffectDc, out dcEffect)) return false;
+                profile = new LightbarProfile();
+                profile.AcSetting = LightbarLighting.Create(acEffect, ar, ag, ab);
+                profile.DcSetting = LightbarLighting.Create(dcEffect, dr, dg, db);
+                profile.BreathingEnable = _lightbarMasterBreathing;
+                return true;
+            }
+        }
+
+        public Dictionary<string, string> LightbarMemory()
+        {
+            Dictionary<string, string> memory = new Dictionary<string, string>(StringComparer.Ordinal);
+            lock (_gate)
+            {
+                if (_lightbarLastColorAc.Length > 0)
+                {
+                    memory["lightbarLastColorAc"] = _lightbarLastColorAc;
+                    if (_lightbarLastEffectAc.Length > 0) memory["lightbarLastEffectAc"] = _lightbarLastEffectAc;
+                }
+                if (_lightbarLastColorDc.Length > 0)
+                {
+                    memory["lightbarLastColorDc"] = _lightbarLastColorDc;
+                    if (_lightbarLastEffectDc.Length > 0) memory["lightbarLastEffectDc"] = _lightbarLastEffectDc;
+                }
+                if (_lightbarMasterKnown)
+                {
+                    memory["lightbarMasterColorAc"] = _lightbarMasterColorAc;
+                    memory["lightbarMasterColorDc"] = _lightbarMasterColorDc;
+                    memory["lightbarMasterEffectAc"] = _lightbarMasterEffectAc;
+                    memory["lightbarMasterEffectDc"] = _lightbarMasterEffectDc;
+                    memory["lightbarMasterBreathing"] = _lightbarMasterBreathing ? "true" : "false";
+                }
+            }
+            return memory;
+        }
+
+        public void SetLightbarMemory(IDictionary<string, string> memory)
+        {
+            if (memory == null) return;
+            lock (_gate)
+            {
+                string value;
+                int r, g, b;
+                LightBarEffect effect;
+
+                if (memory.TryGetValue("lightbarLastColorAc", out value)
+                    && LightbarLighting.TryParseLevels(value, out r, out g, out b))
+                {
+                    _lightbarLastColorAc = value;
+                    _lightbarLastEffectAc = "Monocolor";
+                }
+                if (memory.TryGetValue("lightbarLastEffectAc", out value)
+                    && LightbarLighting.TryParseEffect(value, out effect))
+                    _lightbarLastEffectAc = LightbarLighting.FormatEffect(effect);
+                if (memory.TryGetValue("lightbarLastColorDc", out value)
+                    && LightbarLighting.TryParseLevels(value, out r, out g, out b))
+                {
+                    _lightbarLastColorDc = value;
+                    _lightbarLastEffectDc = "Monocolor";
+                }
+                if (memory.TryGetValue("lightbarLastEffectDc", out value)
+                    && LightbarLighting.TryParseEffect(value, out effect))
+                    _lightbarLastEffectDc = LightbarLighting.FormatEffect(effect);
+
+                string masterColorAc = null, masterColorDc = null, masterEffectAc = null,
+                    masterEffectDc = null, masterBreathing = null;
+                bool ready = memory.TryGetValue("lightbarMasterColorAc", out masterColorAc)
+                    && memory.TryGetValue("lightbarMasterColorDc", out masterColorDc)
+                    && memory.TryGetValue("lightbarMasterEffectAc", out masterEffectAc)
+                    && memory.TryGetValue("lightbarMasterEffectDc", out masterEffectDc)
+                    && memory.TryGetValue("lightbarMasterBreathing", out masterBreathing);
+                if (ready)
+                {
+                    int mr, mg, mb;
+                    LightBarEffect mae, mde;
+                    ready = LightbarLighting.TryParseLevels(masterColorAc, out mr, out mg, out mb)
+                        && LightbarLighting.TryParseLevels(masterColorDc, out mr, out mg, out mb)
+                        && LightbarLighting.TryParseEffect(masterEffectAc, out mae)
+                        && LightbarLighting.TryParseEffect(masterEffectDc, out mde);
+                }
+                if (ready)
+                {
+                    _lightbarMasterColorAc = masterColorAc;
+                    _lightbarMasterColorDc = masterColorDc;
+                    _lightbarMasterEffectAc = masterEffectAc;
+                    _lightbarMasterEffectDc = masterEffectDc;
+                    _lightbarMasterBreathing = string.Equals(masterBreathing, "true", StringComparison.OrdinalIgnoreCase);
+                    _lightbarMasterKnown = true;
+                }
+                else
+                {
+                    _lightbarMasterKnown = false;
+                }
             }
         }
 
@@ -1012,6 +1149,8 @@ namespace NUCFix.Core
                 snap["lightbarIdleTimerKnown"] = _lightbarIdleTimerKnown;
                 snap["lightbarLastColorAc"] = _lightbarLastColorAc;
                 snap["lightbarLastColorDc"] = _lightbarLastColorDc;
+                snap["lightbarLastEffectAc"] = _lightbarLastEffectAc;
+                snap["lightbarLastEffectDc"] = _lightbarLastEffectDc;
                 snap["fanCurveDefaults"] = CopyFanCurveDefaults(_fanCurveDefaults);
                 snap["fanCurveDefaultsKnown"] = _fanCurveDefaultsKnown;
                 snap["fanCurve"] = CopyFanCurves(_fanCurves);

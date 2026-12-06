@@ -663,20 +663,105 @@ namespace NUCFix.Core
             return timers;
         }
 
+        private LightbarProfile ReadWritableLightbar(IUniwillService proxy)
+        {
+            LightbarProfile current = proxy.GetCurrentLightbarProfile();
+            if (current == null || current.AcSetting == null || current.DcSetting == null)
+                throw new LightbarProfileNotFoundException();
+            return current;
+        }
+
         // SetLightbarProfile replaces the whole profile, so a single-item write reads the
         // current one first and keeps the untouched side, including its effect, as it is.
         public void ApplyLightbarColor(bool ac, int r, int g, int b)
         {
             IUniwillService proxy = RequireProxy();
-            LightbarProfile current = proxy.GetCurrentLightbarProfile();
-            if (current == null || current.AcSetting == null || current.DcSetting == null)
-                throw new LightbarProfileNotFoundException();
+            LightbarProfile current = ReadWritableLightbar(proxy);
 
             LightbarProfile profile = new LightbarProfile();
-            profile.AcSetting = ac ? LightbarLighting.Monocolor(r, g, b) : LightbarLighting.Copy(current.AcSetting);
-            profile.DcSetting = ac ? LightbarLighting.Copy(current.DcSetting) : LightbarLighting.Monocolor(r, g, b);
+            profile.AcSetting = ac
+                ? LightbarLighting.WithColor(current.AcSetting, r, g, b)
+                : LightbarLighting.Copy(current.AcSetting);
+            profile.DcSetting = ac
+                ? LightbarLighting.Copy(current.DcSetting)
+                : LightbarLighting.WithColor(current.DcSetting, r, g, b);
             profile.BreathingEnable = current.BreathingEnable;
             proxy.SetLightbarProfile(profile);
+        }
+
+        public void ApplyLightbarEffect(bool ac, LightBarEffect effect)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = ReadWritableLightbar(proxy);
+
+            LightbarProfile profile = new LightbarProfile();
+            profile.AcSetting = ac
+                ? LightbarLighting.WithEffect(current.AcSetting, effect)
+                : LightbarLighting.Copy(current.AcSetting);
+            profile.DcSetting = ac
+                ? LightbarLighting.Copy(current.DcSetting)
+                : LightbarLighting.WithEffect(current.DcSetting, effect);
+            profile.BreathingEnable = current.BreathingEnable;
+            proxy.SetLightbarProfile(profile);
+        }
+
+        public void ApplyLightbarEnabled(bool enabled)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = ReadWritableLightbar(proxy);
+            bool anyOn = !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(current.AcSetting))
+                || !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(current.DcSetting));
+            if (enabled && anyOn) return;
+            if (!enabled && !anyOn) return;
+
+            LightbarProfile profile = new LightbarProfile();
+            if (enabled)
+            {
+                LightbarProfile memory;
+                if (_cache.TryGetLightbarMaster(out memory))
+                {
+                    profile.AcSetting = LightbarLighting.Copy(memory.AcSetting);
+                    profile.DcSetting = LightbarLighting.Copy(memory.DcSetting);
+                    profile.BreathingEnable = memory.BreathingEnable;
+                }
+                else
+                {
+                    profile.AcSetting = LightbarLighting.DefaultAc();
+                    profile.DcSetting = LightbarLighting.DefaultDc();
+                    profile.BreathingEnable = LightbarLighting.DefaultBreathing;
+                }
+            }
+            else
+            {
+                _cache.CaptureLightbarMaster(current);
+                profile.AcSetting = LightbarLighting.Monocolor(0, 0, 0);
+                profile.DcSetting = LightbarLighting.Monocolor(0, 0, 0);
+                profile.BreathingEnable = false;
+            }
+            proxy.SetLightbarProfile(profile);
+        }
+
+        public void ApplyLightbarReset(bool ac)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = ReadWritableLightbar(proxy);
+
+            LightbarProfile profile = new LightbarProfile();
+            if (ac)
+            {
+                profile.AcSetting = LightbarLighting.DefaultAc();
+                profile.DcSetting = LightbarLighting.Copy(current.DcSetting);
+                profile.BreathingEnable = LightbarLighting.DefaultBreathing;
+            }
+            else
+            {
+                profile.AcSetting = LightbarLighting.Copy(current.AcSetting);
+                profile.DcSetting = LightbarLighting.DefaultDc();
+                profile.BreathingEnable = current.BreathingEnable;
+            }
+            proxy.SetLightbarProfile(profile);
+            if (ac) proxy.SetLightBarIdleTimerValue(LightbarLighting.DefaultIdleAcSeconds, true);
+            else proxy.SetLightBarIdleTimerValue(LightbarLighting.DefaultIdleDcSeconds, false);
         }
 
         public void ApplyLightbarBreathing(bool breathing)
