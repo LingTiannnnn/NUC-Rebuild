@@ -201,15 +201,16 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 光条
 
-- 「光条」是 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`；IL 落 `staging/p57-*.il`，动态结果 `staging/p57-lightbar-probe.txt`。
+- 「光条」是 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`；IL 落 `staging/p57-*.il`，动态结果 `staging/p57-lightbar-probe.txt`；NSS 语义矩阵与彩虹聚焦观察落 `staging/p111-verdict.txt`、`staging/p111-matrix.txt`、`staging/p111-focus-rainbow.txt`。
 - 四个主端点操作可达且是真实 EC 写入：`SetLightbarProfile` → `UWManager.SetLightbarProfile` → `UWLedLightBar.SetCurrentProfile`：存静态字段 → 写注册表（10 次 `URegistry.RegistryValueWrite`）→ 写 EC；`GetCurrentLightbarProfile` 返回静态字段。
 - EC 层：`RGBLightbar_EC.ApplySetting`/`ApplyOnOff` 经 `ACPICtrl.Read/Write` 操作 1864/2018/2020 等端口，`R_level` 乘 2 后落字节；无不可达分支。
 - 回调：profile 回调零调用点（`CurrentLightbarProfileNotification` 只有定义，`ProfileChangedHandler` 无 add/remove；真机 12 次写入计数 0），颜色/效果/呼吸只能主动回读；空闲定时器回调可达，`SetLightBarIdleTimerValue(5,false)` 后约 123 ms 收到 `ac=0 dc=5`。
 - 注册表 `HKLM\SOFTWARE\Uniwill\RGBLightbar` 有 9 个 profile 值（`Effect_AC`/`R_AC`/`G_AC`/`B_AC` 与 DC 同形、`BreathingEnable`）与 `Timer_AC`/`Timer_DC`；本机取证前全 0、`BreathingEnable=0`、`Timer_AC=0`、`Timer_DC=30`，与 NSS 默认一致；`HidLightbar` 是另一套指示器配置，Core 不碰。
 - 档位 0–100，服务不夹取：NSS `RgbMin=0`/`RgbMax=100`，hex 往返有损；真机写 `100|0|0`、`100|100|100`、`127|0|0`、`255|0|0`，注册表与回读原样保存；EC 侧乘 2 后 `conv.u1` 截断，Core 按声明面固定在 100。写→回读 send 0–22 ms、read 0–4 ms。
-- 熄灭就是全 0：NSS `isEnabled(Color)=Color!=Black`，`DisableAc/Dc/Lightbar` 就是把对应侧 R/G/B 置 0 后 `SetLightbarProfile`；主端点没有光条开关，`SwitchLightBarLED`/`QueryLightBarLedIdleTimer` 只在 `IUniwillConsoleService`，其客户端已改名屏蔽，Core 不连；真机写 `0|0|0` 后回读与注册表都为 0。
+- 熄灭判据：主端点没有光条开关，`SwitchLightBarLED`/`QueryLightBarLedIdleTimer` 只在 `IUniwillConsoleService`，其客户端已改名屏蔽，Core 不连；NSS 的 `isEnabled(Color)=Color!=Black` 只用于派生界面开关。真机写 `0|0|0` 会落注册表，但 `Effect=Rainbow` 配 `0|0|0` 仍亮；物理熄灭必须 `Effect=Monocolor` 配 `0|0|0`。
 - 两侧独立：写 DC `0|0|100` 后 AC 保持 `0|100|0`；写呼吸不动颜色；`SetCurrentProfile` 不判空即解引用两侧，任一侧 null 会让服务崩，Core 读改写前强制非 null，失败抛 `LightbarProfileNotFoundException`。
-- 彩虹：服务接受但厂商不声明。`GetSupportedFeatures` 常量只含 `LightbarSingleColor`(4)，不含 `LightbarMultiColor`(5) 与 `ChassisLed`(1)；NSS 却把 AC 默认设为 Rainbow；真机写 `Effect=Rainbow` 落 `Effect_AC=1` 且回读 `Rainbow`。Core 只接管单色，被写侧 `Effect=Monocolor`，未写侧原样保留。
+- 彩虹：服务接受但厂商不声明。`GetSupportedFeatures` 常量只含 `LightbarSingleColor`(4)，不含 `LightbarMultiColor`(5) 与 `ChassisLed`(1)；NSS 却把 AC 默认设为 Rainbow；真机写 `Effect=Rainbow` 落 `Effect_AC=1` 且回读 `Rainbow`。真机矩阵实测该效果物理可见（动态彩虹）；`Effect=Rainbow` 配 `0|0|0` 仍亮，熄灭必须 `Effect=Monocolor` 配 `0|0|0`。NSS 主界面控件与禁用态未动态验证，数据语义以 IL 为准。
+- AC 侧空闲定时：真机写 `Timer_AC=5` 后回调可达，但 AC 供电下 8 秒后 profile 仍非 0、注册表定时仍为 5；物理是否熄灭未确认。DC 侧定时物理行为沿用人工观察结论。
 - NSS 光条页没有重启回开：构造只 `LoadCustomDefaults`/`LoadClientDefaults`，`SetLightbarProfile` 调用点都在用户动作；`_previousProfile` 只存进程内，存档色全 0 时用白色兜底。
 - 空闲上限 5 小时：NSS `IDLE_MAX_INT=18000`；Core 范围 `0`–`18000`，比键盘窄；真机写 5 秒后 9 秒观察窗内 profile 与注册表不变，写 0 后回读 0。
 - 补丁规格无需改动：两个转发点都在 19 个 `IUniwillServiceCallback` 站点内，已被 29 点规格覆盖；探针末步写回基线，回读与注册表逐值相等（`restore MATCH`），服务 PID 不变。

@@ -10,8 +10,8 @@
 - 单客户端：主管道只服务一个连接；第二个连接收到 `busy: one client already connected`。
 - 单写者：所有 WCF 调用（含硬件写）都在一个工作线程上，命令合并、串行执行。
 - 写确认：只有 getter 回读等于规范串才更新 `desired`；写失败不回滚已确认的硬件写入。
-- 白名单：`set` 只接受 32 项（30 个数据项 + 2 个热键命令项），白名单外返回 `unknown item`。
-- 回放：只回放状态文件中的 42 个键；连接稳定 30 秒后执行一轮，完成项不重复。
+- 白名单：`set` 只接受 37 项（35 个数据项 + 2 个热键命令项），白名单外返回 `unknown item`。
+- 回放：只回放状态文件中的 44 个键；连接稳定 30 秒后执行一轮，完成项不重复。
 - 未知语义：读取失败或断连不清除 known 标志，字段保留上次有效值；缺键按 unknown 处理。
 - 网络：端点只接受回环地址；WCF 绑定 `Security=None`，控制流量不出本机。
 - OSD：第二条管道只推不读，供 `NUCFix.Osd.exe` 消费；主管道仍是启动判据。
@@ -103,7 +103,7 @@
 
 ## 写白名单
 
-共 32 项：30 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
+共 37 项：35 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
 
 - 枚举名精确匹配。
 - 布尔项接受 JSON bool 或 `"true"`/`"false"`。
@@ -220,8 +220,11 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 
 | item | 值 | 说明 |
 |---|---|---|
-| `lightbarColorAc` / `lightbarColorDc` | 三段竖线串，各 `0`–`100` | 规范串去前导零；写入一次替换整个 profile |
-| `lightbarBreathing` | `true`/`false` | 全局呼吸；写入不动两侧颜色 |
+| `lightbarColorAc` / `lightbarColorDc` | 三段竖线串，各 `0`–`100` | 规范串去前导零；读改写只替换该侧颜色，保留该侧 Effect |
+| `lightbarEffectAc` / `lightbarEffectDc` | `Monocolor`/`Rainbow` | 每侧效果；读改写只替换该侧 Effect，发整 profile |
+| `lightbarEnabled` | `true`/`false` | 整体开关；关：捕获完整 profile 到记忆 → 两侧 `0|0|0`/`Monocolor`、呼吸 false；开：恢复记忆，无记忆用默认（AC Rainbow `100|100|100`、DC Monocolor `0|0|0`、呼吸 false）；瞬时项，不进回放 |
+| `lightbarResetAc` / `lightbarResetDc` | `true` | 分侧恢复默认；AC 回 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 回 Monocolor `0|0|0`、DC 定时 30、呼吸不动；瞬时项，不进回放 |
+| `lightbarBreathing` | `true`/`false` | 全局呼吸；写入不动两侧颜色与效果 |
 | `lightbarIdleTimerAc` / `lightbarIdleTimerDc` | `0`–`18000` 秒 | 上限是厂商 NSS 的 `IDLE_MAX_INT`＝5 小时；UI 提供与键盘相同的六档 |
 
 ```text
@@ -229,9 +232,11 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 ```
 
 - 光条是 lightbar 不是 `ChassisLed`；读改写先 `GetCurrentLightbarProfile`，任一侧 null 抛 `LightbarProfileNotFoundException`。
-- 被写侧 `Effect=Monocolor` + 目标档位；未写侧原样复制（含 Effect）；呼吸不动颜色；档位是 EC 0–100，不是 255。
-- 无暖色缩放，回读逐值相等，不跳过重复写；`0|0|0` 即熄灭，关闭是颜色值。
+- 颜色写入保留该侧效果；效果写入保留两侧颜色；未写侧整组原样复制。档位是 EC 0–100，不是 255。
+- 熄灭必须 `Effect=Monocolor` 配 `0|0|0`：厂商 `Rainbow` 会覆盖全 0 颜色。分侧开关是 UI 复合写（颜色 0 + 效果 Monocolor，呼吸不动）；整体开关关时两侧都清并把呼吸置 false。
+- 分侧恢复默认同时回读 profile 与对应定时器；`lightbarEnabled`/`lightbarReset*` 确认后把实际落地的子项写入 `desired`，命令本身不回放。
 - 主端点无开关：`SwitchLightBarLED` 只在 `IUniwillConsoleService`，其客户端 `UniwillConsole.exe` 已改名屏蔽，Core 不连。
+- 记忆：每侧 last color/effect 只在该侧颜色非全 0 时更新；整体开关关时捕获 master 记忆（两侧颜色/效果/呼吸）。两者随状态文件的 `memory` 段持久化，跨 Core 重启保留；master 记忆不暴露给快照。
 - `CurrentLightbarProfileNotification` 零调用，Core 不消费；profile 持久化在 `HKLM\SOFTWARE\Uniwill\RGBLightbar`，Core 只经 WCF 读写。
 
 ### 热键命令
@@ -263,13 +268,15 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 启动恢复
 
-- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 42 个键。
-- 文件版本 3：`{"version":3,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}]}`；加载接受 1/2/3，保存统一写 3。
+- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 44 个键；另有不参与回放的 `memory` 段。
+- 文件版本 4：`{"version":4,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}],"memory":{"lightbarLastColorAc":"100|0|0"}}`；加载接受 1/2/3/4，保存统一写 4。
 - 保存：先写同目录临时文件并刷盘，再原子替换；写入确认后同步保存；保存失败只记日志，不回滚硬件。
 - 加载：缺失文件按空状态；JSON 损坏、版本未知或任一条目非法（未知键、值不合法、`profileConfig` 键与档位不符）都丢弃整份状态并记录，不删除原文件。
 - v1 迁移：保留其它项与冷色 `keyboardColor`；版本 1 的暖色 `keyboardColor` 是预补偿值，直接重放会再暗 30%，因此迁移时丢弃该项（硬件保留当前颜色，UI 显示 `—`）。
+- v1–v3 迁移：旧版本颜色写入会强制 `Monocolor`；加载时给已有 `lightbarColorAc/Dc` 补对应 `lightbarEffect=Monocolor`，避免升级后在 Rainbow 硬件上重放成彩虹。
+- 旧 Core 读到版本 4 会丢弃整份状态；升级或回滚前备份 `desired.json`。
 
-42 个键分组：
+44 个回放键分组：
 
 | 组 | 键 |
 |---|---|
@@ -280,15 +287,15 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | 键锁/屏显 | `keyWinLock`、`keyFnLock`、`keyOsd` |
 | 显示 | `displayMode`、`displayModeManagement`、`displayModeConfig.Standard`、`displayModeConfig.Gaming`、`displayModeConfig.Video`、`displayModeConfig.Reading`、`displayModeConfig.Custom` |
 | 键盘 | `keyboardLedsEnabled`、`keyboardColor`、`keyboardBrightnessAc`、`keyboardBrightnessDc`、`keyboardIdleTimerAc`、`keyboardIdleTimerDc` |
-| 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarBreathing`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc` |
+| 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarEffectAc`、`lightbarEffectDc`、`lightbarBreathing`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc` |
 
 - 不回放：`benchmarkMode` 是瞬时状态；电池模式与存档上限由厂商服务按注册表重放；`vendorConsole` 与 `displayModeRecover` 刻意不在集合内。
 - 稳定窗口：连接成功、订阅完成且首轮刷新收到设备数据后开始计时；连续 30 秒无断连才回放；断连或重连重置。
 - 轮次：每个 Core 进程只执行一轮；回放开始前由控制台新确认的写会从本轮移除，并保存给下一次进程；旧控制台 `NucSoftwareStudio` 运行时暂停写入。
 - 顺序（前）：四档 `cpuPower` → 四档 `gpuPower` → 六档 `fanCurve` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
 - `cpuPower`、`gpuPower` 与 `fanCurve` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读三个 blob，覆盖值要先就位。
-- 顺序（后）：`keyboardLedsEnabled` → `keyboardColor` → 键盘 AC/DC 亮度 → 键盘 AC/DC 空闲 → 光条 AC/DC 颜色 → 光条呼吸 → 光条 AC/DC 空闲。
-- 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲不受开关门控；光条五项排在键盘之后，`0|0|0` 即保持熄灭，无关闭态跳过。
+- 顺序（后）：`keyboardLedsEnabled` → `keyboardColor` → 键盘 AC/DC 亮度 → 键盘 AC/DC 空闲 → 光条 AC/DC 颜色 → 光条 AC/DC 效果 → 光条呼吸 → 光条 AC/DC 空闲。颜色先于效果，保证旧存档或关闭前的颜色记忆不在效果切换时丢失。
+- 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲不受开关门控；光条七项排在键盘之后，熄灭态以 `Monocolor` + `0|0|0` 回放，无关闭态跳过。
 - 每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。
 - 失败按 1 秒、3 秒退避最多 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续；已完成项重连后不重复。
 - 回放通过单写者队列执行，与 UI 写入串行。
@@ -305,7 +312,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | 键锁/OSD | `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`、`keyOsd`、`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdAtUtc` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModes`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning`、`displayModeManagement`、`displayModeManagementKnown` |
 | 键盘 | `keyboardLedsEnabled`、`keyboardLedsEnabledKnown`、`keyboardColor`、`keyboardColorKnown`、`keyboardBrightnessAc`、`keyboardBrightnessDc`、`keyboardBrightnessKnown`、`keyboardIdleTimerAc`、`keyboardIdleTimerDc`、`keyboardIdleTimerKnown`、`keyboardEffect`、`keyboardEffectKnown` |
-| 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarEffectAc`、`lightbarEffectDc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc`、`lightbarIdleTimerKnown`、`lightbarLastColorAc`、`lightbarLastColorDc` |
+| 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarEffectAc`、`lightbarEffectDc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc`、`lightbarIdleTimerKnown`、`lightbarLastColorAc`、`lightbarLastColorDc`、`lightbarLastEffectAc`、`lightbarLastEffectDc` |
 | 电源/电池 | `powerPluggedIn`、`powerKnown`、`batteryCharge`、`batteryMode` |
 | 其他 | `auroraEnabled`、`auroraEnabledKnown`、`notifications`、`catalog`、`desired`、`lastWrite`、`restore`、`metrics` |
 
@@ -318,7 +325,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - `lightbarColorAc/Dc` 是 `R|G|B` 档位串（0–100，未知为空串）；`lightbarEffectAc/Dc` 是 `Monocolor`/`Rainbow`，未知 `Unknown`。
 - `lightbarBreathing` 是全局呼吸；`lightbarProfileKnown` 表示整次 profile 读取是否成功（覆盖颜色、效果、呼吸）。
 - `lightbarIdleTimerAc/Dc` 是两侧秒数（未知 -1）；`lightbarIdleTimerKnown` 表示是否读到。
-- `lightbarLastColorAc/Dc` 是开关行记忆：观察到非 `0|0|0` 更新，写 `0|0|0` 不清除；只在进程内，Core 重启后 UI 回退白色 `100|100|100`。
+- `lightbarLastColorAc/Dc` 与 `lightbarLastEffectAc/Dc` 是开关行记忆：观察到非 `0|0|0` 更新，写 `0|0|0` 不清除；随状态文件 `memory` 段跨 Core 重启保留。整体开关的 master 记忆只供命令内部使用，不进快照。
 - `powerPluggedIn` 为 `ACLineStatus==1`；`powerKnown` 表示值不是 255；每次构建快照重读，不推进 `lastReadUtc`。
 - `fanCurveDefaults` 固定 12 表（3 档 × Cpu/Gpu × AC/DC），每项 `{ mode,type,ac,up,down,duty }`，三数组各 16 点；`duty` 是 EC 原始值 0–200，不是百分比；`255` 表示无温度阈值。
 - 曲线：`RestoreFanCurve` 在 1.0.3.11 是纯读，只组装 `Default_Curve_Table` 的 performance/standard/quiet；每个客户端实例一次，重连即重试，成功缓存全量输出，异常只置 `fanCurveDefaultsKnown=false`；被预算中断的尝试不置已试标志。
@@ -333,12 +340,12 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 确认来源（一）：`benchmarkMode`/`auroraEnabled` 可由轮询或通知；`passiveCooling` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送未消费；键锁可由 refresh/回读/`KeyStateNotification`。
 - 确认来源（二）：`keyOsd` 只由注册表 `OSD\Enable` 确认；`displayMode` 由 refresh 回调；键盘/光条由 refresh/回读/对应通知；`fanCurveDefaults` 只由那一次 `RestoreFanCurve` 确认。`ApplySysMon` 只推进 `lastReadUtc` 与指标，不确认字段。
 - known 是有效性契约：缺键按 unknown，不得回退 false 或全局 `lastReadUtc`；新 UI + 旧 Core 缺键显示 `—` 是预期降级。
-- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 23 项、19 项已接管。
-- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`gpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`keyWinLock`、`keyFnLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
-- umbrella：`fanPower`（`FanPowerMode`）= 三档风扇模式 + 转速 + 默认曲线只读；`keyboardLed`（`KeyboardLedIndividualKeyControl`）= 整灯/单色/亮度；`lightbarSingleColor`（`LightbarSingleColor`）= 光条单色/呼吸/空闲；`displaySettings` = 色彩编辑 + 管理开关 + 组件开关。
-- 未接管：`lightbarMultiColor`、`chassisLed`、逐键、曲线编辑；`keyNumPad`/`batteryChargeRate` 不在目录内（原因见 `docs/review-deferred.md`）。
-- `desired`：`set` 回读确认的项，值为规范串；`passiveCooling` 用启用语义；`profileConfig` 按档位覆盖，最后确认的一档保留。
-- 保留：`whisperFps`/`batteryChargeLimit` 在切到 `Off`/预设后仍保留最后值；两个键锁、`displayMode`、键盘六项、光条五项按最近确认值保留；开关为 false 时颜色/亮度仍保存但回放跳过。
+- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 23 项、20 项已接管。
+- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`gpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`lightbarMultiColor`、`keyWinLock`、`keyFnLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
+- 能力项：`fanPower`（`FanPowerMode`）= 三档风扇模式 + 转速 + 默认曲线只读；`keyboardLed`（`KeyboardLedIndividualKeyControl`）= 整灯/单色/亮度；`lightbarSingleColor`（`LightbarSingleColor`）= 光条单色/呼吸/空闲/整体开关/分侧默认；`lightbarMultiColor`（`LightbarMultiColor`）= 每侧效果（含 Rainbow），厂商 feature 仍不声明，UI 门控继续用 `LightbarSingleColor`；`displaySettings` = 色彩编辑 + 管理开关 + 组件开关。
+- 未接管：`chassisLed`、逐键、曲线编辑；`keyNumPad`/`batteryChargeRate` 不在目录内（原因见 `docs/review-deferred.md`）。
+- `desired`：`set` 回读确认的项，值为规范串；`passiveCooling` 用启用语义；`profileConfig` 按档位覆盖，最后确认的一档保留；`lightbarEnabled`/`lightbarReset*` 不入 `desired`，确认后写入其实际子项。
+- 保留：`whisperFps`/`batteryChargeLimit` 在切到 `Off`/预设后仍保留最后值；两个键锁、`displayMode`、键盘六项、光条七项按最近确认值保留；开关为 false 时颜色/亮度仍保存但回放跳过。
 - `keyboardColor`：`desired` 是请求色，快照/`lastWrite.observed` 是厂商实际值；不得把实际色当请求色回写。
 - 跨进程：状态文件与快照 `restore`；`desired` 不因重启自动恢复；`lastWrite` 字段 `item`/`requested`/`observed`/`confirmed`/`error`/`atUtc`，失败也更新；live 与 `desired` 不同不视为错误。
 - `metrics`：以 `SysMonType` 名为键，值 `{ fields, updatedUtc, ageMs }`；`fields` 是原始 `SystemMonitorData.Data`，数值不换算；`Fan` 字段是 `CpuFanSpeed`/`GpuFanSpeed` + `CpuFanDuty`/`GpuFanDuty`。
@@ -386,8 +393,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 边界
 
-- 写：32 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙与风扇曲线、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
-- 期望状态：版本 3 状态文件（加载接受 1/2/3）；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover` 不进入回放；旧控制台运行时暂停。
+- 写：37 项经同一工作线程执行并回读确认；狂暴互斥、Whisper 期间拒功耗墙与风扇曲线、自定义充电上限、键锁 1 秒间隔、显示模式回调回读、显示色彩七字段回读、组件哈希守卫、键盘/光条回读都在 Core 写入口强制；UI 只发带 `id` 的 `set` 意图。
+- 期望状态：版本 4 状态文件（加载接受 1/2/3/4）；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover`、`lightbarEnabled`、`lightbarReset*` 不进入回放；旧控制台运行时暂停。
 - 安装器：安装前检测旧控制台，处理 NSS 两条启动链；服务注册与卸载见 `docs/installer.md`。
 - 服务：`NUCFixCore` 由安装器注册为 `LocalSystem`、自动启动、ImagePath 带引号；测试脚本可用 `sc.exe` 建临时实例。
 - 已知缺口：管道 ACL 仍允许 `BuiltinUsers`；Core 未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。

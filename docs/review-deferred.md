@@ -179,14 +179,14 @@ AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零�
 ### 狂暴模式与曲线写入的互斥 [已实施]
 `SetRamFanTable` 只写 EC RAM 索引，IL 看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式；接管后按最严互斥实施：Whisper 开启或狂暴开启时 Core 拒绝曲线写入、UI 曲线区锁灰，退出后由厂商重套当前档。
 
-### 光条彩虹不接管，尽管服务接受写入 [不修]
-能力清单只声明 `LightbarSingleColor`，不含 `LightbarMultiColor`；NSS 默认把 AC 设为 Rainbow，真机写 `Effect=Rainbow` 被服务接受并落注册表 `Effect_AC=1`。无法判断完整支持还是未声明残留；当前只接管单色，UI 不暴露彩虹，厂商为彩虹时提示应用后改单色。
+### 光条空闲熄灭只提供六档 [不修]
+NSS 有 14 档（不超时/5 秒/10 秒/15 秒/30 秒/45 秒/1/2/5/10/30 分钟/1/2/3 小时）；本产品与键盘共用六档（不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟）。非 NSS 值从状态文件回放仍可写入，UI 显示「非预设」并保持未暂存。
 
 ### `HidLightbar` 注册表子树未取证 [取证]
 `HKLM\SYSTEM\CurrentControlSet\Services\UniwillService\SOFTWARE\Uniwill\HidLightbar` 是另一套指示器配置（Audio/BatteryChargeState/CpuFrequency/Rainbow/Solid/VoiceAssistant），本机走 `RGBLightbar` + EC。当前不触碰；后续 HID 机型需重新取证再决定接管面。
 
 ### console 端点的光条开关未使用 [不修]
-`IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关，但该端点客户端是服务拉起的 `UniwillConsole.exe`（本机默认改名屏蔽，端点无客户端），Core 只连主端点。当前用全 `0|0|0` 表达关闭；真正开关语义需先取证多客户端、`ReportUniwillConsoleReady` 前置与 OSD/热键干扰。
+`IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关，但该端点客户端是服务拉起的 `UniwillConsole.exe`（本机默认改名屏蔽，端点无客户端），Core 只连主端点。当前用 `Monocolor` + `0|0|0` 表达关闭；真正开关语义需先取证多客户端、`ReportUniwillConsoleReady` 前置与 OSD/热键干扰。
 
 ## 已定取舍
 
@@ -217,19 +217,16 @@ Whisper 三档都用常量实参调 `SetEcOCConfigureTGP(false,0)` 与 `SetEcOCD
 ### 旧控制台会干扰灯光真值 [不修]
 观察窗内 NSS 收到 profile/亮度回调后可能套用自己的保存 profile，真机颜色/亮度会与 Core 刚恢复的值不同。安装器禁用 NSS 自启并在安装时阻止旧控制台运行；p3 在写灯光前 `Stop-OldConsole`，门禁结果不代表 NSS 同时运行。
 
-### 光条开关记忆不持久化 [不修]
-`lightbarLastColorAc/Dc` 只在 Core 进程内，不进状态文件：`DesiredStateStore.Load` 会拒绝非回放键，塞记忆键需要改存储契约与版本。Core 重启后 UI 开启回退白色 `100|100|100`，与厂商 NSS 的兜底一致。
-
 ### 光条物理效果由人工确认，门禁只验证数据面 [不修]
-p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不被改动」「熄灭保留记忆」等数据不变量；光条是否点亮、变色、呼吸、到点熄灭由观察窗人工确认。厂商换版本或换机型后需重新确认。
+p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不被改动」「熄灭需 `Monocolor` + `0|0|0`」「开关记忆落状态文件」等数据不变量；光条是否点亮、变色、呼吸、到点熄灭由观察窗人工确认。本机观察窗已确认动态彩虹、`Rainbow` + `0|0|0` 仍亮、`Monocolor` + `0|0|0` 熄灭；整体开关、分侧恢复默认与呼吸叠加的物理表现未单独目视复核。厂商换版本或换机型后需重新确认。
 
 ### 显示色彩的物理生效依赖厂商色彩组件 [不修]
 `displaySettings` 是 umbrella 目录项，不是写项。数据面全通；apply 链最终走 console 端点回调，服务自带 gamma ramp 是零调用点死代码，物理生效取决于 `UniwillConsole.exe` 是否在位并被拉起。观察窗结论：厂商 gamma ramp 作用于所有输出并与 Windows 色彩管理冲突，默认屏蔽是保持色准的正确方式；`EnableDisplay` 不接管（语义是关屏），`displayModeRecover` 不回放（否则抹掉用户编辑）。
 
 ## 已定产品边界
 
-### 键盘灯仍未接管灯条、逐键与效果模式 [不修]
-灯条、机箱灯、逐键颜色、效果模式（呼吸/波浪/彩虹等）、速度与方向不接管；两侧空闲熄灭已接管。单区颜色写入会把 profile 归一为 `Monocolor`，覆盖上次非单色效果；这台 KEY85 只提供单色语义。
+### 键盘灯仍未接管逐键、速度/方向与机箱灯 [不修]
+机箱灯、逐键颜色、键盘效果模式（波浪/呼吸等）、速度与方向不接管；光条已接管每侧 Monocolor/Rainbow、整体开关、分侧恢复默认与两侧空闲熄灭。光条颜色写入保留该侧效果，不再强制归单色。
 
 ### 显示模式不进入默认值文件 [不修]
 `console-defaults.json` 仍只含性能与电池 10 项；显示模式没有跨机型默认值，恢复默认值不改显示偏好；仍可通过显示设置页单改并经 Core 回放。
