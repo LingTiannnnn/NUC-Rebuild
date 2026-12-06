@@ -1,3 +1,5 @@
+<p align="center"><img src="LOGO/kit/exports/nuc-console-bw-white-256.png" width="120" alt="NUC控制台"></p>
+
 # NUC Rebuild
 
 Intel NUC X15 Laptop Kit 性能控制台（仅适用于搭载11代Intel处理器的产品）
