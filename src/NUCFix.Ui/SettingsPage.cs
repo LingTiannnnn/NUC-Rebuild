@@ -72,10 +72,20 @@ namespace NUCFix.Ui
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
             new ControlSpec("keyboardIdleTimerDc", "lighting", "电池空闲熄灭",
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
+            new ControlSpec("lightbarEnabled", "lighting", "光条总开关",
+                new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("lightbarColorAc", "lighting", "光条外接电源颜色",
                 new string[0], LevelsLabel),
             new ControlSpec("lightbarColorDc", "lighting", "光条电池颜色",
                 new string[0], LevelsLabel),
+            new ControlSpec("lightbarEffectAc", "lighting", "光条外接电源效果",
+                new string[] { "Monocolor", "Rainbow" }, EffectLabel),
+            new ControlSpec("lightbarEffectDc", "lighting", "光条电池效果",
+                new string[] { "Monocolor", "Rainbow" }, EffectLabel),
+            new ControlSpec("lightbarResetAc", "lighting", "光条外接电源恢复默认",
+                new string[] { "true" }, BoolLabel),
+            new ControlSpec("lightbarResetDc", "lighting", "光条电池恢复默认",
+                new string[] { "true" }, BoolLabel),
             new ControlSpec("lightbarBreathing", "lighting", "光条呼吸效果",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("lightbarIdleTimerAc", "lighting", "光条外接电源空闲熄灭",
@@ -179,10 +189,21 @@ namespace NUCFix.Ui
                 || item == "hotkeyProfileNext"
                 || item == "hotkeyBenchmark"
                 || item == "keyboardLedsEnabled"
+                || item == "lightbarEnabled"
                 || item == "lightbarBreathing")
             {
                 if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
                 if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "false";
+                return null;
+            }
+
+            if (item == "lightbarResetAc" || item == "lightbarResetDc")
+                return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ? "true" : null;
+
+            if (item == "lightbarEffectAc" || item == "lightbarEffectDc")
+            {
+                if (string.Equals(value, "Monocolor", StringComparison.OrdinalIgnoreCase)) return "Monocolor";
+                if (string.Equals(value, "Rainbow", StringComparison.OrdinalIgnoreCase)) return "Rainbow";
                 return null;
             }
 
@@ -228,6 +249,13 @@ namespace NUCFix.Ui
         {
             if (value == "true") return "开";
             if (value == "false") return "关";
+            return "—";
+        }
+
+        public static string EffectLabel(string value)
+        {
+            if (value == "Rainbow") return "彩虹";
+            if (value == "Monocolor") return "单色";
             return "—";
         }
 

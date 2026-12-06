@@ -1445,6 +1445,9 @@ namespace NUCFix.Ui
                 state["lightbarIdleTimerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "lightbarIdleTimerKnown");
                 state["lightbarLastColorAc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastColorAc") : "";
                 state["lightbarLastColorDc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastColorDc") : "";
+                state["lightbarLastEffectAc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastEffectAc") : "";
+                state["lightbarLastEffectDc"] = _snapshot != null ? UiState.GetString(_snapshot, "lightbarLastEffectDc") : "";
+                state["lightbarSwitchEnabled"] = _lightingPage.LightbarSwitchEnabled;
                 state["powerPluggedIn"] = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
                 state["powerKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
                 state["lightingRowCount"] = _lightingPage.RowCount;
@@ -1479,6 +1482,11 @@ namespace NUCFix.Ui
                 state["lightbarSwitchDc"] = _lightingPage.LightbarSwitchDc;
                 state["lightingStagedLightbarColorAc"] = _lightingPage.StagedLightbarColorAc;
                 state["lightingStagedLightbarColorDc"] = _lightingPage.StagedLightbarColorDc;
+                state["lightingStagedLightbarEffectAc"] = _lightingPage.StagedLightbarEffectAc;
+                state["lightingStagedLightbarEffectDc"] = _lightingPage.StagedLightbarEffectDc;
+                state["lightingStagedLightbarEnabled"] = _lightingPage.StagedLightbarEnabled;
+                state["lightingStagedLightbarResetAc"] = _lightingPage.StagedLightbarResetAc;
+                state["lightingStagedLightbarResetDc"] = _lightingPage.StagedLightbarResetDc;
                 state["lightingStagedLightbarBreathing"] = _lightingPage.StagedLightbarBreathing;
                 state["lightingStagedLightbarIdleTimerAc"] = _lightingPage.StagedLightbarIdleTimerAc;
                 state["lightingStagedLightbarIdleTimerDc"] = _lightingPage.StagedLightbarIdleTimerDc;

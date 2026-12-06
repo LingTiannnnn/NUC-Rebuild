@@ -1890,6 +1890,8 @@ namespace NUCFix.Ui
             snapshot["lightbarIdleTimerKnown"] = true;
             snapshot["lightbarLastColorAc"] = lastAc;
             snapshot["lightbarLastColorDc"] = lastDc;
+            snapshot["lightbarLastEffectAc"] = acEffect == "Rainbow" ? "Rainbow" : "Monocolor";
+            snapshot["lightbarLastEffectDc"] = "Monocolor";
             return snapshot;
         }
 
@@ -1900,28 +1902,30 @@ namespace NUCFix.Ui
             LightingPage page = new LightingPage();
             page.Show(snapshot, true, true, true);
 
-            Check(report, ref failures, page.RowCount == 13 &&
-                page.RowLabel(6) == "外接电源光条" && page.RowLabel(7) == "外接电源颜色" &&
-                page.RowLabel(8) == "电池光条" && page.RowLabel(9) == "电池颜色" &&
-                page.RowLabel(10) == "呼吸效果" && page.RowLabel(11) == "光条外接电源空闲熄灭" &&
-                page.RowLabel(12) == "光条电池空闲熄灭" &&
-                page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
-                page.RowState(10) == "ready" && page.RowState(11) == "ready" && page.RowState(12) == "ready",
-                "lightbar: seven rows render after the keyboard rows");
+            Check(report, ref failures, page.RowCount == 14 &&
+                page.RowLabel(6) == "光条总开关" &&
+                page.RowLabel(7) == "外接电源光条" && page.RowLabel(8) == "外接电源颜色" &&
+                page.RowLabel(9) == "电池光条" && page.RowLabel(10) == "电池颜色" &&
+                page.RowLabel(11) == "呼吸效果" && page.RowLabel(12) == "光条外接电源空闲熄灭" &&
+                page.RowLabel(13) == "光条电池空闲熄灭" &&
+                page.RowState(6) == "ready" && page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
+                page.RowState(11) == "ready" && page.RowState(12) == "ready" && page.RowState(13) == "ready",
+                "lightbar: master and seven detail rows render after the keyboard rows");
             Check(report, ref failures, page.RowCurrent(6) == "当前：开" &&
-                page.RowCurrent(8) == "当前：开" &&
-                page.RowCurrent(7).IndexOf("R100 G0 B0", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(7).IndexOf("Monocolor", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(7).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(9).IndexOf("R0 G0 B100", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(10) == "当前：关" &&
-                page.RowCurrent(11) == "当前：不超时 · 生效中" &&
-                page.RowCurrent(12) == "当前：30 秒" &&
-                page.LightbarSwitchAc == "true" && page.LightbarSwitchDc == "true",
-                "lightbar: levels, effect, breathing and timers show the live state");
+                page.RowCurrent(7) == "当前：开" && page.RowCurrent(9) == "当前：开" &&
+                page.RowCurrent(8).IndexOf("R100 G0 B0", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(8).IndexOf("Monocolor", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(8).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(10).IndexOf("R0 G0 B100", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(11) == "当前：关" &&
+                page.RowCurrent(12) == "当前：不超时 · 生效中" &&
+                page.RowCurrent(13) == "当前：30 秒" &&
+                page.LightbarSwitchAc == "true" && page.LightbarSwitchDc == "true" &&
+                page.LightbarSwitchEnabled == "true",
+                "lightbar: levels, effect, breathing, master and timers show the live state");
 
             Check(report, ref failures, page.SelectLightbarEnabled(true, "false") &&
-                page.StagedLightbarColorAc == "0|0|0" && page.RowState(6) == "staged" &&
+                page.StagedLightbarColorAc == "0|0|0" && page.RowState(7) == "staged" &&
                 page.PendingChanges().Count == 1 &&
                 page.PendingChanges()[0].Key == "lightbarColorAc" &&
                 page.PendingChanges()[0].Value == "0|0|0",
@@ -1933,17 +1937,32 @@ namespace NUCFix.Ui
             page.Show(snapshot, true, true, true);
             Check(report, ref failures, page.SetLightbarLevel(false, 1, 50) &&
                 page.StagedLightbarColorDc == "0|50|100" &&
+                page.SelectLightbarEffect(true, "Rainbow") && page.StagedLightbarEffectAc == "Rainbow" &&
                 page.SelectLightbarBreathing("true") && page.StagedLightbarBreathing == "true" &&
                 page.SelectLightbarIdleTimer(true, "300") && page.StagedLightbarIdleTimerAc == "300" &&
                 page.SelectLightbarIdleTimer(false, "60") && page.StagedLightbarIdleTimerDc == "60",
-                "lightbar: levels, breathing and both timers stage");
+                "lightbar: levels, effects, breathing and both timers stage");
             List<KeyValuePair<string, string>> changes = page.PendingChanges();
-            Check(report, ref failures, changes.Count == 4 &&
+            Check(report, ref failures, changes.Count == 5 &&
                 changes[0].Key == "lightbarColorDc" && changes[0].Value == "0|50|100" &&
-                changes[1].Key == "lightbarBreathing" && changes[1].Value == "true" &&
-                changes[2].Key == "lightbarIdleTimerAc" && changes[2].Value == "300" &&
-                changes[3].Key == "lightbarIdleTimerDc" && changes[3].Value == "60",
-                "lightbar: pending changes follow colors, breathing then timers");
+                changes[1].Key == "lightbarEffectAc" && changes[1].Value == "Rainbow" &&
+                changes[2].Key == "lightbarBreathing" && changes[2].Value == "true" &&
+                changes[3].Key == "lightbarIdleTimerAc" && changes[3].Value == "300" &&
+                changes[4].Key == "lightbarIdleTimerDc" && changes[4].Value == "60",
+                "lightbar: pending changes follow colors, effects, breathing then timers");
+
+            page.Show(snapshot, true, true, true);
+            Check(report, ref failures, page.SelectLightbarMaster("false") &&
+                page.StagedLightbarEnabled == "false" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "lightbarEnabled" &&
+                page.PendingChanges()[0].Value == "false",
+                "lightbar: the master switch stages one transient command");
+            Check(report, ref failures, page.SelectLightbarReset(true) &&
+                page.StagedLightbarResetAc == "true" && page.StagedLightbarEnabled == "" &&
+                page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "lightbarResetAc",
+                "lightbar: a side reset clears the master stage and stages one command");
 
             Dictionary<string, object> remembered = LightbarSnapshot("0|0|0", "0|0|0", "Monocolor",
                 false, 0, 30, "100|0|0", "");
@@ -1966,10 +1985,24 @@ namespace NUCFix.Ui
                 false, 0, 30, "100|100|100", "");
             LightingPage rainbowPage = new LightingPage();
             rainbowPage.Show(rainbow, true, true, true);
-            Check(report, ref failures, rainbowPage.RowCurrent(7).IndexOf("Rainbow", StringComparison.Ordinal) >= 0 &&
-                rainbowPage.RowNote(7).IndexOf("彩虹", StringComparison.Ordinal) >= 0 &&
-                rainbowPage.SetLightbarLevel(true, 0, 50) && rainbowPage.StagedLightbarColorAc == "50|100|100",
-                "lightbar: a vendor rainbow effect is reported and a write takes that side to single color");
+            Check(report, ref failures, rainbowPage.RowCurrent(8).IndexOf("Rainbow", StringComparison.Ordinal) >= 0 &&
+                rainbowPage.RowNote(8).IndexOf("颜色值保留", StringComparison.Ordinal) >= 0 &&
+                rainbowPage.SelectLightbarEffect(true, "Monocolor") &&
+                rainbowPage.StagedLightbarEffectAc == "Monocolor",
+                "lightbar: a vendor rainbow effect is reported and switching to single color stages the effect");
+            rainbowPage.Show(rainbow, true, true, true);
+            Check(report, ref failures, rainbowPage.SelectLightbarEnabled(true, "false") &&
+                rainbowPage.StagedLightbarColorAc == "0|0|0" &&
+                rainbowPage.StagedLightbarEffectAc == "Monocolor" &&
+                rainbowPage.PendingChanges().Count == 2 &&
+                rainbowPage.PendingChanges()[0].Key == "lightbarColorAc" &&
+                rainbowPage.PendingChanges()[1].Key == "lightbarEffectAc",
+                "lightbar: switching a rainbow side off stages both the extinguished color and Monocolor");
+            rainbowPage.Show(rainbow, true, true, true);
+            Check(report, ref failures, rainbowPage.SetLightbarLevel(true, 0, 50) &&
+                rainbowPage.StagedLightbarColorAc == "50|100|100" &&
+                rainbowPage.StagedLightbarEffectAc == "",
+                "lightbar: a color write preserves the current rainbow effect");
 
             LightingPage unsupported = new LightingPage();
             unsupported.Show(snapshot, true, true, false);
@@ -2001,11 +2034,20 @@ namespace NUCFix.Ui
                 ControlSpec.CanonicalValue("lightbarColorAc", "1|0") == null &&
                 ControlSpec.CanonicalValue("lightbarColorAc", "a|0|0") == null &&
                 ControlSpec.CanonicalValue("lightbarBreathing", "TRUE") == "true" &&
+                ControlSpec.CanonicalValue("lightbarEffectAc", "rainbow") == "Rainbow" &&
+                ControlSpec.CanonicalValue("lightbarEffectDc", "Monocolor") == "Monocolor" &&
+                ControlSpec.CanonicalValue("lightbarEffectAc", "Breathing") == null &&
+                ControlSpec.CanonicalValue("lightbarEnabled", "TRUE") == "true" &&
+                ControlSpec.CanonicalValue("lightbarResetAc", "true") == "true" &&
+                ControlSpec.CanonicalValue("lightbarResetDc", "false") == null &&
                 ControlSpec.CanonicalValue("lightbarIdleTimerAc", "18000") == "18000" &&
                 ControlSpec.CanonicalValue("lightbarIdleTimerDc", "18001") == null &&
                 ControlSpec.LevelsLabel("100|0|50") == "R100 G0 B50" &&
+                ControlSpec.Find("lightbarEffectAc") != null &&
+                ControlSpec.Find("lightbarEnabled") != null &&
+                ControlSpec.Find("lightbarResetDc") != null &&
                 ControlSpec.Find("lightbarEnabledAc") == null,
-                "lightbar: level triples, breathing and the vendor timer ceiling canonicalize");
+                "lightbar: levels, effects, master, reset and the vendor timer ceiling canonicalize");
         }
 
         private static void LightingPageTest(StringBuilder report, ref int failures)
@@ -2016,7 +2058,7 @@ namespace NUCFix.Ui
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
             page.Show(snapshot, true, true, true);
 
-            Check(report, ref failures, page.RowCount == 13 &&
+            Check(report, ref failures, page.RowCount == 14 &&
                 page.RowLabel(0) == "键盘灯" && page.RowLabel(1) == "单区颜色" &&
                 page.RowLabel(2) == "外接电源亮度" && page.RowLabel(3) == "电池亮度" &&
                 page.RowLabel(4) == "外接电源空闲熄灭" && page.RowLabel(5) == "电池空闲熄灭" &&
@@ -2131,7 +2173,7 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
             unreadPage.Show(unread, true, true, true);
-            Check(report, ref failures, unreadPage.RowCount == 13 &&
+            Check(report, ref failures, unreadPage.RowCount == 14 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "unknown" &&
@@ -3170,7 +3212,7 @@ namespace NUCFix.Ui
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "lighting" &&
                     UiState.GetString(dump, "group") == "lighting" &&
-                    UiState.GetInt(dump, "lightingRowCount") == 13 &&
+                    UiState.GetInt(dump, "lightingRowCount") == 14 &&
                     UiState.GetBool(dump, "keyboardLedsEnabled") &&
                     UiState.GetBool(dump, "keyboardLedsEnabledKnown") &&
                     UiState.GetString(dump, "keyboardColor") == "00FF00" &&
