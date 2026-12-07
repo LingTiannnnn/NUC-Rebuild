@@ -104,7 +104,7 @@ NUCFix.Installer.exe selftest
 ## 验收
 
 - `NUCFix.Installer.exe selftest`：50 项，覆盖选项默认值、状态文件往返/损坏/版本、启动项字节格式、NSS 任务状态判定、按最远阶段回滚、落位与受管 `.bak` 规则、改名对双向识别、NSS 边界文案与载荷完整性。
-- `tools/p4/p4.ps1`（提权，120 项）：九个阶段逐一注入失败均回滚到门禁 T0；落位夹具与四类补丁计数、完整安装/卸载、启用态 T0、T0 损坏降级、NSS 两条链模拟、功耗墙键清理（两个值）、风扇曲线 `Curves` 清理（`Baseline` 保留）、事件日志与基线复核；最近一次 PASS 见 `docs/gate-runs.md`。
+- `tools/p4/p4.ps1`（提权，127 项）：九个阶段逐一注入失败均回滚到门禁 T0；落位夹具与四类补丁计数、完整安装/卸载、启用态 T0、T0 损坏降级、NSS 两条链模拟、功耗墙键清理（两个值）、风扇曲线 `Curves` 清理（`Baseline` 保留）、状态管道与托盘进程生命周期、事件日志与基线复核；最近一次 PASS 见 `docs/gate-runs.md`。
 - 默认安装路径（不带 `--no-start-ui`）另行验证 shell 拉起 UI；门禁用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
 
 ## 不变量

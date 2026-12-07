@@ -1,6 +1,6 @@
 # NUCFix.Core
 
-范围：Core 服务、WCF 连接、主管道与 OSD 管道协议、写白名单、写执行、启动回放、快照形状。
+范围：Core 服务、WCF 连接、主管道与状态/OSD 管道协议、写白名单、写执行、启动回放、快照形状。
 权威：本文定义跨进程契约与状态语义；改实现先改这里。
 不在这里：UI 页面与 dump → `docs/ui.md`；安装/回滚 → `docs/installer.md`；取证 → `docs/recon.md`；延后项 → `docs/review-deferred.md`。
 
@@ -15,6 +15,7 @@
 - 未知语义：读取失败或断连不清除 known 标志，字段保留上次有效值；缺键按 unknown 处理。
 - 网络：端点只接受回环地址；WCF 绑定 `Security=None`，控制流量不出本机。
 - OSD：第二条管道只推不读，供 `NUCFix.Osd.exe` 消费；主管道仍是启动判据。
+- 状态管道：第三条管道只读（`ping`/`status`），单客户端回缓存快照，供托盘取设备状态；绑定失败只记日志，不影响启动与退出码。
 
 ## 进程模型
 
@@ -27,15 +28,20 @@
 | `DesiredStateStore` | 版本化状态文件的加载、校验与原子保存 |
 | `ReplayController` | 回放稳定窗口、顺序、重试与状态机 |
 | `PipeServer` | 主管道监听，单客户端准入 |
+| `StatusPipeServer` | 状态管道：只读 `ping`/`status`，单客户端回缓存快照 |
 | `OsdPipeServer` | OSD 事件只推管道，单客户端准入 |
 | `CoreService` | SCM 宿主，服务名 `NUCFixCore` |
 | `TrayLauncher` | 托盘拉起：console 直接启动，服务经 WTS 进入活动用户会话；Job 绑定生命周期 |
-| `NUCFix.Tray` | 用户会话托盘宿主：按任务栏深浅色显示黑/白图标，仅图标与悬浮提示 |
+| `NUCFix.Tray` | 用户会话托盘宿主：黑白图标、左键唤起 UI、右键状态面板 |
 
 - 托盘宿主不在 session 0：图标由 `TrayLauncher` 拉起 `NUCFix.Tray.exe` 到活动用户会话；console 模式直接 `Process.Start`，服务模式走 `WTSQueryUserToken` + `CreateProcessAsUser`。
 - 托盘主题在托盘进程内探测：启动时读该用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme`（缺失按浅色）；浅色任务栏用黑底白标，深色用白底黑标。不跟随运行时切换，也不跟随 DPI 变化重取尺寸。
 - 托盘生命周期由 Job 决定：Core 持有 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，托盘进程在内；Core 停止或崩溃时托盘随之结束。登录/解锁/控制台或远程会话连接时 Core 补拉；拉起失败只记 `core.log`，不影响启停与退出码。
-- 托盘只显示图标与悬浮提示 `NUC控制服务`：无菜单、无点击行为。
+- 托盘命令行由 `TrayLauncher.BuildArguments` 单点生成，两条启动路径同源：`--status-pipe "<状态管道名>"`；状态管道未绑定时传空串，托盘据此跳过设备探测。
+- 托盘交互：
+  - 左键单击 5 秒防抖；按进程名 `NUCFix.Ui` 在本会话找主窗口，找到即 `ShowWindow` + `SetForegroundWindow`（失败用 `AttachThreadInput` 兜底），没有才经 `explorer.exe` 拉起 UI——托盘在 Core 的 Job 内，直接 `Process.Start` 的子进程会随 Core 被杀。UI 本身无单实例锁，从开始菜单重复双击仍可能产生第二个实例（由 Core 主管道的 `busy` 拒绝）。
+  - 右键单击弹出无边框、TopMost、不进任务栏/Alt+Tab 的状态面板，`Deactivate`、Esc、点面板外部均关闭，点面板内部不关；面板开着再右键只关闭。每次弹出只探测一次：设备四行经状态管道 `status` 取缓存快照（不 refresh），后端四行本地探测 SCM、厂商 console 改名对、OSD 进程与 `Run\NUCFixOsd`。
+  - 面板随托盘启动时测得的任务栏深浅取浅/深两套配色：运行中=UI 绿、出错=UI 超时红 `#E74856`、已屏蔽/未启用/充电百分比=UI 次要字灰；性能/风扇四色深色用 OSD 原值（`#6AC7E5`/白/`#00B260`/`#E74856`），浅色用压暗同色系。已知态缺失一律显示 `—`。
 
 - 工作线程独占所有 WCF 调用；硬件写命令也走该线程，因此不存在并发写。
 - WCF 回调在 IO/线程池线程上只写 `StateCache`，不直接写管道。
@@ -51,14 +57,15 @@
 | 无参数 | 服务模式，由 SCM 启动 |
 | `--pipe <name>` | 覆盖主管道名（默认 `NUCFix.Core.v1`） |
 | `--osd-pipe <name>` | 覆盖 OSD 管道名（默认 `NUCFix.Osd.v1`） |
+| `--status-pipe <name>` | 覆盖状态管道名（默认 `NUCFix.Status.v1`）；与主/OSD 同名或绑定失败只记日志 |
 | `--address <ws-url>` | 覆盖端点（默认 `ws://127.0.0.1:58594/UniwillService`） |
 | `--state <path>` | 覆盖状态文件（默认 `%ProgramData%\NUCFix\desired.json`） |
 | `--no-service-start` | 禁止 Core 拉起 `UniwillService` |
 | `--exit-after-ms <ms>` | 仅 console：到点优雅停止，供门禁恢复设置 |
 | `--selftest` | 进程内自检，不接触硬件 |
 
-- 环境变量：`NUCFIX_PIPE`、`NUCFIX_OSD_PIPE`、`NUCFIX_ADDRESS`、`NUCFIX_AUTOSTART_SERVICE=0`。
-- 托盘不参与启动判据：`--selftest` 不拉起托盘；宿主缺失或拉起失败只记日志。
+- 环境变量：`NUCFIX_PIPE`、`NUCFIX_OSD_PIPE`、`NUCFIX_STATUS_PIPE`、`NUCFIX_ADDRESS`、`NUCFIX_AUTOSTART_SERVICE=0`。
+- 托盘不参与启动判据：`--selftest` 以 `launchTray=false` 起 Engine，不拉起托盘；宿主缺失或拉起失败只记日志。
 - 日志：`%ProgramData%\NUCFix\logs\core.log`；每次服务或 `--console` 启动时把现有日志轮转为 `core.log.bak1`（`bak1`→`bak2`→`bak3`，只保留 3 份）；单次运行内超过 4 MB 以同样方式轮转；`--selftest` 不轮转；console 模式同时写 stdout。
 - 启动拒绝：退出码 `3` 端点非回环；`4` 管道名已有实例；`5` 管道名不可用（被占用或实例已满）。
 - 互斥体：`Global\NUCFix.Core.instance.<pipe>`；无法创建全局对象时退化为会话内互斥，由管道占用探测兜底。
@@ -137,8 +144,8 @@ profileConfig = <档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>
 模式 = 1|2|3
 ```
 
-- CPU 模式 1/2/3 = 性能/平衡/省电；风扇模式 1/2/3 = 性能/标准/噪声低；dGPU 模式跟随 CPU 模式。
-- CPU 模式为 1 时风扇 3（噪声低）被拒绝。
+- CPU 模式 1/2/3 = 性能/平衡/省电；风扇模式 1/2/3 = 性能/标准/静音；dGPU 模式跟随 CPU 模式。
+- CPU 模式为 1 时风扇 3（静音）被拒绝。
 - 写入后回读整套 profile 表；目标档位是当前活动档位时再调 `ApplyProfile`。
 - 风扇模式没有独立写项：`fanPower` 只是目录 umbrella id，风扇页与三级性能页都经 `profileConfig` 写入。
 
@@ -249,9 +256,9 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ### 热键命令
 
-- `profileNext`：只接受 `true`；基准开启先写 `benchmarkMode=false`；Whisper 开启时类型置 `Off`、重应用保留档位、补读 Whisper，这一按不前进；否则轮切 Performance→Balanced→BatterySaver→Performance。
+- `profileNext`：只接受 `true`；狂暴开启先写 `benchmarkMode=false`；Whisper 开启时类型置 `Off`、重应用保留档位、补读 Whisper，这一按不前进；否则轮切 Performance→Balanced→BatterySaver→Performance。
 - Whisper 硬件覆盖解除不到：厂商性能键内部调用双参 `SetWhisperModeType(0,false)`，克隆契约只有单参；对齐需给厂商二进制加 IL。
-- `benchmarkToggle`：取基准反值；开启沿用 `benchmarkMode=true` 的前置检查。
+- `benchmarkToggle`：取狂暴反值；开启沿用 `benchmarkMode=true` 的前置检查。
 - 两项确认写都合成屏显帧；`SetBenchmark` 只在值变化时推，写路径再比 `osdSeq`，没推过强制补一帧。
 
 ## 写执行
@@ -271,7 +278,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 屏显：`EnableOnScreenDisplay` 回读 `HKLM\SOFTWARE\Uniwill\OSD\Enable`；`OsdNotification` 写缓存；缺失/不可读为未知，不默认 `true`。
 - 显示色彩：按类型找真实 `Index`，替换七字段后 `UpdateDisplayMode`，不存在 `DisplayModeNotFoundException`；回读七字段不依赖回调；`displayModeRecover` 先校验索引；`displayModeManagement` 回读 `Display\DisplayColor\ModeEnable`（值名 `Temperature`）；注册表读取在 `src/NUCFix.Core/DisplayColorState.cs`，与 `OsdState`/`KeyboardLighting` 同形。
 - 性能热键：`osdType==PerformanceMode` 且序号变化时 `ReadProfiles()`；失败忽略；vendor 不退出 benchmark，Core 在首个性能键事件且 benchmark 开启时先写 `benchmarkMode=false` 再重读。
-- 屏显合成：`SetOsd` 与厂商帧共用 `osdSeq`，`origin` 为 `vendor`/`core`；基准开 `BenchmarkMode/1`，关优先 `PerformanceMode/<index>`，未知才 `BenchmarkMode/0`；只在值变化时合成。
+- 屏显合成：`SetOsd` 与厂商帧共用 `osdSeq`，`origin` 为 `vendor`/`core`；狂暴开 `BenchmarkMode/1`，关优先 `PerformanceMode/<index>`，未知才 `BenchmarkMode/0`；只在值变化时合成。
 - 记忆：`benchmarkPrevProfile`/`whisperPreProfile` 只在进程内并进快照。
 
 ## 启动恢复
@@ -376,6 +383,22 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 空闲轮询 1 秒，只用于发现开关态变化；事件本身到达即推。
 - 绑定失败只记警告、不影响启动：主管道才是启动判据。
 
+## 状态管道
+
+`\\.\pipe\NUCFix.Status.v1`，行分隔 JSON（UTF-8），单客户端、单实例；只读，答案全部来自缓存快照，不排队刷新、不写硬件。
+
+| op | 响应 |
+|---|---|
+| `ping` | `{"ok":true,"pong":true,"id":<回显>}` |
+| `status` | `{"ok":true,"snapshot":{...},"id":...}`，同主管道 `status` 的快照 |
+| 其它（含 `refresh`/`set`/`watch`） | `{"ok":false,"error":"unsupported op: <op>"}` |
+
+- 为什么需要：主管道单客户端且被 UI 的 `watch(seconds=0)` 长期占用；狂暴是瞬时 bool、风扇模式只存在于 `profiles` 缓存，托盘不能直读注册表或厂商服务。
+- 非法 JSON 回 `malformed request`，空行不回帧，快照委托异常回 `snapshot unavailable`，异常不逃出连接线程。
+- 预算：连上 5 秒不发请求释放名额；发过请求后空闲 10 秒释放；写等待 1.5 秒；accept 失败退避 500 ms；缓冲 64 KB（快照含 catalog 与曲线表）。`Stop()` 主动 Dispose 活动连接，等待上限 1 秒。
+- ACL 与主管道一致（创建者与 `LocalSystem` 全权、`BuiltinUsers` 读写）；不新增暴露面。
+- 启动日志：`core started pipe=… osdPipe=… statusPipe=… address=…`；绑定失败写 `status pipe unavailable (<name>): …`，不影响主管道、退出码与托盘拉起。
+
 ## 契约层
 
 - `src/NUCFix.Contracts` 是厂商契约的克隆，不引用 `UniwillService.exe`。
@@ -389,7 +412,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | 命令 | 用途 |
 |---|---|
 | `build.cmd` | 全仓唯一构建入口：生成 Contracts、Patcher、Core、Tray、Ui、Osd、Installer 与 CoreCli、Inspector、ReproClient；Core 输出目录另含 `NUCFix.Tray.exe` 与 `NUCFix.Contracts.dll` 副本 |
-| `NUCFix.Core.exe --selftest` | 队列合并、停机清理、快照形状、写目录、回读确认、状态存储与回放状态机 |
+| `NUCFix.Core.exe --selftest` | 队列合并、停机清理、快照形状、写目录、回读确认、状态存储与回放状态机；状态管道帧、单客户端、名字守卫与托盘命令行 |
+| `NUCFix.Tray.exe --selftest` | 图标尺寸、5 秒防抖、浅/深调色板、设备/后端文案与未知兜底、快照解析、UI 路径解析 |
 | `NUCFix.Core.exe --console` | 控制台模式 |
 | `CoreCli.exe status` / `watch` / `watchcancel` / `stall` / `busy` | 读快照、订阅、同连接取消、卡死写不占名额、第二客户端被拒 |
 | `CoreCli.exe set <item> <value> NUCFix.Core.v1` | 写入并回读确认，退出 0 表示 confirmed |
@@ -397,7 +421,8 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 - 常用写命令：`set profile Balanced`、`set profileConfig "Balanced|2|2|2|2"`、`set cpuPower "Balanced|50|70"`、`set gpuPower "Balanced|20|10"`、`set batteryMode Custom`、`set batteryChargeLimit 80`、`set keyWinLock true`、`set displayMode Standard`、`set keyboardColor "#00FF00"`、`set lightbarColorAc "100|0|0"`。
 - `build.cmd` 的每段编译与副本写入失败都会非零退出。
-- `p2.ps1` 覆盖启动拒绝（退出码 3/4/5）、单客户端、`watch`/`cancel`/`stall`、服务拉起与重连、刷新手势、写路径与停机预算、SCM 服务模式、事件日志与收尾还原；最近一次 PASS 42 项见 `docs/gate-runs.md`。
+- `p2.ps1` 覆盖启动拒绝（退出码 3/4/5）、单客户端、`watch`/`cancel`/`stall`、服务拉起与重连、刷新手势、写路径与停机预算、SCM 服务模式、状态管道（status/ping、拒绝 refresh 与 set、单客户端、名字被占不阻断启动）、事件日志与收尾还原；最近一次 PASS 51 项见 `docs/gate-runs.md`。
+- `p4.ps1` 覆盖安装后的状态管道、托盘进程（安装目录映像、非 session 0、单实例）、托盘自检与停机/重启后的 Job 生命周期；面板外观与交互由人工目视确认。
 
 ## 边界
 
@@ -405,4 +430,6 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 期望状态：版本 4 状态文件（加载接受 1/2/3/4）；连接稳定 30 秒后按固定顺序回放；电池、狂暴、`vendorConsole`、`displayModeRecover`、`lightbarEnabled`、`lightbarReset*` 不进入回放；旧控制台运行时暂停。
 - 安装器：安装前检测旧控制台，处理 NSS 两条启动链；服务注册与卸载见 `docs/installer.md`。
 - 服务：`NUCFixCore` 由安装器注册为 `LocalSystem`、自动启动、ImagePath 带引号；测试脚本可用 `sc.exe` 建临时实例。
-- 已知缺口：管道 ACL 仍允许 `BuiltinUsers`；Core 未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
+- 状态管道：只读、本机、单客户端，与主管道同 ACL；托盘只拿缓存快照，显示时可能落后设备最多一个刷新周期。
+- 托盘：不在 session 0；只操作白名单进程与自身；左键只在同会话找 `NUCFix.Ui`，拉起走 `explorer.exe`；面板颜色随托盘启动时的任务栏深浅，不运行时跟随系统主题切换。
+- 已知缺口：管道 ACL 仍允许 `BuiltinUsers`；Core 未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新；UI 无单实例锁。
