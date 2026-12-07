@@ -14,6 +14,18 @@
 - 消息只来自真实管道与快照；历史最多 100 条；首个快照的 `lastWrite` 只作基线。
 - OSD 是功能条件自启：`keyOsd=true` 时写 `HKCU\...\Run\NUCFixOsd` 并拉起，`false` 时删值并结束进程。
 - 默认值文件只含性能与电池 10 项；键锁、显示、键盘灯/光条不在默认值范围。
+- 配色只在 `src/NUCFix.Ui/Theme.cs` 一处定义；深色模式靠就地改共享刷子的 `Color` 生效，不得把色值散落到页面。按钮状态色不得放进任何 `Setter`——裸值在模板 Seal 时冻结、DynamicResource 在触发器激活时冻结，都会让下一次切换抛异常；状态层只用 Opacity 触发器，颜色经绑定读按钮上的本地 attached 值。
+
+## 配色与主题
+
+- 调色板是 `Theme` 的 18 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题。
+- 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；因为 240 余处引用持有的是同一实例，页面、按钮模板状态、曲线图都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
+- 深色锚品牌认可的 `#202B38` 级（`LOGO/kit/guidelines.md`），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
+- **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色下页头仍是深色带，白色标识继续成立；不得让页头随正文反色变成亮带。
+- **物理色不随主题变**：键盘 7 色调色板、光条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
+- **切换入口**：页头右上角、状态提示「服务已连接」左侧的条按钮，文案显示目标模式（浅色时「深色模式」、深色时「浅色模式」），`AutomationId=ThemeToggle`；超时态在其左再出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
+- **持久化**：`HKCU\Software\NUCFix\UiDarkMode`（DWord，1=深色，缺失=浅色）。启动时 `MainWindow` 构造最先应用；切换时写回。这是纯 UI 偏好，不进 Core、不进 `desired.json`、不进默认值文件。
+- **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套扁平模板或本地配色，覆盖滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
 
 ## 导航
 
@@ -22,13 +34,14 @@
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、风扇曲线编辑 |
 | 灯效 | `lighting` | 键盘灯 6 行、光条 8 行 |
-| 快捷开关 | `shortcuts` | 8 行：3 个 Core 写项 + 5 个 UI 本地项 |
+| 快捷开关 | `shortcuts` | 左右两半：左 5 行（3 个 Core 写项 + 数字键盘 + 全屏吐司），右 3 行全局快捷键控件 |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
-- 一级格显示标题、态徽标、一行范围摘要与进入/查看；占位页只显示原因，不出现控件、不发写请求。
-- 窗口标题「NUC控制台」；页头副标题按页切换：一级「控制台总览」、监控「监控面板」、设置/占位「控制台 · 分组名」、三级「控制台 · 性能档位高级设置」或「控制台 · 功耗墙」。
+- 一级格显示标题、态徽标、一行范围摘要与进入/查看；占位页只显示原因，不出现控件、不发写请求。`pending` 不再附加「该分组在能力目录中尚未标记为已接管」一句；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
+- 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
+- 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
 
 ## 性能与电池
@@ -111,18 +124,19 @@
 
 | 行 | 选项 | 规则 |
 |---|---|---|
-| 光条总开关 | 开/关 | `lightbarEnabled`；关：保存两侧颜色/效果/呼吸并全清；开：恢复保存值，无记忆用默认；两侧定时不动 |
 | AC/DC 开关 | 开/关 | 派生控件：live 颜色非全 0 即开；关闭暂存颜色 `0|0|0` + 该侧效果 `Monocolor`，呼吸不动 |
 | AC/DC 颜色 | R/G/B 三个 0–100 滑条 + 数值 + 色块；单色/彩虹分段按钮；恢复默认按钮 | 颜色 `lightbarColorAc/Dc`；效果 `lightbarEffectAc/Dc`；恢复默认 `lightbarResetAc/Dc` |
 | 全局呼吸 | 开/关 | `lightbarBreathing` |
 | AC/DC 空闲熄灭 | 与键盘相同的六档 | `lightbarIdleTimerAc/Dc` |
 
 - 分侧开：暂存 Core 记忆的上次非零颜色与上次效果（`lightbarLastColorAc/Dc`、`lightbarLastEffectAc/Dc`），无记忆用白色 `100|100|100` + `Monocolor`；开关行与颜色行共享同侧暂存，同侧颜色只发一条写。
-- 记忆随状态文件 `memory` 段跨 Core 重启保留；整体开关的 master 记忆不显示在页面上。
+- 记忆随状态文件 `memory` 段跨 Core 重启保留。光条无独立总开关：厂商只有 AC/DC 两套配置，「任一侧开启」仅作 dump 派生字段 `lightbarSwitchEnabled`，不渲染控件。
 - 色块按 `档位×255/100` 显示换算；厂商 hex 往返有损，本页直接暴露档位。
 - 颜色行显示 `R100 G0 B0 · Monocolor` 与生效侧；当前为 Rainbow 时提示「彩虹效果下颜色值保留，切回单色后生效」，颜色或效果写入互不覆盖。
-- 点「恢复默认」只暂存该侧 reset 并清掉该侧其它暂存，同时清掉总开关暂存；AC 默认 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 默认 Monocolor `0|0|0`、DC 定时 30、呼吸不动。
-- 光条行可用性由目录项 `lightbarSingleColor` 单独判定；不支持时 8 行光条全部锁灰并标注「本机不支持光条控制」，键盘 6 行不受影响。
+- 点「恢复默认」只暂存该侧 reset 并清掉该侧其它暂存；AC 默认 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 默认 Monocolor `0|0|0`、DC 定时 30、呼吸不动。
+- 光条行可用性由目录项 `lightbarSingleColor` 单独判定；不支持时 7 行光条全部锁灰并标注「本机不支持光条控制」，键盘 6 行不受影响。
+- 生效侧后缀「· 生效中」用绿色（与页头「服务已连接」同色），其余当前值文字保持次要色；键盘灯关闭时提示「键盘灯已关闭」。
+- 布局：键盘亮度滑条固定 360、百分比数值紧随滑条；光条 RGB 滑条与单色/彩虹/恢复默认按钮间距 12；电源行只写「当前电源：外接电源/电池」。
 - 应用顺序：总开关开（如需要）→ AC/DC 恢复默认 → AC 颜色 → DC 颜色 → AC 效果 → DC 效果 → 呼吸 → AC 空闲 → DC 空闲 → 总开关关（最后，确保关闭赢）。
 - AutomationId：`Setting.lightbarEnabled.true|false`、`Setting.lightbarEnabledAc.true|false`、`Setting.lightbarEnabledDc.true|false`、`Setting.lightbarEffectAc.Monocolor|Rainbow`、`Setting.lightbarEffectDc.Monocolor|Rainbow`、`Setting.lightbarResetAc`、`Setting.lightbarResetDc`、`Setting.lightbarBreathing.true|false`、`Setting.lightbarIdleTimerAc.<秒>`、`Setting.lightbarIdleTimerDc.<秒>`。
 - 颜色 AutomationId：`Setting.lightbarColorAc.R|G|B`（及 `.R.Value`/`.G.Value`/`.B.Value`/`.Preview`，DC 同形）；分区标题 `Lighting.Section.键盘灯`/`Lighting.Section.光条`。
@@ -236,12 +250,12 @@ batteryChargeLimit=80
 ## 连接与写入
 
 - 单连接订阅 `watch`（`seconds=0`），后台线程读快照；`refresh` 走同一连接写锁，只请求 Core 重读。
-- `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连；关闭窗口释放唯一客户端名额。
+- `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连，**连续 10 次失败即停**进入 `timeout` 态（不计 busy）；点页头「重试服务连接」重置计数并重试，成功 watching 再重置；关闭窗口释放唯一客户端名额。
 - 所有页显示期间持续消费快照；监控页不可见也更新摘要、错误面板、页脚与 dump。
 - `set` 带单调递增 `id`，客户端单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。
 - 超时清除 pending、重发 `refresh`，迟到的同 id 应答忽略；断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
-- 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」。
+- 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
 - 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、全部运行数据。
 - 运行数据区在最新通道年龄超过 10 秒时显示红色停滞横幅（`MetricsStale`）：厂商监控开关是全局的，别的客户端停掉推送后通道仍健康、页脚"上次读取"仍在推进，只有通道年龄能暴露这件事。取各通道**最小**年龄，避免只推一次的 `SystemInfo` 造成误报。
 - 启动恢复只读快照 `restore`：无需恢复/等待稳定/等待旧控制台退出/正在恢复 n/m/已完成/部分失败 n/m（带最后错误）。
@@ -262,6 +276,7 @@ batteryChargeLimit=80
 | 管道 `watching` | 已连接控制服务 |
 | `busy` | 控制服务正忙，稍后重试 |
 | `disconnected` | 控制服务断开：原因 |
+| `timeout` | 连续 10 次连接失败，停止重试 |
 | `request-error` | 刷新请求失败：原因 |
 | 刷新 `fresh` | 刷新完成（后端仍有 `lastError` 时「刷新完成，部分状态读取失败」） |
 | 刷新 `stale` | 刷新未读取设备 |
@@ -275,7 +290,7 @@ batteryChargeLimit=80
 - 项目与值复用性能配置、Whisper、充电上限、自定义上限的显示名；读回错误显示回读不一致/回读超时/写入超时等中文。
 - UI 启动后的首个 `lastWrite` 只作基线，不把启动前旧写入当新消息。
 - busy 后的自动 connecting 重试不重复记录；重复心跳与同一 `lastWrite.atUtc` 不重复入列。
-- 历史容量 100，最新在前，带时间与级别色；点击浮层外部或离开控制台关闭。
+- 历史容量 100；浮层内最旧在上、最新在末，打开与新日志到达都滚动置底；点消息条开合切换（已展开再点收起），点页面其它位置、离开控制台或主窗口失焦都关闭（浮层是置顶 HWND，失焦不关会悬浮在别的窗口上）。
 
 ## dump
 
@@ -288,8 +303,8 @@ batteryChargeLimit=80
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
 | 键盘灯 | `keyboardLedsEnabled`/`Known`、`keyboardColor`/`Known`、`keyboardColorRequested`、`keyboardBrightnessAc`/`Dc`/`Known`、`keyboardIdleTimerAc`/`Dc`/`Known`、`keyboardEffect`/`Known`、`powerPluggedIn`、`powerKnown` |
 | 键盘暂存 | `lightingRowCount`（14）、`lightingStaged`、`lightingStagedEnabled`、`lightingStagedColor`、`lightingSelectedColor`、`lightingStagedBrightnessAc`、`lightingStagedBrightnessDc`、`lightingStagedIdleTimerAc`、`lightingStagedIdleTimerDc` |
-| 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarLastEffectAc`/`Dc`、`lightbarSwitchAc`/`Dc`、`lightbarSwitchEnabled` |
-| 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarEffectAc`、`lightingStagedLightbarEffectDc`、`lightingStagedLightbarEnabled`、`lightingStagedLightbarResetAc`、`lightingStagedLightbarResetDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
+| 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarLastEffectAc`/`Dc`、`lightbarSwitchAc`/`Dc`、`lightbarSwitchEnabled`（任一侧开启的派生值，无对应控件） |
+| 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarEffectAc`、`lightingStagedLightbarEffectDc`、`lightingStagedLightbarResetAc`、`lightingStagedLightbarResetDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
 | 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`gpuValues`/`changed`/`cpuChanged`/`gpuChanged`/`locked`，`values` 为 `PL1/PL2`、`gpuValues` 为 `TGP/DB`） |
 | 风扇 | `fanRowCount`、`fanStaged`、`fanLocked`、`fanRpm`、`fanPower`、`fanCurveDefaultsKnown`、`fanCurveTableCount`、`fanCurveRowCount`、`fanCurveMode`、`fanCurveType`、`fanCurveKnown`、`fanCurveCustomized`、`fanCurveSelectedRow`、`fanCurveRowText`、`fanCurveStaged`、`fanCurveLocked`、`fanCurveNote`、`fanRows` |

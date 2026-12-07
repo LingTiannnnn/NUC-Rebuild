@@ -68,3 +68,6 @@
 | P11 | p2 | 68dd4db | RESULT: PASS | 42 | 0 | - | tools/gate/launch.ps1 -Phase P11 -Gate p2 |
 | P11 | e2e | 68dd4db | exit 1 | - | - | - | tools/gate/launch.ps1 -Phase P11 -Gate e2e |
 | P11 | e2e | 68dd4db | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P11 -Gate e2e |
+| P12 | p3 | d968a61 | RESULT: FAIL (7) | 164 | 7 | ui lighting page: requested=00FF00 selected=00FF00 expected=00FF00 rows=13; ui control page structure: page=control tiles=6 pending=0 ready=6 unsupported=0 unknown=0 catalog=23/20 lightingRows=...; lighting page did not open: page=lighting group=lighting rows=13; could not invoke the shortcuts tile; could not invoke the display tile; (+ 2 more) | tools/gate/launch.ps1 -Phase P12 -Gate p3 |
+| P12 | p3 | d968a61 | RESULT: FAIL (1) | 201 | 1 | could not scroll the display page to the recover section | tools/gate/launch.ps1 -Phase P12 -Gate p3 |
+| P12 | p3 | d968a61 | RESULT: PASS | 202 | 0 | - | tools/gate/launch.ps1 -Phase P12 -Gate p3 |
