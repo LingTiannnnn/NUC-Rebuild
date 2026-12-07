@@ -7,6 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -141,6 +142,10 @@ namespace NUCFix.Ui
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             SourceInitialized += delegate { NativeTheme.ApplyDarkCaption(this, Theme.IsDark); };
+            // Tab must not walk the controls (an accidental Tab plus Space/Enter would fire the
+            // newly focused control), and no element may paint the dotted keyboard-cue rectangle.
+            FocusVisualStyle = null;
+            KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.None);
             // The history Popup is a topmost HWND; without this it stays floating over other
             // windows when the console loses focus.
             Deactivated += delegate { _controlPage.CloseHistory(); };

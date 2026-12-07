@@ -27,6 +27,13 @@
 - **持久化**：`HKCU\Software\NUCFix\UiDarkMode`（DWord，1=深色，缺失=浅色）。启动时 `MainWindow` 构造最先应用；切换时写回。这是纯 UI 偏好，不进 Core、不进 `desired.json`、不进默认值文件。
 - **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套扁平模板或本地配色，覆盖滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
 
+## 焦点与输入
+
+- Tab/Shift+Tab 不移动焦点：`MainWindow` 与确认框都设 `KeyboardNavigation.TabNavigation=None`；方向键导航与滑块方向键不受影响，程序化 `Focus()`（如确认框默认落在取消）照旧。
+- 界面不画焦点虚线框：窗口与 `Theme.Chrome(...)` 覆盖的 `TextBox`/`Slider`/`ScrollViewer` 都置空 `FocusVisualStyle`，Slider/ScrollBar 的 Thumb 与 ScrollBar 不可聚焦；按 Alt 进入键盘提示态时，窗口与页面都不再出现虚线框。
+- 按键语义不变：Alt、Alt+F4、Alt+Space、Esc 都交给原来的处理；录键框自己处理按键，`Ctrl+Tab`、`Alt+F1` 等组合照常录入。
+- 历史 Popup 是独立 HWND：其 `ScrollViewer` 设 `Focusable=false`，Popup 内没有可聚焦元素。
+
 ## 导航
 
 | 一级格 | 进入页 | 内容 |
@@ -180,7 +187,7 @@
 
 - 前三行是 Core 写项，本组厂商项已全部接管；后五行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
-- 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
+- 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；录入框内不参与 Tab 焦点屏蔽，`Ctrl+Tab` 与带 Alt 的组合照常录入；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
 - 数字键盘开＝87 键改键区出数字；写系统 NumLock toggle，不依赖后端、不进期望状态；吐司只在物理 Fn+NumLock 时出现，从 UI 写不弹。注入按键是异步的，同一帧读不到新态，所以应用后该行先停在用户选的值上，待某次刷新读到 toggle 与请求一致，再由通用的「staged 与实测相等才清」规则交还实测值——与其他开关同一条渲染链。
 - 充电速率不在能力目录内（厂商没有实现），不渲染控件也不显示为待接管。
@@ -325,7 +332,7 @@ batteryChargeLimit=80
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/p3/launch.ps1`：提权全流程，装补丁 → Core/UI 验收 → 还原。
 - p3 共 202 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、整体开关、分侧恢复默认与记忆跨进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
-- 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向。
+- 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界
 

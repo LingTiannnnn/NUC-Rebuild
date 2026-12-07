@@ -10,6 +10,8 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -312,6 +314,7 @@ namespace NUCFix.Ui
             DefaultsTest(report, ref failures);
             MessageEventTest(report, ref failures);
             ThemeTest(report, ref failures);
+            InputQuietTest(report, ref failures);
             RetryAndStatusTest(report, ref failures);
 
             string result = failures == 0 ? "ui selftest: PASS" : "ui selftest: FAIL (" + failures + ")";
@@ -924,6 +927,44 @@ namespace NUCFix.Ui
                     else key.DeleteValue("UiDarkMode", false);
                 }
             }
+        }
+
+        private static void InputQuietTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "nuc-input-" + Guid.NewGuid().ToString("N") + ".json");
+            MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+            try
+            {
+                Check(report, ref failures,
+                    KeyboardNavigation.GetTabNavigation(window) == KeyboardNavigationMode.None,
+                    "input: the window disables Tab navigation");
+                Check(report, ref failures, window.FocusVisualStyle == null,
+                    "input: the window draws no focus visual");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+
+            TextBox box = new TextBox();
+            Theme.Chrome(box);
+            Check(report, ref failures, box.FocusVisualStyle == null,
+                "input: text boxes draw no focus visual");
+
+            Slider slider = new Slider();
+            Theme.Chrome(slider);
+            slider.Measure(new Size(240, 40));
+            Track track = slider.Template == null ? null : slider.Template.FindName("PART_Track", slider) as Track;
+            Check(report, ref failures, track != null && track.Thumb != null && !track.Thumb.Focusable,
+                "input: the slider thumb never takes focus");
+
+            ScrollViewer view = new ScrollViewer();
+            Theme.Chrome(view);
+            view.Content = new TextBlock();
+            view.Measure(new Size(240, 200));
+            ScrollBar bar = view.Template == null ? null : view.Template.FindName("PART_VerticalScrollBar", view) as ScrollBar;
+            Check(report, ref failures, bar != null && !bar.Focusable,
+                "input: the scroll bar never takes focus");
         }
 
         private static Dictionary<string, object> ReadDump(string path)

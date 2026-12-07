@@ -413,6 +413,7 @@ namespace NUCFix.Ui
             _historyScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             _historyScroll.MaxHeight = 240;
             Theme.Chrome(_historyScroll);
+            _historyScroll.Focusable = false;
             _historyScroll.Content = _historyPanel;
 
             _historyTitle = new TextBlock();

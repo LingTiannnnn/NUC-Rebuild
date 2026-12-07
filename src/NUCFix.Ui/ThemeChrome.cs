@@ -20,6 +20,7 @@ namespace NUCFix.Ui
             box.CaretBrush = Ink;
             box.SelectionBrush = Line;
             box.SelectionOpacity = 0.9;
+            box.FocusVisualStyle = null;
         }
 
         public static void Chrome(Slider slider)
@@ -28,6 +29,7 @@ namespace NUCFix.Ui
             slider.Background = Line;
             slider.Foreground = Ink;
             slider.Template = SliderTemplate();
+            slider.FocusVisualStyle = null;
         }
 
         public static void Chrome(ScrollViewer view)
@@ -37,6 +39,7 @@ namespace NUCFix.Ui
             view.Foreground = Muted;
             view.ClipToBounds = true;
             view.Template = ScrollViewerTemplate();
+            view.FocusVisualStyle = null;
         }
 
         private static ControlTemplate _sliderTemplate;
@@ -77,7 +80,7 @@ namespace NUCFix.Ui
             "</RepeatButton>" +
             "</Track.DecreaseRepeatButton>" +
             "<Track.Thumb>" +
-            "<Thumb Width='12' Height='18' Background='{TemplateBinding Foreground}'>" +
+            "<Thumb Width='12' Height='18' Focusable='False' Background='{TemplateBinding Foreground}'>" +
             "<Thumb.Template><ControlTemplate TargetType='{x:Type Thumb}'>" +
             "<Border Background='{TemplateBinding Background}'/>" +
             "</ControlTemplate></Thumb.Template>" +
@@ -98,14 +101,14 @@ namespace NUCFix.Ui
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
             "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type ScrollViewer}'>" +
             "<DockPanel LastChildFill='True'>" +
-            "<ScrollBar x:Name='PART_VerticalScrollBar' DockPanel.Dock='Right' Orientation='Vertical' " +
+            "<ScrollBar x:Name='PART_VerticalScrollBar' DockPanel.Dock='Right' Orientation='Vertical' Focusable='False' " +
             "Background='{TemplateBinding Background}' Foreground='{TemplateBinding Foreground}' " +
             "Value='{TemplateBinding VerticalOffset}' Maximum='{TemplateBinding ScrollableHeight}' " +
             "ViewportSize='{TemplateBinding ViewportHeight}' " +
             "Visibility='{TemplateBinding ComputedVerticalScrollBarVisibility}'>" +
             "<ScrollBar.Template>" + ScrollBarInner + "</ScrollBar.Template>" +
             "</ScrollBar>" +
-            "<ScrollBar x:Name='PART_HorizontalScrollBar' DockPanel.Dock='Bottom' Orientation='Horizontal' " +
+            "<ScrollBar x:Name='PART_HorizontalScrollBar' DockPanel.Dock='Bottom' Orientation='Horizontal' Focusable='False' " +
             "Background='{TemplateBinding Background}' Foreground='{TemplateBinding Foreground}' " +
             "Value='{TemplateBinding HorizontalOffset}' Maximum='{TemplateBinding ScrollableWidth}' " +
             "ViewportSize='{TemplateBinding ViewportWidth}' " +
@@ -135,7 +138,7 @@ namespace NUCFix.Ui
             "</RepeatButton>" +
             "</Track.DecreaseRepeatButton>" +
             "<Track.Thumb>" +
-            "<Thumb Background='{TemplateBinding Foreground}'>" +
+            "<Thumb Focusable='False' Background='{TemplateBinding Foreground}'>" +
             "<Thumb.Template><ControlTemplate TargetType='{x:Type Thumb}'>" +
             "<Border Background='{TemplateBinding Background}'/>" +
             "</ControlTemplate></Thumb.Template>" +

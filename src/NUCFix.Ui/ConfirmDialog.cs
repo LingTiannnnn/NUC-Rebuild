@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace NUCFix.Ui
 {
@@ -21,6 +22,8 @@ namespace NUCFix.Ui
             dialog.Background = Theme.Paper;
             dialog.FontFamily = Theme.UiFont;
             AutomationProperties.SetAutomationId(dialog, "ConfirmDialog");
+            dialog.FocusVisualStyle = null;
+            KeyboardNavigation.SetTabNavigation(dialog, KeyboardNavigationMode.None);
 
             Border frame = new Border();
             frame.Width = 380;
