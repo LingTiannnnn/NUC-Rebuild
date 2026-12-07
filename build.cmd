@@ -45,6 +45,20 @@ if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" "src\NUCFix.Core\bin\NUCFix.Contracts.dll" >nul
 if errorlevel 1 exit /b 1
 
+if not exist "src\NUCFix.Tray\bin" mkdir "src\NUCFix.Tray\bin"
+
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Tray\bin\NUCFix.Tray.exe" ^
+  /win32icon:"%APPICON%" ^
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+  /resource:"LOGO\FinalV1\logo-black.ico",NUCFix.Tray.logo-black ^
+  /resource:"LOGO\FinalV1\logo-white.ico",NUCFix.Tray.logo-white ^
+  src\NUCFix.Tray\*.cs
+if errorlevel 1 exit /b 1
+
+copy /y "src\NUCFix.Tray\bin\NUCFix.Tray.exe" "src\NUCFix.Core\bin\NUCFix.Tray.exe" >nul
+if errorlevel 1 exit /b 1
+
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"tools\core-cli\bin\CoreCli.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll ^
@@ -90,6 +104,8 @@ if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Core\bin\NUCFix.Core.exe" "src\NUCFix.Installer\bin\NUCFix.Core.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Core\bin\NUCFix.Contracts.dll" "src\NUCFix.Installer\bin\NUCFix.Contracts.dll" >nul
+if errorlevel 1 exit /b 1
+copy /y "src\NUCFix.Tray\bin\NUCFix.Tray.exe" "src\NUCFix.Installer\bin\NUCFix.Tray.exe" >nul
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Ui\bin\NUCFix.Ui.exe" "src\NUCFix.Installer\bin\NUCFix.Ui.exe" >nul
 if errorlevel 1 exit /b 1
