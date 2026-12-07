@@ -12,6 +12,24 @@ namespace NUCFix.Core
             ServiceName = "NUCFixCore";
             CanStop = true;
             CanShutdown = true;
+            CanHandleSessionChangeEvent = true;
+        }
+
+        protected override void OnSessionChange(SessionChangeDescription change)
+        {
+            Engine engine = _engine;
+            if (engine != null)
+            {
+                SessionChangeReason reason = change.Reason;
+                if (reason == SessionChangeReason.SessionLogon
+                    || reason == SessionChangeReason.SessionUnlock
+                    || reason == SessionChangeReason.ConsoleConnect
+                    || reason == SessionChangeReason.RemoteConnect)
+                {
+                    engine.EnsureTray(change.SessionId);
+                }
+            }
+            base.OnSessionChange(change);
         }
 
         protected override void OnStart(string[] args)

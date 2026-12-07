@@ -42,6 +42,7 @@ namespace NUCFix.Core
         private long _sysMonCount = -1;
         private DateTime _sysMonChangedUtc = DateTime.MinValue;
         private DateTime _sysMonResubscribedUtc = DateTime.MinValue;
+        private TrayLauncher _tray;
 
         internal const int SetWaitMs = 5000;
         private const int SetBodyBudgetMs = 4500;
@@ -145,6 +146,9 @@ namespace NUCFix.Core
             _worker.Name = "nucfix-core-worker";
             _worker.Start();
 
+            _tray = new TrayLauncher(_log);
+            _tray.StartFromCurrentContext();
+
             _log.Write("core started pipe=" + _pipeName + " osdPipe="
                 + (_osdPipe != null ? _osdPipeName : "unavailable") + " address=" + _address);
             return true;
@@ -153,6 +157,10 @@ namespace NUCFix.Core
         public void Stop()
         {
             _running = false;
+            TrayLauncher tray = _tray;
+            _tray = null;
+            if (tray != null) tray.Dispose();
+
             if (_osdPipe != null)
             {
                 _osdPipe.Stop();
@@ -188,6 +196,12 @@ namespace NUCFix.Core
             if (guard != null) guard.Dispose();
 
             _log.Write("core stopped");
+        }
+
+        public void EnsureTray(int sessionId)
+        {
+            TrayLauncher tray = _tray;
+            if (tray != null) tray.Ensure(sessionId);
         }
 
         public Dictionary<string, object> Status()
