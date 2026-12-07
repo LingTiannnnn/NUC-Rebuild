@@ -29,6 +29,13 @@
 | `PipeServer` | 主管道监听，单客户端准入 |
 | `OsdPipeServer` | OSD 事件只推管道，单客户端准入 |
 | `CoreService` | SCM 宿主，服务名 `NUCFixCore` |
+| `TrayLauncher` | 托盘拉起：console 直接启动，服务经 WTS 进入活动用户会话；Job 绑定生命周期 |
+| `NUCFix.Tray` | 用户会话托盘宿主：按任务栏深浅色显示黑/白图标，仅图标与悬浮提示 |
+
+- 托盘宿主不在 session 0：图标由 `TrayLauncher` 拉起 `NUCFix.Tray.exe` 到活动用户会话；console 模式直接 `Process.Start`，服务模式走 `WTSQueryUserToken` + `CreateProcessAsUser`。
+- 托盘主题在托盘进程内探测：启动时读该用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme`（缺失按浅色）；浅色任务栏用黑底白标，深色用白底黑标。不跟随运行时切换，也不跟随 DPI 变化重取尺寸。
+- 托盘生命周期由 Job 决定：Core 持有 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，托盘进程在内；Core 停止或崩溃时托盘随之结束。登录/解锁/控制台或远程会话连接时 Core 补拉；拉起失败只记 `core.log`，不影响启停与退出码。
+- 托盘只显示图标与悬浮提示 `NUC控制服务`：无菜单、无点击行为。
 
 - 工作线程独占所有 WCF 调用；硬件写命令也走该线程，因此不存在并发写。
 - WCF 回调在 IO/线程池线程上只写 `StateCache`，不直接写管道。
@@ -51,6 +58,7 @@
 | `--selftest` | 进程内自检，不接触硬件 |
 
 - 环境变量：`NUCFIX_PIPE`、`NUCFIX_OSD_PIPE`、`NUCFIX_ADDRESS`、`NUCFIX_AUTOSTART_SERVICE=0`。
+- 托盘不参与启动判据：`--selftest` 不拉起托盘；宿主缺失或拉起失败只记日志。
 - 日志：`%ProgramData%\NUCFix\logs\core.log`；每次服务或 `--console` 启动时把现有日志轮转为 `core.log.bak1`（`bak1`→`bak2`→`bak3`，只保留 3 份）；单次运行内超过 4 MB 以同样方式轮转；`--selftest` 不轮转；console 模式同时写 stdout。
 - 启动拒绝：退出码 `3` 端点非回环；`4` 管道名已有实例；`5` 管道名不可用（被占用或实例已满）。
 - 互斥体：`Global\NUCFix.Core.instance.<pipe>`；无法创建全局对象时退化为会话内互斥，由管道占用探测兜底。

@@ -18,14 +18,15 @@
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
+| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Tray.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
 | `%ProgramData%\NUCFix\installer-state.json` | 版本 1 状态：`Stage`/`MaxStage`、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
 | `%ProgramData%\NUCFix\backups\install-<UTC>` | T0 快照：`manifest.json`、files、registry、drivers |
 | `%ProgramData%\NUCFix\logs` | Core 与 installer 日志；卸载保留 |
 | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
 
-- 安装器不复制自身；输出目录同时是默认载荷目录（构建把 Core、Contracts、UI、Osd、默认值、Patcher、Mono.Cecil、`uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`）；卸载使用同一份包；`--payload` 可指向同布局目录。
+- 安装器不复制自身；输出目录同时是默认载荷目录（构建把 Core、Contracts、UI、Osd、Tray、默认值、Patcher、Mono.Cecil、`uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`）；卸载使用同一份包；`--payload` 可指向同布局目录。
 - `NUCFix.Osd.exe` 不由安装器登录自启；只有 `keyOsd` 开启时由 UI 写 `HKCU\...\Run\NUCFixOsd` 并拉起，关闭时由 UI 删值并结束进程。
+- `NUCFix.Tray.exe` 不设登录自启；由 Core 服务在活动用户会话拉起，Core 停止或崩溃时随 Job 终止；卸载时安装器先结束该进程再删安装目录。
 
 ## 服务与启动链
 
@@ -41,7 +42,7 @@ NSS 有两条自启链：
 - State 位置：`HKCU\Software\Classes\Local Settings\...\AppModel\SystemAppData\<包族名>\NucSoftwareStudioStartupTask\State`；0/1/3 禁用，2/4 启用。
 - 本机是「守卫链 + 原任务 State=1」的例外状态；其他设备通常没有守卫链、原任务为启用。
 - `detect` 只读输出两条链状态，不需要提权。
-- 安装时停止旧控制台 `NucSoftwareStudio`、旧守卫进程与新 UI/Osd/Core，只操作白名单进程和 `UniwillService`。
+- 安装时停止旧控制台 `NucSoftwareStudio`、旧守卫进程与新 UI/Osd/Core/Tray，只操作白名单进程和 `UniwillService`。
 - 卸载/回滚在 `startup` 阶段删除 `NUCFixOsd` Run 值（本项目新增，无原值可恢复），删除后仍在位则报错；p4 会预置该值与一个屏显进程并断言清零。
 
 ## 流程
