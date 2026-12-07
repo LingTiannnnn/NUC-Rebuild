@@ -20,12 +20,15 @@ namespace NUCFix.Core
         private readonly string _address;
         private readonly string _pipeName;
         private readonly string _osdPipeName;
+        private readonly string _statusPipeName;
         private readonly bool _autoStartService;
+        private readonly bool _launchTray;
 
         private volatile bool _running;
         private Thread _worker;
         private PipeServer _pipe;
         private OsdPipeServer _osdPipe;
+        private StatusPipeServer _statusPipe;
         private volatile UniwillClient _client;
         private DateTime _nextConsoleReadUtc = DateTime.MinValue;
         private long _lastProfileOsdSeq;
@@ -65,12 +68,16 @@ namespace NUCFix.Core
         }
 
         public Engine(string address, string pipeName, bool autoStartService, Logger log,
-            string statePath, string osdPipeName)
+            string statePath, string osdPipeName,
+            string statusPipeName = null, bool launchTray = true)
         {
             _address = address;
             _pipeName = pipeName;
             _osdPipeName = string.IsNullOrEmpty(osdPipeName) ? CoreConfig.OsdPipeName : osdPipeName;
+            _statusPipeName = string.IsNullOrEmpty(statusPipeName)
+                ? CoreConfig.StatusPipeName : statusPipeName;
             _autoStartService = autoStartService;
+            _launchTray = launchTray;
             _log = log;
             _store = new DesiredStateStore(
                 string.IsNullOrEmpty(statePath) ? CoreConfig.StatePath : statePath, log);
@@ -146,11 +153,36 @@ namespace NUCFix.Core
             _worker.Name = "nucfix-core-worker";
             _worker.Start();
 
-            _tray = new TrayLauncher(_log);
-            _tray.StartFromCurrentContext();
+            // The tray reads this one; the console pipe stays single-client and UI-owned.
+            if (StatusPipeServer.NameUsable(_statusPipeName, _pipeName, _osdPipeName))
+            {
+                StatusPipeServer statusPipe = new StatusPipeServer(_statusPipeName, Status, _log);
+                string statusError;
+                if (statusPipe.Start(out statusError))
+                {
+                    _statusPipe = statusPipe;
+                }
+                else
+                {
+                    _log.Write("status pipe unavailable (" + _statusPipeName + "): " + statusError);
+                }
+            }
+            else
+            {
+                _log.Write("status pipe unavailable (" + _statusPipeName
+                    + "): name collides with the main or osd pipe");
+            }
+
+            if (_launchTray)
+            {
+                _tray = new TrayLauncher(_log, _statusPipe != null ? _statusPipeName : "");
+                _tray.StartFromCurrentContext();
+            }
 
             _log.Write("core started pipe=" + _pipeName + " osdPipe="
-                + (_osdPipe != null ? _osdPipeName : "unavailable") + " address=" + _address);
+                + (_osdPipe != null ? _osdPipeName : "unavailable") + " statusPipe="
+                + (_statusPipe != null ? _statusPipeName : "unavailable")
+                + " address=" + _address);
             return true;
         }
 
@@ -161,6 +193,11 @@ namespace NUCFix.Core
             _tray = null;
             if (tray != null) tray.Dispose();
 
+            if (_statusPipe != null)
+            {
+                _statusPipe.Stop();
+                _statusPipe = null;
+            }
             if (_osdPipe != null)
             {
                 _osdPipe.Stop();

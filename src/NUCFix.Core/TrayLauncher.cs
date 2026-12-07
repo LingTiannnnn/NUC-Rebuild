@@ -30,6 +30,7 @@ namespace NUCFix.Core
 
         private readonly Logger _log;
         private readonly string _exePath;
+        private readonly string _statusPipeName;
         private readonly object _gate = new object();
         private readonly Dictionary<int, int> _pids = new Dictionary<int, int>();
         private readonly HashSet<int> _pending = new HashSet<int>();
@@ -38,9 +39,10 @@ namespace NUCFix.Core
         private bool _missingLogged;
         private bool _disposed;
 
-        public TrayLauncher(Logger log)
+        public TrayLauncher(Logger log, string statusPipeName)
         {
             _log = log;
+            _statusPipeName = statusPipeName ?? "";
             _exePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, TrayExeName);
 
             _job = NativeMethods.CreateJobObject(IntPtr.Zero, null);
@@ -114,6 +116,18 @@ namespace NUCFix.Core
             if (job != IntPtr.Zero) NativeMethods.CloseHandle(job);
         }
 
+        // One source for both launch paths: console and service must hand the tray the same
+        // pipe name, or the panel would silently show unknown values in service mode.
+        internal static string BuildArguments(string statusPipeName)
+        {
+            return "--status-pipe \"" + (statusPipeName ?? "") + "\"";
+        }
+
+        internal static string BuildCommandLine(string exePath, string statusPipeName)
+        {
+            return "\"" + exePath + "\" " + BuildArguments(statusPipeName);
+        }
+
         private void DirectLaunch(int sessionId)
         {
             if (!File.Exists(_exePath))
@@ -126,6 +140,7 @@ namespace NUCFix.Core
             {
                 ProcessStartInfo info = new ProcessStartInfo(_exePath);
                 info.UseShellExecute = false;
+                info.Arguments = BuildArguments(_statusPipeName);
                 info.WorkingDirectory = Path.GetDirectoryName(_exePath);
                 info.CreateNoWindow = true;
                 using (Process process = Process.Start(info))
@@ -137,7 +152,8 @@ namespace NUCFix.Core
                     }
                     AssignToJob(process.Id);
                     lock (_gate) _pids[sessionId] = process.Id;
-                    _log.Write("tray: started pid=" + process.Id + " session=" + sessionId);
+                    _log.Write("tray: started pid=" + process.Id + " session=" + sessionId
+                        + " args=" + info.Arguments);
                 }
             }
             catch (Exception ex)
@@ -240,7 +256,8 @@ namespace NUCFix.Core
                 startup.lpDesktop = "winsta0\\default";
 
                 PROCESS_INFORMATION process;
-                string command = "\"" + _exePath + "\"";
+                string command = BuildCommandLine(_exePath, _statusPipeName);
+                _log.Write("tray: command=" + command);
                 if (!NativeMethods.CreateProcessAsUser(primary, null, command, IntPtr.Zero,
                         IntPtr.Zero, false, CreateUnicodeEnvironment, environment,
                         Path.GetDirectoryName(_exePath), ref startup, out process))

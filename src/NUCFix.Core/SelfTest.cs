@@ -51,6 +51,10 @@ namespace NUCFix.Core
             LightbarStateCache();
             OsdEventCache();
             OsdPushPipe();
+            StatusFrameResponds();
+            StatusPipeNameGuard();
+            StatusPushPipe();
+            TrayCommandLine();
             SessionWatchdog();
             LogRotation();
             ConsoleComponentKnowledge();
@@ -2151,7 +2155,7 @@ namespace NUCFix.Core
         }
 
         // PipeStream refuses ReadTimeout, so the bound comes from the overlapped read instead.
-        private static Dictionary<string, object> ReadOsdFrame(NamedPipeClientStream stream)
+        private static Dictionary<string, object> ReadPipeFrame(NamedPipeClientStream stream)
         {
             MemoryStream buffer = new MemoryStream();
             byte[] one = new byte[1];
@@ -2184,7 +2188,7 @@ namespace NUCFix.Core
             {
                 client.Connect(3000);
 
-                Dictionary<string, object> first = ReadOsdFrame(client);
+                Dictionary<string, object> first = ReadPipeFrame(client);
                 Check(first != null && (string)first["event"] == "osd"
                     && Convert.ToInt64(first["seq"], CultureInfo.InvariantCulture) == 0
                     && !(bool)first["enabled"] && !(bool)first["known"],
@@ -2193,7 +2197,7 @@ namespace NUCFix.Core
                 // known can settle while enabled stays false; without that frame the renderer
                 // would sit on "unknown" forever.
                 cache.SetOsdEnabled(false);
-                Dictionary<string, object> settled = ReadOsdFrame(client);
+                Dictionary<string, object> settled = ReadPipeFrame(client);
                 Check(settled != null && (bool)settled["known"] && !(bool)settled["enabled"]
                     && Convert.ToInt64(settled["seq"], CultureInfo.InvariantCulture) == 0,
                     "osd pipe: a known flip is pushed even when enabled stays false");
@@ -2211,7 +2215,7 @@ namespace NUCFix.Core
                 Check(refused, "osd pipe: admits one renderer at a time");
 
                 cache.SetOsdEvent(OsdType.WindowsKeyLock, 1);
-                Dictionary<string, object> code = ReadOsdFrame(client);
+                Dictionary<string, object> code = ReadPipeFrame(client);
                 Check(code != null
                     && Convert.ToInt64(code["seq"], CultureInfo.InvariantCulture) == 1
                     && (string)code["type"] == "WindowsKeyLock"
@@ -2219,7 +2223,7 @@ namespace NUCFix.Core
                     "osd pipe: a code is pushed without waiting for a watch cycle");
 
                 cache.SetOsdEnabled(true);
-                Dictionary<string, object> enabled = ReadOsdFrame(client);
+                Dictionary<string, object> enabled = ReadPipeFrame(client);
                 Check(enabled != null && (bool)enabled["enabled"]
                     && Convert.ToInt64(enabled["seq"], CultureInfo.InvariantCulture) == 1,
                     "osd pipe: an enable change is pushed with the sequence unchanged");
@@ -2243,6 +2247,142 @@ namespace NUCFix.Core
                 }
             }
             Check(rebound, "osd pipe: stop releases the name");
+        }
+
+        private static void StatusFrameResponds()
+        {
+            Func<Dictionary<string, object>> snapshot = delegate
+            {
+                return new Dictionary<string, object> { { "profile", "Balanced" } };
+            };
+
+            Check(StatusPipeServer.Respond("", snapshot) == null,
+                "status frames: an empty line gets no reply");
+            Check(StatusPipeServer.Respond("{oops", snapshot).Contains("malformed request"),
+                "status frames: broken json is reported");
+            Check(StatusPipeServer.Respond("{\"op\":\"ping\",\"id\":7}", snapshot).Contains("\"pong\":true")
+                && StatusPipeServer.Respond("{\"op\":\"ping\",\"id\":7}", snapshot).Contains("\"id\":7"),
+                "status frames: ping echoes the id");
+            Check(StatusPipeServer.Respond("{\"op\":\"status\",\"id\":8}", snapshot).Contains("\"profile\":\"Balanced\"")
+                && StatusPipeServer.Respond("{\"op\":\"status\",\"id\":8}", snapshot).Contains("\"ok\":true"),
+                "status frames: status carries the snapshot");
+            Check(StatusPipeServer.Respond("{\"op\":\"refresh\"}", snapshot).Contains("unsupported op: refresh")
+                && StatusPipeServer.Respond("{\"op\":\"set\"}", snapshot).Contains("unsupported op: set"),
+                "status frames: every mutating op is refused");
+            Check(StatusPipeServer.Respond("{\"op\":\"status\"}", delegate
+                {
+                    throw new InvalidOperationException("boom");
+                }).Contains("snapshot unavailable"),
+                "status frames: a throwing snapshot is contained");
+            Check(StatusPipeServer.Respond("{\"id\":1}", snapshot).Contains("malformed request"),
+                "status frames: a missing op is rejected");
+        }
+
+        private static void StatusPipeNameGuard()
+        {
+            Check(!StatusPipeServer.NameUsable("", "main", "osd"), "status name: an empty name is refused");
+            Check(!StatusPipeServer.NameUsable("main", "main", "osd"),
+                "status name: the main pipe name is refused");
+            Check(!StatusPipeServer.NameUsable("osd", "main", "osd"),
+                "status name: the osd pipe name is refused");
+            Check(StatusPipeServer.NameUsable("status", "main", "osd"),
+                "status name: a distinct name is accepted");
+        }
+
+        private static void StatusPushPipe()
+        {
+            string name = "NUCFix.SelfTest.Status." + Process.GetCurrentProcess().Id;
+            Logger log = new Logger(false);
+            StatusPipeServer server = new StatusPipeServer(name, delegate
+            {
+                return new Dictionary<string, object>
+                {
+                    { "profile", "Balanced" },
+                    { "benchmarkMode", true }
+                };
+            }, log);
+
+            string error;
+            Check(server.Start(out error), "status pipe: listens on its own name");
+
+            using (NamedPipeClientStream client = new NamedPipeClientStream(".", name, PipeDirection.InOut))
+            {
+                client.Connect(3000);
+
+                WritePipeLine(client, "{\"op\":\"ping\",\"id\":1}");
+                Dictionary<string, object> pong = ReadPipeFrame(client);
+                Check(pong != null && (bool)pong["pong"] && Convert.ToInt32(pong["id"]) == 1,
+                    "status pipe: ping echoes the request id");
+
+                WritePipeLine(client, "{\"op\":\"status\",\"id\":2}");
+                Dictionary<string, object> status = ReadPipeFrame(client);
+                Dictionary<string, object> snap = status == null
+                    ? null : status["snapshot"] as Dictionary<string, object>;
+                Check(status != null && (bool)status["ok"] && snap != null
+                    && (string)snap["profile"] == "Balanced" && (bool)snap["benchmarkMode"],
+                    "status pipe: status returns the snapshot");
+
+                WritePipeLine(client, "{\"op\":\"set\",\"item\":\"profile\",\"value\":\"Balanced\"}");
+                Dictionary<string, object> refused = ReadPipeFrame(client);
+                Check(refused != null && !(bool)refused["ok"]
+                    && ((string)refused["error"]).StartsWith("unsupported op: set", StringComparison.Ordinal),
+                    "status pipe: writes are not part of the contract");
+
+                bool busy = false;
+                try
+                {
+                    using (NamedPipeClientStream extra = new NamedPipeClientStream(".", name, PipeDirection.InOut))
+                    {
+                        extra.Connect(400);
+                    }
+                }
+                catch (TimeoutException) { busy = true; }
+                catch (IOException) { busy = true; }
+                Check(busy, "status pipe: admits one client at a time");
+            }
+
+            server.Stop();
+
+            bool rebound = false;
+            for (int attempt = 0; attempt < 10 && !rebound; attempt++)
+            {
+                StatusPipeServer again = new StatusPipeServer(name, delegate
+                {
+                    return new Dictionary<string, object> { { "profile", "Balanced" } };
+                }, log);
+                string againError;
+                if (again.Start(out againError))
+                {
+                    rebound = true;
+                    again.Stop();
+                }
+                else
+                {
+                    Thread.Sleep(200);
+                }
+            }
+            Check(rebound, "status pipe: stop releases the name");
+        }
+
+        private static void TrayCommandLine()
+        {
+            string args = TrayLauncher.BuildArguments("NUCFix.Status.v1");
+            Check(args == "--status-pipe \"NUCFix.Status.v1\"",
+                "tray args: the status pipe name is quoted");
+            Check(TrayLauncher.BuildArguments("").Contains("--status-pipe \"\""),
+                "tray args: an unavailable status pipe travels as an empty value");
+            string line = TrayLauncher.BuildCommandLine(
+                @"C:\Program Files\NUCFix\NUCFix.Tray.exe", "NUCFix.Status.v1");
+            Check(line.StartsWith("\"C:\\Program Files\\NUCFix\\NUCFix.Tray.exe\" ", StringComparison.Ordinal)
+                && line.Contains("--status-pipe \"NUCFix.Status.v1\""),
+                "tray command line: the exe path stays one quoted token");
+        }
+
+        private static void WritePipeLine(Stream stream, string line)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush();
         }
 
         private static void SessionWatchdog()
@@ -2310,7 +2450,7 @@ namespace NUCFix.Core
             string directory = NewTempDirectory("guard");
             Logger log = new Logger(false);
             Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
-                Path.Combine(directory, "desired.json"), pipe + ".Osd");
+                Path.Combine(directory, "desired.json"), pipe + ".Osd", pipe + ".Status", false);
 
             int code;
             Check(engine.Start(out code), "worker guard: engine starts on a private pipe");
@@ -2340,15 +2480,18 @@ namespace NUCFix.Core
         {
             string pipe = "NUCFix.SelfTest." + Process.GetCurrentProcess().Id;
             string osdPipe = pipe + ".Osd";
+            string statusPipe = pipe + ".Status";
             string directory = NewTempDirectory("engine");
             string statePath = Path.Combine(directory, "desired.json");
             Logger log = new Logger(false);
-            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath, osdPipe);
+            Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
+                statePath, osdPipe, statusPipe, false);
 
             int code;
             Check(engine.Start(out code), "engine: starts on a private pipe");
 
-            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log, statePath, osdPipe);
+            Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
+                statePath, osdPipe, statusPipe, false);
             int secondCode;
             bool secondStarted = second.Start(out secondCode);
             Check(!secondStarted && secondCode == 4, "engine: same pipe refuses a second instance");
@@ -2400,6 +2543,31 @@ namespace NUCFix.Core
                     Check(unknown != null && Convert.ToInt32(unknown["id"]) == 13
                         && ((string)unknown["error"]).StartsWith("unknown item:", StringComparison.Ordinal),
                         "pipe: unknown item is rejected with its id");
+                }
+            }
+
+            using (NamedPipeClientStream status = new NamedPipeClientStream(".", statusPipe, PipeDirection.InOut))
+            {
+                status.Connect(3000);
+                using (StreamReader reader = new StreamReader(status, new UTF8Encoding(false)))
+                using (StreamWriter writer = new StreamWriter(status, new UTF8Encoding(false)))
+                {
+                    writer.AutoFlush = true;
+
+                    writer.WriteLine("{\"op\":\"status\",\"id\":21}");
+                    Dictionary<string, object> reply = ReadProtocolLine(reader);
+                    Dictionary<string, object> snapshotReply = reply == null
+                        ? null : reply["snapshot"] as Dictionary<string, object>;
+                    Check(reply != null && (bool)reply["ok"] && Convert.ToInt32(reply["id"]) == 21
+                        && snapshotReply != null && snapshotReply.ContainsKey("profiles"),
+                        "status pipe: serves the cached snapshot without hardware");
+
+                    writer.WriteLine("{\"op\":\"refresh\",\"id\":22}");
+                    Dictionary<string, object> refused = ReadProtocolLine(reader);
+                    Check(refused != null && !(bool)refused["ok"]
+                        && ((string)refused["error"]).StartsWith("unsupported op: refresh",
+                            StringComparison.Ordinal),
+                        "status pipe: refresh is not part of the read-only contract");
                 }
             }
 
