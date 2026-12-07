@@ -13,7 +13,7 @@ namespace NUCFix.Tray
         [STAThread]
         private static int Main(string[] args)
         {
-            if (args.Length == 1 && args[0] == "--selftest")
+            if (args.Length > 0 && args[0] == "--selftest")
                 return TraySelfTest.Run();
 
             if (Process.GetCurrentProcess().SessionId == 0)
@@ -31,8 +31,16 @@ namespace NUCFix.Tray
 
                 try
                 {
+                    // A resident icon must survive an unexpected fault instead of vanishing.
+                    AppDomain.CurrentDomain.UnhandledException += delegate { };
+
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+
                     NativeMethods.SetProcessDPIAware();
-                    using (TrayHost host = new TrayHost(TrayTheme.SystemUsesLight()))
+                    bool light = TrayTheme.SystemUsesLight();
+                    TrayOptions options = TrayOptions.Parse(args);
+                    using (TrayHost host = new TrayHost(light, options, TrayPalette.For(light)))
                     {
                         host.Show();
                         Application.Run(new ApplicationContext());

@@ -5,23 +5,23 @@ using System.IO;
 /// 该文件与 DriverStore 副本共享硬链接，所以只替换目录项名，绝不原地写字节。
 internal static class ConsoleComponent
 {
-    public const string EnabledName = "UniwillConsole.exe";
-    public const string BlockedName = "1UniwillConsole.bak";
+    public const string EnabledName = ConsoleNames.EnabledName;
+    public const string BlockedName = ConsoleNames.BlockedName;
     public const string OriginalSha256 = "8a3f98d0476e2bec9461b8f147592a9024ae7dc012b8fee7c2bea72611bb841a";
 
     public static string InstallDirectory
     {
-        get { return Path.Combine(Environment.SystemDirectory, "UniwillService"); }
+        get { return ConsoleNames.InstallDirectory; }
     }
 
     public static string EnabledPath
     {
-        get { return Path.Combine(InstallDirectory, EnabledName); }
+        get { return ConsoleNames.EnabledPath; }
     }
 
     public static string BlockedPath
     {
-        get { return Path.Combine(InstallDirectory, BlockedName); }
+        get { return ConsoleNames.BlockedPath; }
     }
 
     public static bool EnabledPresent

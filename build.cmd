@@ -51,9 +51,10 @@ if not exist "src\NUCFix.Tray\bin" mkdir "src\NUCFix.Tray\bin"
   /out:"src\NUCFix.Tray\bin\NUCFix.Tray.exe" ^
   /win32icon:"%APPICON%" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+  /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /resource:"LOGO\FinalV1\logo-black.ico",NUCFix.Tray.logo-black ^
   /resource:"LOGO\FinalV1\logo-white.ico",NUCFix.Tray.logo-white ^
-  src\NUCFix.Tray\*.cs
+  src\Shared\ConsoleNames.cs src\NUCFix.Tray\*.cs
 if errorlevel 1 exit /b 1
 
 copy /y "src\NUCFix.Tray\bin\NUCFix.Tray.exe" "src\NUCFix.Core\bin\NUCFix.Tray.exe" >nul
