@@ -589,7 +589,7 @@ function Test-Installed {
         $ok = $false
     }
 
-    $files = @('NUCFix.Core.exe', 'NUCFix.Contracts.dll', 'NUCFix.Ui.exe', 'console-defaults.json', 'NUCFix.Patcher.exe', 'Mono.Cecil.dll', 'uniwillservice-1.0.3.11.json')
+    $files = @('NUCFix.Core.exe', 'NUCFix.Contracts.dll', 'NUCFix.Ui.exe', 'NUCFix.Tray.exe', 'console-defaults.json', 'NUCFix.Patcher.exe', 'Mono.Cecil.dll', 'uniwillservice-1.0.3.11.json')
     $missing = @()
     foreach ($file in $files) {
         if (-not (Test-Path (Join-Path $installDir $file))) { $missing += $file }

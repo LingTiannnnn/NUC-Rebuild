@@ -366,7 +366,7 @@ namespace NUCFix.Installer
             string[] files =
             {
                 "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe", "NUCFix.Osd.exe",
-                "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll",
+                "NUCFix.Tray.exe", "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll",
                 "uniwillservice-1.0.3.11.json"
             };
             bool all = true;

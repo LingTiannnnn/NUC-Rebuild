@@ -36,7 +36,7 @@ namespace NUCFix.Installer
         private static readonly string[] PayloadFiles =
         {
             "NUCFix.Core.exe", "NUCFix.Contracts.dll", "NUCFix.Ui.exe", "NUCFix.Osd.exe",
-            "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll"
+            "NUCFix.Tray.exe", "console-defaults.json", "NUCFix.Patcher.exe", "Mono.Cecil.dll"
         };
 
         public static int RunInstall(InstallerOptions options)
@@ -324,6 +324,7 @@ namespace NUCFix.Installer
             ProcessControl.StopByName("NUCFix.Ui", 5000);
             ProcessControl.StopByName("NUCFix.Osd", 5000);
             ProcessControl.StopByName("NUCFix.Core", 5000);
+            ProcessControl.StopByName("NUCFix.Tray", 5000);
         }
 
         private static void StopVendor()

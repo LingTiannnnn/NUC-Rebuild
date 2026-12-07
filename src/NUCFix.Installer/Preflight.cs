@@ -21,6 +21,7 @@ namespace NUCFix.Installer
             "NUCFix.Contracts.dll",
             "NUCFix.Ui.exe",
             "NUCFix.Osd.exe",
+            "NUCFix.Tray.exe",
             "console-defaults.json",
             "NUCFix.Patcher.exe",
             "Mono.Cecil.dll"
