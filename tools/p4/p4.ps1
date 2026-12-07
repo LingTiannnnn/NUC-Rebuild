@@ -320,7 +320,7 @@ function Stop-NUCFixService {
 }
 
 function Stop-NUCFixProcesses {
-    Get-Process -Name 'NUCFix.Ui', 'NUCFix.Core' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'NUCFix.Ui', 'NUCFix.Core', 'NUCFix.Tray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
 }
 
@@ -346,7 +346,7 @@ function Test-Clean([switch]$Report) {
         if ($Report) { Fail 'start menu shortcut still exists' }
         $ok = $false
     }
-    $procs = @(Get-Process -Name 'NUCFix.Ui', 'NUCFix.Core' -ErrorAction SilentlyContinue)
+    $procs = @(Get-Process -Name 'NUCFix.Ui', 'NUCFix.Core', 'NUCFix.Tray' -ErrorAction SilentlyContinue)
     if ($procs.Count -gt 0) {
         if ($Report) { Fail 'NUCFix process still running' }
         $ok = $false
@@ -530,6 +530,56 @@ function Test-Ui([string]$executable, [string]$workingDir) {
     return $result
 }
 
+function Test-Tray([string]$executable, [string]$statusPipe) {
+    $ok = $true
+
+    $statusText = ''
+    $statusDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $statusDeadline) {
+        $statusText = (@(& $coreCli status $statusPipe) -join "`n")
+        if ($statusText -match '"ok":true' -and $statusText -match '"profile"') { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($statusText -match '"ok":true' -and $statusText -match '"profile"') {
+        Pass 'installed core serves the status pipe'
+    } else {
+        Fail ('installed core status pipe: ' + $statusText)
+        $ok = $false
+    }
+
+    $trayProcess = $null
+    for ($i = 0; $i -lt 40; $i++) {
+        foreach ($candidate in @(Get-Process -Name 'NUCFix.Tray' -ErrorAction SilentlyContinue)) {
+            try {
+                if ($candidate.SessionId -ne 0) { $trayProcess = $candidate; break }
+            } catch {
+            }
+        }
+        if ($trayProcess -ne $null) { break }
+        Start-Sleep -Milliseconds 500
+    }
+
+    if ($trayProcess -eq $null) {
+        Write-Host 'note: no tray host in an interactive session; skipping the process assertion'
+    } else {
+        $path = $null
+        try { $path = $trayProcess.MainModule.FileName } catch { }
+        if ($path -eq $null) {
+            Write-Host 'note: tray image path is not readable; skipping the path assertion'
+        } elseif ($path.Equals($executable, [StringComparison]::OrdinalIgnoreCase)) {
+            Pass ('tray host runs in session ' + $trayProcess.SessionId)
+        } else {
+            Fail ('tray host image path: ' + [string]$path)
+            $ok = $false
+        }
+        $count = @(Get-Process -Name 'NUCFix.Tray' -ErrorAction SilentlyContinue |
+            Where-Object { $_.SessionId -ne 0 }).Count
+        if ($count -eq 1) { Pass 'exactly one tray host per session' }
+        else { Fail ('tray host count: ' + $count); $ok = $false }
+    }
+    return $ok
+}
+
 function Test-Installed {
     $ok = $true
 
@@ -644,6 +694,8 @@ function Test-Installed {
         $ok = $false
     }
 
+    if (-not (Test-Tray (Join-Path $installDir 'NUCFix.Tray.exe') 'NUCFix.Status.v1')) { $ok = $false }
+
     return $ok
 }
 
@@ -665,6 +717,20 @@ try {
     Step 'installer selftest'
     & $installer selftest | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -eq 0) { Pass 'installer selftest passed' } else { throw ('installer selftest failed: ' + $LASTEXITCODE) }
+
+    Step 'tray selftest'
+    $trayExe = Join-Path $root 'src\NUCFix.Tray\bin\NUCFix.Tray.exe'
+    $traySelftestText = Join-Path $env:TEMP 'nucfix-tray-selftest.txt'
+    if (Test-Path $traySelftestText) { Remove-Item $traySelftestText -Force }
+    $traySelftest = Start-Process -FilePath $trayExe -ArgumentList '--selftest' -Wait -PassThru
+    if ($traySelftest.ExitCode -eq 0) {
+        Pass 'tray selftest passed'
+    } else {
+        if (Test-Path $traySelftestText) {
+            Get-Content $traySelftestText | Where-Object { $_ -match '^fail' } | ForEach-Object { Write-Host $_ }
+        }
+        Fail ('tray selftest failed: ' + $traySelftest.ExitCode)
+    }
 
     Step 'detect NSS startup chains'
     $detectText = @(& $installer detect 2>&1)

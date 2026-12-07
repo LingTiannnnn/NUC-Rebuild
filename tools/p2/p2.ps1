@@ -10,6 +10,7 @@ $manifest = Join-Path $root 'baseline\manifest.json'
 $spec = Join-Path $root 'patches\uniwillservice-1.0.3.11.json'
 $live = 'C:\Windows\System32\UniwillService\UniwillService.exe'
 $pipe = 'NUCFix.Core.v1'
+$statusPipe = 'NUCFix.Status.p2'
 $coreLog = Join-Path $staging 'p2-core.log'
 $failures = @()
 $consoleCore = $null
@@ -20,6 +21,9 @@ $patched = $false
 $startTime = $null
 $squatJob = $null
 $silentJob = $null
+$statusHolder = $null
+$statusSquatJob = $null
+$statusTakenCore = $null
 
 Start-Transcript -Path $log -Force | Out-Null
 
@@ -104,7 +108,7 @@ try {
     Pass ("patched binary installed, service pid=" + (Get-Process -Name 'UniwillService').Id)
 
     Step 'start console core'
-    $consoleCore = Start-Process -FilePath $core -ArgumentList '--console' -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
+    $consoleCore = Start-Process -FilePath $core -ArgumentList ('--console --status-pipe ' + $statusPipe) -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
     $snap = Wait-Connected $null 30
     if ($snap -eq $null) { throw 'core did not connect to UniwillService' }
     Pass ("core connected pid=" + $snap.servicePid + " profile=" + $snap.profile + " metrics=" + (($snap.metrics.PSObject.Properties | Measure-Object).Count))
@@ -190,6 +194,95 @@ try {
     }
     if ($aliveAfterKill -ne $null -and $aliveAfterKill.connected) { Pass 'core survived a killed watch client' }
     else { Fail 'core did not answer after a killed watch client' }
+
+    Step 'status pipe: read-only side channel'
+    $statusOut = (& $cli status $statusPipe) -join "`n"
+    if ($statusOut -match '"ok":true' -and $statusOut -match '"profile"') { Pass 'status pipe serves the cached snapshot' }
+    else { Fail ('status pipe status: ' + $statusOut) }
+
+    $statusPing = (& $cli ping $statusPipe) -join "`n"
+    if ($statusPing -match '"pong":true') { Pass 'status pipe answers ping' }
+    else { Fail ('status pipe ping: ' + $statusPing) }
+
+    $statusRefresh = (& $cli refresh $statusPipe) -join "`n"
+    $statusRefreshCode = $LASTEXITCODE
+    if ($statusRefreshCode -ne 0 -and $statusRefresh -match 'unsupported op: refresh') { Pass 'status pipe refuses refresh' }
+    else { Fail ('status pipe refresh: ' + $statusRefresh) }
+
+    $statusSet = (& $cli set profile Balanced $statusPipe) -join "`n"
+    $statusSetCode = $LASTEXITCODE
+    if ($statusSetCode -ne 0 -and $statusSet -match 'unsupported op: set') { Pass 'status pipe refuses writes' }
+    else { Fail ('status pipe set: ' + $statusSet) }
+
+    $mainAfterStatus = (& $cli status $pipe) -join "`n"
+    if ($mainAfterStatus -match '"ok":true') { Pass 'main pipe unaffected by the status channel' }
+    else { Fail 'main pipe stopped answering after status probes' }
+
+    $statusLogText = ''
+    for ($i = 0; $i -lt 10; $i++) {
+        if (Test-Path $coreLog) {
+            $statusLogText = Get-Content $coreLog -Raw
+            if ($statusLogText -match ('statusPipe=' + [regex]::Escape($statusPipe))) { break }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    if ($statusLogText -match ('statusPipe=' + [regex]::Escape($statusPipe))) { Pass 'core log names the status pipe' }
+    else { Fail 'core log did not name the status pipe' }
+
+    $statusReady = Join-Path $staging 'p2-status-holder.ready'
+    if (Test-Path $statusReady) { Remove-Item $statusReady -Force }
+    $statusHolder = Start-Job -ScriptBlock {
+        param($n, $ready)
+        $client = New-Object System.IO.Pipes.NamedPipeClientStream('.', $n, 'InOut')
+        $client.Connect(5000)
+        $line = "{`"op`":`"ping`",`"id`":1}`n"
+        $bytes = [Text.Encoding]::UTF8.GetBytes($line)
+        $client.Write($bytes, 0, $bytes.Length)
+        Set-Content -Path $ready -Value 'ready' -Force
+        Start-Sleep -Seconds 8
+        $client.Dispose()
+    } -ArgumentList $statusPipe, $statusReady
+    $statusHeld = $false
+    for ($i = 0; $i -lt 20; $i++) {
+        if (Test-Path $statusReady) { $statusHeld = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $statusHeld) {
+        Fail 'status holder did not connect within 10s'
+    }
+    else {
+        $secondStatus = (& $cli status $statusPipe) -join "`n"
+        if ($LASTEXITCODE -ne 0) { Pass 'status pipe admits one client at a time' }
+        else { Fail ('second status client was served: ' + $secondStatus) }
+    }
+    Stop-Job $statusHolder -ErrorAction SilentlyContinue
+    Remove-Job $statusHolder -Force -ErrorAction SilentlyContinue
+    if (Test-Path $statusReady) { try { Remove-Item $statusReady -Force } catch { } }
+
+    Step 'status pipe name taken is not fatal'
+    $statusSquat = $statusPipe + '.squat'
+    $statusSquatJob = Start-Job -ScriptBlock {
+        param($n)
+        $p = New-Object System.IO.Pipes.NamedPipeServerStream($n, 'InOut', 1, 'Byte', 'None')
+        Start-Sleep -Seconds 20
+        $p.Dispose()
+    } -ArgumentList $statusSquat
+    Start-Sleep -Seconds 1
+    $statusTakenOut = Join-Path $staging 'p2-status-taken.out'
+    if (Test-Path $statusTakenOut) { Remove-Item $statusTakenOut -Force }
+    $statusTakenCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $statusSquat + '.main --status-pipe ' + $statusSquat + ' --address ws://127.0.0.1:59999 --no-service-start --exit-after-ms 5000') -RedirectStandardOutput $statusTakenOut -WindowStyle Hidden -PassThru
+    Start-Sleep -Seconds 2
+    $statusMain = (& $cli status ($statusSquat + '.main')) -join "`n"
+    if ($statusMain -match '"ok":true') { Pass 'core still starts when only the status pipe name is taken' }
+    else { Fail ('core without a status pipe did not answer: ' + $statusMain) }
+    $statusTakenText = ''
+    if (Test-Path $statusTakenOut) { $statusTakenText = Get-Content $statusTakenOut -Raw }
+    if ($statusTakenText -match 'status pipe unavailable') { Pass 'status pipe collision is only logged' }
+    else { Fail ('status pipe collision was not logged: ' + $statusTakenText) }
+    $statusTakenCore.WaitForExit(15000) | Out-Null
+    if (-not $statusTakenCore.HasExited) { Stop-Process -Id $statusTakenCore.Id -Force -ErrorAction SilentlyContinue }
+    Stop-Job $statusSquatJob -ErrorAction SilentlyContinue
+    Remove-Job $statusSquatJob -Force -ErrorAction SilentlyContinue
 
     Step 'stalled client: a wedged writer must not keep the slot'
     $stallOut = Join-Path $staging 'p2-stall.log'
@@ -548,6 +641,18 @@ finally {
         Remove-Job $silentJob -Force -ErrorAction SilentlyContinue
         $silentJob = $null
     }
+    if ($statusHolder -ne $null) {
+        Stop-Job $statusHolder -ErrorAction SilentlyContinue
+        Remove-Job $statusHolder -Force -ErrorAction SilentlyContinue
+        $statusHolder = $null
+    }
+    if ($statusSquatJob -ne $null) {
+        Stop-Job $statusSquatJob -ErrorAction SilentlyContinue
+        Remove-Job $statusSquatJob -Force -ErrorAction SilentlyContinue
+        $statusSquatJob = $null
+    }
+    Stop-ConsoleCore $statusTakenCore
+    $statusTakenCore = $null
     if ($serviceInstalled) {
         & sc.exe stop NUCFixCore | Out-Null
         Start-Sleep -Seconds 1
