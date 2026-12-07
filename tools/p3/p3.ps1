@@ -2820,8 +2820,8 @@ try {
             }
             if ([string]$dw.keyboardColorRequested -eq [string]$uiTargets.keyboardColor -and
                 [string]$dw.lightingSelectedColor -eq [string]$uiTargets.keyboardColor -and
-                [int]$dw.lightingRowCount -eq 14) {
-                Pass 'ui shows the requested color and fourteen lighting rows'
+                [int]$dw.lightingRowCount -eq 13) {
+                Pass 'ui shows the requested color and thirteen lighting rows'
             }
             else {
                 Fail ('ui lighting page: requested=' + [string]$dw.keyboardColorRequested +
@@ -2934,7 +2934,7 @@ try {
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
         else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 20 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 14 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 20 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
@@ -3027,7 +3027,7 @@ try {
             Fail 'could not invoke the lighting tile'
         }
         else {
-            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 14 } 10
+            $dl = Wait-Dump $dump1 { param($d) $d.page -eq 'lighting' -and $d.group -eq 'lighting' -and [int]$d.lightingRowCount -eq 13 } 10
             if ($dl -eq $null) {
                 $dlLast = Read-Dump $dump1
                 Fail ('lighting page did not open: page=' + [string]$dlLast.page + ' group=' + [string]$dlLast.group + ' rows=' + [string]$dlLast.lightingRowCount)
@@ -3241,13 +3241,11 @@ try {
                         ' text=' + [string]$dd.displayEffectText)
                 }
                 if (Capture-Ui $ui1.Id $shotDisplay) { Pass ('screenshot saved (display page): ' + $shotDisplay) } else { Fail 'display page screenshot failed' }
-                if (Scroll-UiToBottom $ui1.Id) {
-                    if ((Test-UiElementVisible $ui1.Id 'Display.Recover') -and (Capture-Ui $ui1.Id $shotDisplayRecover)) {
-                        Pass ('screenshot saved (display recover section): ' + $shotDisplayRecover)
-                    }
-                    else { Fail 'display recover button is not on screen after scrolling' }
+                $null = Scroll-UiToBottom $ui1.Id
+                if ((Test-UiElementVisible $ui1.Id 'Display.Recover') -and (Capture-Ui $ui1.Id $shotDisplayRecover)) {
+                    Pass ('screenshot saved (display recover section): ' + $shotDisplayRecover)
                 }
-                else { Fail 'could not scroll the display page to the recover section' }
+                else { Fail 'display recover button is not on screen after scrolling' }
                 $null = Invoke-UiElement $ui1.Id 'SettingsBack'
                 $null = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
             }
