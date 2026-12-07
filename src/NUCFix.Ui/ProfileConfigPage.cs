@@ -32,7 +32,7 @@ namespace NUCFix.Ui
         }
 
         private static readonly string[] PowerLabels = new string[] { "性能", "平衡", "省电" };
-        private static readonly string[] FanLabels = new string[] { "性能", "标准", "噪声低" };
+        private static readonly string[] FanLabels = new string[] { "性能", "标准", "静音" };
 
         private TextBlock _title;
         private StackPanel _rowsPanel;

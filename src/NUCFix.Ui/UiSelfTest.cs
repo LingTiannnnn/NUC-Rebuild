@@ -255,7 +255,7 @@ namespace NUCFix.Ui
                 UiState.WhisperFpsText("0") == "—",
                 "names: whisper fps is localized");
             Check(report, ref failures, UiState.FanModeText(1) == "性能" &&
-                UiState.FanModeText(2) == "标准" && UiState.FanModeText(3) == "噪声低" &&
+                UiState.FanModeText(2) == "标准" && UiState.FanModeText(3) == "静音" &&
                 UiState.PowerModeText(1) == "性能" && UiState.PowerModeText(2) == "平衡",
                 "names: profile power and fan modes are localized");
             Check(report, ref failures, UiState.ItemText("keyboardLedsEnabled") == "键盘灯" &&

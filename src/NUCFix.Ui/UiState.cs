@@ -257,7 +257,7 @@ namespace NUCFix.Ui
             {
                 case 1: return "性能";
                 case 2: return "标准";
-                case 3: return "噪声低";
+                case 3: return "静音";
                 default: return "—";
             }
         }
