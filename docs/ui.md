@@ -20,7 +20,7 @@
 
 - 调色板是 `Theme` 的 18 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题。
 - 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；因为 240 余处引用持有的是同一实例，页面、按钮模板状态、曲线图都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
-- 深色锚品牌认可的 `#202B38` 级（`LOGO/kit/guidelines.md`），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
+- 深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
 - **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色下页头仍是深色带，白色标识继续成立；不得让页头随正文反色变成亮带。
 - **物理色不随主题变**：键盘 7 色调色板、光条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
 - **切换入口**：页头右上角、状态提示「服务已连接」左侧的条按钮，文案显示目标模式（浅色时「深色模式」、深色时「浅色模式」），`AutomationId=ThemeToggle`；超时态在其左再出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
@@ -144,8 +144,8 @@
 - 光条行可用性由目录项 `lightbarSingleColor` 单独判定；不支持时 7 行光条全部锁灰并标注「本机不支持光条控制」，键盘 6 行不受影响。
 - 生效侧后缀「· 生效中」用绿色（与页头「服务已连接」同色），其余当前值文字保持次要色；键盘灯关闭时提示「键盘灯已关闭」。
 - 布局：键盘亮度滑条固定 360、百分比数值紧随滑条；光条 RGB 滑条与单色/彩虹/恢复默认按钮间距 12；电源行只写「当前电源：外接电源/电池」。
-- 应用顺序：总开关开（如需要）→ AC/DC 恢复默认 → AC 颜色 → DC 颜色 → AC 效果 → DC 效果 → 呼吸 → AC 空闲 → DC 空闲 → 总开关关（最后，确保关闭赢）。
-- AutomationId：`Setting.lightbarEnabled.true|false`、`Setting.lightbarEnabledAc.true|false`、`Setting.lightbarEnabledDc.true|false`、`Setting.lightbarEffectAc.Monocolor|Rainbow`、`Setting.lightbarEffectDc.Monocolor|Rainbow`、`Setting.lightbarResetAc`、`Setting.lightbarResetDc`、`Setting.lightbarBreathing.true|false`、`Setting.lightbarIdleTimerAc.<秒>`、`Setting.lightbarIdleTimerDc.<秒>`。
+- 应用顺序：AC/DC 恢复默认 → AC 颜色 → DC 颜色 → AC 效果 → DC 效果 → 呼吸 → AC 空闲 → DC 空闲；光条段不发 `lightbarEnabled`，关闭由该侧颜色 `0|0|0` + `Monocolor` 表达。
+- AutomationId：`Setting.lightbarEnabledAc.true|false`、`Setting.lightbarEnabledDc.true|false`、`Setting.lightbarEffectAc.Monocolor|Rainbow`、`Setting.lightbarEffectDc.Monocolor|Rainbow`、`Setting.lightbarResetAc`、`Setting.lightbarResetDc`、`Setting.lightbarBreathing.true|false`、`Setting.lightbarIdleTimerAc.<秒>`、`Setting.lightbarIdleTimerDc.<秒>`。
 - 颜色 AutomationId：`Setting.lightbarColorAc.R|G|B`（及 `.R.Value`/`.G.Value`/`.B.Value`/`.Preview`，DC 同形）；分区标题 `Lighting.Section.键盘灯`/`Lighting.Section.光条`。
 
 ## 显示页
@@ -212,7 +212,7 @@
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 曲线（每个有改动的表一条 `fanCurve`）→ 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
 | 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
-| 灯效 | 键盘段（开关开→颜色→AC/DC 亮度→AC/DC 空闲→开关关）→ 光条段（总开关开→AC/DC 恢复默认→AC/DC 颜色→AC/DC 效果→呼吸→AC/DC 空闲→总开关关） |
+| 灯效 | 键盘段（开关开→颜色→AC/DC 亮度→AC/DC 空闲→开关关）→ 光条段（AC/DC 恢复默认→AC/DC 颜色→AC/DC 效果→呼吸→AC/DC 空闲） |
 
 - 性能页 `profile` 确认后等待 3 秒再写后续项。
 - Whisper 风量写入后必须再写目标帧率，否则后端重置为档位默认值。
@@ -330,8 +330,8 @@ batteryChargeLimit=80
 
 - `build.cmd`。
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
-- `tools/p3/launch.ps1`：提权全流程，装补丁 → Core/UI 验收 → 还原。
-- p3 共 202 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、整体开关、分侧恢复默认与记忆跨进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
+- `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
+- p3 共 202 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、分侧恢复默认、Core 侧 `lightbarEnabled` 关闭捕获与开启恢复、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
 - 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界
@@ -341,6 +341,6 @@ batteryChargeLimit=80
 - 风扇接管三档 AC/DC 风扇模式、实时转速、默认曲线只读与六张曲线表的编辑（补丁在缺口接管，`GetFanCurve`/`SetFanTable` 本身仍是厂商缺陷，不修）。
 - 快捷开关接管 Windows 键、Fn 锁定、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。
 - 显示设置接管组件开关、色彩管理、模式选择、五模式色彩编辑与恢复默认；物理生效依赖厂商色彩组件，屏蔽态只改存档与注册表。
-- 灯效接管键盘整灯/单色/两侧亮度/两侧空闲与光条每侧颜色/效果、全局呼吸、两侧空闲、整体开关与分侧恢复默认；键盘开关关闭时回放只应用关闭与空闲；光条熄灭以 `Monocolor` + `0|0|0` 回放。
+- 灯效接管键盘整灯/单色/两侧亮度/两侧空闲与光条每侧颜色/效果、全局呼吸、两侧空闲、分侧开关与分侧恢复默认；分侧开关行只暂存该侧颜色与效果，`lightbarEnabled` 是 Core 写项、UI 不渲染也不发；键盘开关关闭时回放只应用关闭与空闲；光条熄灭以 `Monocolor` + `0|0|0` 回放。
 - 狂暴互斥由 UI 锁灰与 Core 写入口双层保证；Whisper 先风量后帧率。
 - 安装器创建开始菜单快捷方式并在安装结束拉起 UI；UI 不设登录自启，后台由 `NUCFixCore` 承担。

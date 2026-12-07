@@ -7,17 +7,18 @@
 ## 真机风险
 
 - 这台开发机就是被改造的 NUC 本体，没有沙箱：探针、脚本、门都直接作用在真实服务、`System32` 里的厂商二进制、注册表与硬件设置上。
-- 提权门的入口是 `tools/gate/launch.ps1 -Phase P4 -Gate p4`（`-Gate` 取 `p2`、`p3`、`p4`、`e2e`，`-Phase` 用 `PLAN.md` 里的阶段标签）：先跑 `build.cmd`，失败即停。它另起一个提权窗口，调用方只拿得到退出码；逐项结论在 `staging\<门>.log`，摘要会追加进 `docs\gate-runs.md`。
+- 提权门的入口是 `tools/gate/launch.ps1 -Phase P4 -Gate p4`（`-Gate` 取 `p2`、`p3`、`p4`、`e2e`，`-Phase` 用 `PLAN.md` 里的阶段标签）：先跑 `build.cmd`，失败即停。它另起一个提权窗口，调用方只拿得到退出码；逐项结论在 `staging\<门>.log`，摘要会追加进 `docs\gate-runs.md`。`tools\<门>\launch.ps1` 也能提权跑同一道门，但不先 `build.cmd`、不写验收记录，验收只走 `tools/gate/launch.ps1`。
 - 门跑完即动过设备：默认收尾判据是 `NUCFix.Patcher verify` 回到基线、厂商服务在运行。手工探针同样要把碰过的项恢复回起点。
 
 ## 构建
 
-- 构建入口只有根目录 `build.cmd`（.NET Framework 自带的 `csc` 逐段编译，UI 是纯代码 WPF、无 XAML，产物落 `src\<项目>\bin`）。
+- 构建入口只有根目录 `build.cmd`（.NET Framework 自带的 `csc` 逐段编译）：项目产物落 `src\<项目>\bin`，工具产物落 `tools\core-cli\bin` 与 `tools\inspect`、`tools\repro`，安装载荷复制进 `src\NUCFix.Installer\bin`。
+- UI 与屏显是 WPF 纯代码：不新增 `.xaml` 文件、不走 XAML 构建；UI 的原生控件模板是运行时 `XamlReader.Parse` 解析的内联标记字符串。
 - 不要新增 `.sln` / `.csproj`，不要用 `dotnet` 或 MSBuild 构建，不要引入 Python 等第二套脚本运行时。
 
 ## 本机调用习惯
 
-- PowerShell 使用 PowerShell7：只认 `pwsh`；`powershell` 是 5.1，本仓库的门会主动拒绝它。管道取输出前先设 UTF-8。
+- PowerShell 使用 PowerShell7：只认 `pwsh`，不用 `powershell`（5.1）。仓库内 `.ps1` 都是无 BOM 的 UTF-8，5.1 会把中文串码；门不检查调用方自身的版本，只在 PATH 上找不到 `pwsh.exe` 时以 101 退出。管道取输出前先设 UTF-8。
 - 仓库根目录 `E:\S.H.I.T\NUC Rebuild` 同时含点号与空格，命令行里的路径一律加引号。
 
 ## 改动流程

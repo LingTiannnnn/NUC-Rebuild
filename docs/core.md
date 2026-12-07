@@ -388,12 +388,12 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 | 命令 | 用途 |
 |---|---|
-| `build.cmd` | 生成 Contracts、Core、Patcher、CoreCli |
+| `build.cmd` | 全仓唯一构建入口：生成 Contracts、Patcher、Core、Tray、Ui、Osd、Installer 与 CoreCli、Inspector、ReproClient；Core 输出目录另含 `NUCFix.Tray.exe` 与 `NUCFix.Contracts.dll` 副本 |
 | `NUCFix.Core.exe --selftest` | 队列合并、停机清理、快照形状、写目录、回读确认、状态存储与回放状态机 |
 | `NUCFix.Core.exe --console` | 控制台模式 |
 | `CoreCli.exe status` / `watch` / `watchcancel` / `stall` / `busy` | 读快照、订阅、同连接取消、卡死写不占名额、第二客户端被拒 |
 | `CoreCli.exe set <item> <value> NUCFix.Core.v1` | 写入并回读确认，退出 0 表示 confirmed |
-| `tools/p2/launch.ps1` | 提权全流程：装补丁 → Core 验收 → 还原 |
+| `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p2` | 先跑 `build.cmd`；提权整条跑完：装补丁 → Core 验收 → 还原，逐项日志在 `staging\p2.log` |
 
 - 常用写命令：`set profile Balanced`、`set profileConfig "Balanced|2|2|2|2"`、`set cpuPower "Balanced|50|70"`、`set gpuPower "Balanced|20|10"`、`set batteryMode Custom`、`set batteryChargeLimit 80`、`set keyWinLock true`、`set displayMode Standard`、`set keyboardColor "#00FF00"`、`set lightbarColorAc "100|0|0"`。
 - `build.cmd` 的每段编译与副本写入失败都会非零退出。

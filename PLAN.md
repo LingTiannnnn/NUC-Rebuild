@@ -14,8 +14,9 @@ NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF─�
 | 层 | 选型 |
 |---|---|
 | 运行时 | .NET Framework 4.8（系统自带，Core 需要 WCF 客户端） |
-| UI / 屏显 | WPF，纯代码（无 XAML、无 MSBuild） |
+| UI / 屏显 | WPF，纯代码（无 `.xaml` 文件、无 XAML 构建、无 MSBuild） |
 | 后台 | Windows Service（SCM 注册），服务名 `NUCFixCore` |
+| 托盘 | WinForms 通知区图标，由 Core 拉入活动用户会话并随 Job 终止 |
 | IPC | 命名管道，本机、单客户端、行分隔 JSON |
 | 反编译修补 | dnlib / Mono.Cecil + ILSpy，IL 级定点注入 |
 | 安装器 | 独立 C# 控制台 + 阶段状态机，失败自动回滚 |
@@ -30,6 +31,7 @@ src/NUCFix.Contracts    WCF 客户端契约克隆（IntelSDK DTO、WCFService �
 src/NUCFix.Core         Windows 服务：单连接、单写者队列、状态缓存、启动回放
 src/NUCFix.Ui           WPF 控制台：只发意图，不碰硬件
 src/NUCFix.Osd          屏显与全局热键进程（用户会话）
+src/NUCFix.Tray         用户会话托盘宿主：深浅色黑白图标，由 Core 拉起
 src/NUCFix.Installer    事务化安装 / 卸载 / 回滚
 src/NUCFix.Patcher      snapshot / verify / patch / rewrite / restore
 src/Shared              补丁落位、受管 .bak 与厂商色彩组件的共用知识
@@ -42,21 +44,23 @@ tools/core-cli          管道命令行客户端
 tools/p2|p3|p4|e2e      阶段验收脚本
 tools/gate              验收串联：build.cmd + 指定阶段门，结果追加 docs/gate-runs.md
 docs/                   取证、Core/UI/安装器口径、延后项与验收记录
-build.cmd               csc 分段构建入口，产物落 src/<项目>/bin
+build.cmd               csc 分段构建入口，产物落 src/<项目>/bin 与 tools/
 ```
 
 ## 当前状态
 
-- 阶段门 P0–P10 全部通过：P10 的 p3 194 项、p2 42 项；P9 的 p3 190 项；P8 的 p3 190 项、p4 120 项、p2 42 项、e2e exit 0。P11 的 p3 202 项、p2 42 项、e2e exit 0 已通过；光条动态彩虹与 Monocolor 熄灭已目视确认，整体开关/恢复默认/呼吸叠加未单独目视复核。明细见 `docs/gate-runs.md`。
+- 门最近一轮：p3 202 项 PASS（P12）、p2 42 项 PASS、e2e 退出码 0、p4 120 项 PASS。托盘载荷与卸载清理、UI 的 Tab/Alt 焦点键行为晚于这些轮落码，尚未经门。明细见 `docs/gate-runs.md`。
+- 光条动态彩虹与 Monocolor 熄灭已目视确认，恢复默认与呼吸叠加未单独目视复核。
 - 补丁与基线：规格锁 `UniwillService` 1.0.3.11 与原始 SHA-256，四类补丁各自计数——29 个 WCF 转发点异常边界 + 8 个 CPU 功耗墙写回点 + 19 个显卡功耗墙写回点 + 3 个风扇曲线推送点功能注入，重复执行幂等；`baseline/` 含文件副本、注册表导出、驱动包导出与 manifest。`restore` 正常、`--degraded`、`--prune` 三条路径都验证过。
 - Core：单实例、单客户端、单写者；37 项白名单（35 个数据写项 + 2 个热键命令项）；版本 4 状态文件、44 键启动回放与光条记忆段；强杀客户端/服务后自行收敛。
-- UI：三级控制台，六格全部可用（能力目录 23 项、20 项已接管）；监控、性能/电池、功耗墙（CPU 与显卡）、风扇（含六张曲线表编辑）、灯效（键盘 + 光条每侧颜色/效果/整体开关/分侧默认）、快捷开关、显示设置、恢复默认值与启动恢复状态都已接入。
+- UI：三级控制台，六格全部可用（能力目录 23 项、20 项已接管）；监控、性能/电池、功耗墙（CPU 与显卡）、风扇（含六张曲线表编辑）、灯效（键盘 + 光条每侧颜色/效果/分侧恢复默认）、快捷开关、显示设置、恢复默认值与启动恢复状态都已接入。
 - 深色模式：页头右上角两态切换，整窗实时换色不重建页面；`HKCU\Software\NUCFix\UiDarkMode` 记忆；原生滚动条/滑块/输入框/tooltip/系统标题栏一并转深；物理色（键盘调色板、光条、RGB 预览）不随主题变。页头标题为产品族+系统型号、副标题为 Windows 版本+内部版本号；日志面板开合切换、倒序置底。构建、UI 自测与 p3 门均通过。
 - 屏显：`NUCFix.Osd.exe` 置顶不抢焦点，承载 OSD 渲染与全局热键，支持全屏抑制、分段着色与断连提示；由 UI 按开关条件自启并监督。
-- 安装器：事务化 `install` / `uninstall` / `rollback`；九个阶段逐一注入失败均能回滚；NSS 守卫 Run 链与原生启动任务两条链按原值恢复；T0 缺失时走受管 `.bak` 降级。
+- 托盘：`NUCFix.Tray.exe` 只显图标与悬浮提示 `NUC控制服务`，按该用户任务栏深浅取黑/白图标；console 模式直接启动，服务模式经用户令牌进活动会话并绑定 Core 的 kill-on-close Job，Core 停止或崩溃即随 Job 结束；不参与启动判据，也不被 Core `--selftest` 拉起。
+- 安装器：事务化 `install` / `uninstall` / `rollback`；九个阶段逐一注入失败均能回滚；NSS 守卫 Run 链与原生启动任务两条链按原值恢复；T0 缺失时走受管 `.bak` 降级；载荷含 `NUCFix.Tray.exe`，卸载先结束托盘进程再删安装目录。
 - 未接管：Whisper 的 CPU 与显卡功耗墙、GPU D-state、键盘逐键/效果模式、机箱灯、充电速率、厂商 NumPad 写项、`HidLightbar` 与 console 端点光条开关、NSS 的 14 档光条空闲。原因与后续方向见 `docs/review-deferred.md` 和能力目录。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
-- 下一步从 `docs/review-deferred.md` 的「收口方向」和能力目录的未接管项出发。
+- 下一步：P13 的 p4 与 p2 门待跑（托盘载荷、会话拉起与卸载清理），UI 焦点键行为随下一次 p3；功能收口从 `docs/review-deferred.md` 的「收口方向」和能力目录的未接管项出发。
 
 ## 构建与验收
 
@@ -65,6 +69,7 @@ build.cmd
 src\NUCFix.Core\bin\NUCFix.Core.exe --selftest
 src\NUCFix.Ui\bin\NUCFix.Ui.exe --selftest
 src\NUCFix.Osd\bin\NUCFix.Osd.exe --selftest
+src\NUCFix.Tray\bin\NUCFix.Tray.exe --selftest
 src\NUCFix.Installer\bin\NUCFix.Installer.exe selftest
 tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 ```
@@ -83,6 +88,7 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 | P10 | 复核修复：曲线末点不受过渡行封顶、灯效断连禁用应用、充电上限保留非预设存档、特性未知与不支持分开渲染、风扇页进页刷新、曲线恢复默认清掩码、刷新总预算 | `tools/p3`、`tools/p2` |
 | P11 | 光条补齐：NSS 语义矩阵探测、每侧彩虹、整体开关、分侧恢复默认、开关记忆跨重启持久化 | `tools/p3`、`tools/p2`、`tools/e2e` |
 | P12 | 深色模式：全局配色就地切换、页头独立配色、原生控件与系统标题栏转深、页头切换键与注册表持久化；页头设备/系统信息、日志面板开合与倒序置底、占位页文案；重连 10 次上限与超时重试、状态色统一、快捷开关两半、光条去总开关、Popup 失焦关闭 | `tools/p3` |
+| P13 | 托盘宿主：Core 拉入活动用户会话与 kill-on-close Job、深浅色黑白图标、安装载荷与卸载清理 | `tools/p4`、`tools/p2` |
 | e2e | 补丁 → 订阅压测 → 还原 | `tools/e2e` |
 
 门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`。
