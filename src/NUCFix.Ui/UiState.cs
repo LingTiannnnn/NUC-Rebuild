@@ -18,6 +18,7 @@ namespace NUCFix.Ui
     {
         public static string StatusText(Dictionary<string, object> snapshot, string pipePhase)
         {
+            if (pipePhase == "timeout") return "服务连接超时";
             if (pipePhase == "busy") return "控制服务正忙，稍后重试";
             if (pipePhase == "connecting") return snapshot == null ? "正在连接控制服务…" : "正在重新连接控制服务…";
             if (pipePhase == "disconnected") return "控制服务未连接，重试中";
@@ -26,7 +27,7 @@ namespace NUCFix.Ui
             bool connected = GetBool(snapshot, "connected");
             bool ever = GetBool(snapshot, "everConnected");
             string error = GetString(snapshot, "lastError");
-            if (connected) return "运行中";
+            if (connected) return "服务已连接";
 
             string friendly = FriendlyError(error);
             if (!ever) return friendly.Length == 0 ? "正在读取设备状态…" : friendly;
@@ -60,6 +61,7 @@ namespace NUCFix.Ui
 
         public static StatusLevel Level(Dictionary<string, object> snapshot, string pipePhase)
         {
+            if (pipePhase == "timeout") return StatusLevel.Error;
             if (pipePhase == "busy" || pipePhase == "connecting" || pipePhase == "disconnected") return StatusLevel.Wait;
             if (snapshot == null) return StatusLevel.Wait;
             if (GetBool(snapshot, "connected")) return StatusLevel.Ok;

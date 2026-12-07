@@ -58,6 +58,20 @@ namespace NUCFix.Ui
         private StreamWriter _writer;
         private PendingWrite _pendingWrite;
         private int _nextId = 1;
+        private int _failedAttempts;
+        // Starts unsignaled so the first timeout actually parks; RetryConnection releases it.
+        private readonly ManualResetEventSlim _retryGate = new ManualResetEventSlim(false);
+        private const int MaxFailedAttempts = 10;
+        private const int StableSessionMs = 10000;
+
+        public int FailedAttempts { get { return _failedAttempts; } }
+
+        // Releases the timeout park and restarts the connect budget from zero.
+        public void RetryConnection()
+        {
+            _failedAttempts = 0;
+            _retryGate.Set();
+        }
 
         public CorePipeClient(string pipeName, int intervalMs,
             Action<Dictionary<string, object>, bool, bool> onSnapshot, Action<string, string> onPhase)
@@ -245,7 +259,9 @@ namespace NUCFix.Ui
                 StreamReader reader = null;
                 StreamWriter writer = null;
                 bool sessionReady = false;
+                bool busyReject = false;
                 string endReason = null;
+                DateTime readyAt = DateTime.MinValue;
 
                 try
                 {
@@ -305,6 +321,7 @@ namespace NUCFix.Ui
                     {
                         if (busy)
                         {
+                            busyReject = true;
                             Report("busy", startError);
                             backoffMs = BusyRetryMs;
                         }
@@ -317,6 +334,7 @@ namespace NUCFix.Ui
                     else
                     {
                         sessionReady = true;
+                        readyAt = DateTime.UtcNow;
                         Report("watching", "");
                         backoffMs = 1000;
 
@@ -378,6 +396,24 @@ namespace NUCFix.Ui
                 }
 
                 if (!_running) break;
+                if (!busyReject)
+                {
+                    // A session that stayed up counts as progress; a flapping one (rejected or
+                    // dropped quickly) counts toward the cap so the UI can stop retrying.
+                    bool stable = sessionReady &&
+                        (DateTime.UtcNow - readyAt).TotalMilliseconds >= StableSessionMs;
+                    if (stable) _failedAttempts = 0;
+                    else _failedAttempts++;
+                    if (_failedAttempts >= MaxFailedAttempts)
+                    {
+                        Report("timeout", "连续 " + MaxFailedAttempts.ToString(CultureInfo.InvariantCulture) + " 次连接失败");
+                        _retryGate.Wait();
+                        _retryGate.Reset();
+                        _failedAttempts = 0;
+                        backoffMs = 1000;
+                        continue;
+                    }
+                }
                 Sleep(backoffMs);
             }
         }
@@ -447,6 +483,7 @@ namespace NUCFix.Ui
         public void Dispose()
         {
             _running = false;
+            _retryGate.Set();
             _writable = false;
             FailPending("disconnected");
             NamedPipeClientStream pipe = _pipe;
