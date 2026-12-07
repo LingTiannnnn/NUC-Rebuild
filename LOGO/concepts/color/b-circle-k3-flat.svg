@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- B 机枢 圆旋钮 · 琥珀 · 扁平版（纯色，无渐变） -->
-  <rect x="32" y="32" width="192" height="192" rx="48" fill="#2D7CE8"/>
-  <rect x="56" y="112" width="144" height="32" rx="16" fill="#F6FBFD"/>
-  <circle cx="152" cy="128" r="28" fill="#F8A738"/>
-</svg>

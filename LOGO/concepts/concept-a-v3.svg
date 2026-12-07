@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- A 制曲 v3: 升段放缓、控制点缩小，首尾硬钳制 -->
-  <path d="M32 196 H80 C128 196 128 60 176 60 H224" fill="none" stroke="#000" stroke-width="30" stroke-linecap="butt" stroke-linejoin="round"/>
-  <rect x="104" y="104" width="48" height="48" rx="12" fill="#000"/>
-</svg>

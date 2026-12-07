@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <!-- A 制曲 Tuned Curve: 首尾钳制的控制曲线，中点一颗方形控制点 -->
-  <path d="M32 196 H88 C128 196 128 60 168 60 H224" fill="none" stroke="#000" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="102" y="102" width="52" height="52" rx="12" fill="#000"/>
-</svg>

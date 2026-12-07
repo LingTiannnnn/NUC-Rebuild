@@ -10,8 +10,7 @@ if not exist "%CSC%" (
 )
 for %%I in ("%CSC%") do set "CSCDIR=%%~dpI"
 
-set "APPICON=LOGO\kit\exports\nuc-console-app.ico"
-set "HEADERMARK=LOGO\kit\exports\nuc-console-bw-black-256.png"
+set "APPICON=LOGO\FinalV1\nuc-console-app.ico"
 
 if not exist "src\NUCFix.Patcher\bin" mkdir "src\NUCFix.Patcher\bin"
 if not exist "src\NUCFix.Contracts\bin" mkdir "src\NUCFix.Contracts\bin"
@@ -57,7 +56,6 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
   /out:"src\NUCFix.Ui\bin\NUCFix.Ui.exe" ^
   /win32icon:"%APPICON%" ^
-  /resource:"%HEADERMARK%",NUCFixHeaderMark ^
   /lib:"%CSCDIR%WPF" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
