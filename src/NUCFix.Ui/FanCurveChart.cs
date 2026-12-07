@@ -39,6 +39,13 @@ namespace NUCFix.Ui
         public event Action<int> PointSelected;
         public event Action<int, bool, int, int> PointDragged;
 
+        public FanCurveChart()
+        {
+            // OnRender rebuilds pens from the Theme brushes, but a brush color change does not
+            // invalidate the element on its own.
+            Theme.Changed += delegate { InvalidateVisual(); };
+        }
+
         public void SetCurve(int[] up, int[] down, int[] duty,
             int[] baseUp, int[] baseDown, int[] baseDuty, int validRows, int firstRow, int selected)
         {

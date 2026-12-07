@@ -319,6 +319,7 @@ namespace NUCFix.Ui
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Theme.Chrome(scroll);
             scroll.Content = _rowsPanel;
             scroll.Margin = new Thickness(0, 12, 0, 0);
             Grid.SetRow(scroll, 1);
@@ -493,6 +494,7 @@ namespace NUCFix.Ui
             slider.IsSnapToTickEnabled = false;
             slider.Width = 160;
             slider.VerticalAlignment = VerticalAlignment.Center;
+            Theme.Chrome(slider);
             string capturedMode = mode;
             bool capturedSecond = field == "Pl2" || field == "Db";
             bool capturedGpu = gpu;

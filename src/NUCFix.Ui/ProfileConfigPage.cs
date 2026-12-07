@@ -223,6 +223,8 @@ namespace NUCFix.Ui
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.Margin = new Thickness(0, 12, 0, 0);
+            Theme.Chrome(scroll);
             scroll.Content = _rowsPanel;
             Grid.SetRow(scroll, 2);
             cardGrid.Children.Add(scroll);

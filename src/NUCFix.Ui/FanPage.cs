@@ -427,7 +427,7 @@ namespace NUCFix.Ui
 
             _rpmText = new TextBlock();
             _rpmText.FontSize = 11;
-            _rpmText.Foreground = Theme.Ink;
+            _rpmText.Foreground = Theme.Muted;
             _rpmText.TextWrapping = TextWrapping.Wrap;
             _rpmText.Text = "风扇转速 —";
             AutomationProperties.SetAutomationId(_rpmText, "Fan.Rpm");
@@ -446,6 +446,7 @@ namespace NUCFix.Ui
             _scroll = new ScrollViewer();
             _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Theme.Chrome(_scroll);
             _scroll.Content = _body;
             Grid.SetRow(_scroll, 3);
             cardGrid.Children.Add(_scroll);

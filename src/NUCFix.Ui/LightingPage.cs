@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -117,13 +119,11 @@ namespace NUCFix.Ui
         private string _stagedLightbarDc = "";
         private string _stagedLightbarEffectAc = "";
         private string _stagedLightbarEffectDc = "";
-        private string _stagedLightbarEnabled = "";
         private string _stagedLightbarResetAc = "";
         private string _stagedLightbarResetDc = "";
         private string _stagedLightbarBreathing = "";
         private string _stagedLightbarIdleAc = "";
         private string _stagedLightbarIdleDc = "";
-        private readonly Dictionary<string, Button> _lightbarEnabledButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarAcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarDcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarEffectAcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
@@ -169,7 +169,11 @@ namespace NUCFix.Ui
 
         public string RowCurrent(int index)
         {
-            return _rows[index].Current.Text;
+            TextBlock current = _rows[index].Current;
+            if (current.Inlines.Count == 0) return current.Text;
+            StringBuilder combined = new StringBuilder();
+            foreach (Inline inline in current.Inlines) combined.Append(((Run)inline).Text);
+            return combined.ToString();
         }
 
         public bool RowEnabled(int index)
@@ -201,7 +205,6 @@ namespace NUCFix.Ui
         public string StagedLightbarColorDc { get { return _stagedLightbarDc; } }
         public string StagedLightbarEffectAc { get { return _stagedLightbarEffectAc; } }
         public string StagedLightbarEffectDc { get { return _stagedLightbarEffectDc; } }
-        public string StagedLightbarEnabled { get { return _stagedLightbarEnabled; } }
         public string StagedLightbarResetAc { get { return _stagedLightbarResetAc; } }
         public string StagedLightbarResetDc { get { return _stagedLightbarResetDc; } }
         public string StagedLightbarBreathing { get { return _stagedLightbarBreathing; } }
@@ -330,21 +333,8 @@ namespace NUCFix.Ui
             string item = ac ? "lightbarEffectAc" : "lightbarEffectDc";
             string canonical = ControlSpec.CanonicalValue(item, value);
             if (canonical == null) return false;
-            _stagedLightbarEnabled = "";
             ClearLightbarReset(ac);
             SetLightbarEffectStage(ac, canonical);
-            Refresh();
-            return true;
-        }
-
-        public bool SelectLightbarMaster(string value)
-        {
-            if (!CanEditLightbarProfile()) return false;
-            string canonical = ControlSpec.CanonicalValue("lightbarEnabled", value);
-            if (canonical == null) return false;
-            ClearLightbarDetailStaged();
-            string live = LightbarMasterLive();
-            _stagedLightbarEnabled = canonical == live ? "" : canonical;
             Refresh();
             return true;
         }
@@ -352,7 +342,6 @@ namespace NUCFix.Ui
         public bool SelectLightbarReset(bool ac)
         {
             if (!CanEditLightbarProfile()) return false;
-            _stagedLightbarEnabled = "";
             ClearLightbarSideStaged(ac);
             if (ac) _stagedLightbarResetAc = "true";
             else _stagedLightbarResetDc = "true";
@@ -432,7 +421,6 @@ namespace NUCFix.Ui
             string staged = canonical == live ? "" : canonical;
             if (ac) _stagedLightbarAc = staged;
             else _stagedLightbarDc = staged;
-            _stagedLightbarEnabled = "";
             ClearLightbarReset(ac);
             Refresh();
             return true;
@@ -445,7 +433,6 @@ namespace NUCFix.Ui
             if (canonical == null) return false;
             string live = _lightbarProfileKnown ? (_liveLightbarBreathing ? "true" : "false") : "";
             _stagedLightbarBreathing = canonical == live ? "" : canonical;
-            _stagedLightbarEnabled = "";
             ClearLightbarReset(true);
             Refresh();
             return true;
@@ -460,7 +447,6 @@ namespace NUCFix.Ui
             string live = ac ? _liveLightbarIdleAc : _liveLightbarIdleDc;
             if (ac) _stagedLightbarIdleAc = canonical == live ? "" : canonical;
             else _stagedLightbarIdleDc = canonical == live ? "" : canonical;
-            _stagedLightbarEnabled = "";
             ClearLightbarReset(ac);
             Refresh();
             return true;
@@ -469,7 +455,6 @@ namespace NUCFix.Ui
         private void ClearLightbarStaged()
         {
             ClearLightbarDetailStaged();
-            _stagedLightbarEnabled = "";
         }
 
         public List<KeyValuePair<string, string>> PendingChanges()
@@ -487,7 +472,6 @@ namespace NUCFix.Ui
             if (_stagedIdleAc.Length > 0) changes.Add(Change("keyboardIdleTimerAc", _stagedIdleAc));
             if (_stagedIdleDc.Length > 0) changes.Add(Change("keyboardIdleTimerDc", _stagedIdleDc));
             if (_stagedEnabled == "false") changes.Add(Change("keyboardLedsEnabled", "false"));
-            if (_stagedLightbarEnabled == "true") changes.Add(Change("lightbarEnabled", "true"));
             if (_stagedLightbarResetAc == "true") changes.Add(Change("lightbarResetAc", "true"));
             if (_stagedLightbarResetDc == "true") changes.Add(Change("lightbarResetDc", "true"));
             if (_stagedLightbarAc.Length > 0) changes.Add(Change("lightbarColorAc", _stagedLightbarAc));
@@ -497,7 +481,6 @@ namespace NUCFix.Ui
             if (_stagedLightbarBreathing.Length > 0) changes.Add(Change("lightbarBreathing", _stagedLightbarBreathing));
             if (_stagedLightbarIdleAc.Length > 0) changes.Add(Change("lightbarIdleTimerAc", _stagedLightbarIdleAc));
             if (_stagedLightbarIdleDc.Length > 0) changes.Add(Change("lightbarIdleTimerDc", _stagedLightbarIdleDc));
-            if (_stagedLightbarEnabled == "false") changes.Add(Change("lightbarEnabled", "false"));
             return changes;
         }
 
@@ -583,6 +566,7 @@ namespace NUCFix.Ui
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Theme.Chrome(scroll);
             scroll.Content = content;
             Grid.SetRow(scroll, 2);
             cardGrid.Children.Add(scroll);
@@ -611,8 +595,6 @@ namespace NUCFix.Ui
             _rows.Add(BuildIdleTimerRow("keyboardIdleTimerDc", "电池空闲熄灭", false, false));
 
             BuildSectionHeader("光条");
-            _rows.Add(BuildLightbarToggleRow("lightbarEnabled", "光条总开关", _lightbarEnabledButtons,
-                delegate(string value) { SelectLightbarMaster(value); }));
             _rows.Add(BuildLightbarToggleRow("lightbarEnabledAc", "外接电源光条", _lightbarAcButtons,
                 delegate(string value) { SelectLightbarEnabled(true, value); }));
             _rows.Add(BuildLightbarColorRow(true));
@@ -702,6 +684,7 @@ namespace NUCFix.Ui
                 slider.IsSnapToTickEnabled = false;
                 slider.Width = 110;
                 slider.VerticalAlignment = VerticalAlignment.Center;
+                Theme.Chrome(slider);
                 slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
                 {
                     if (_syncing) return;
@@ -743,7 +726,7 @@ namespace NUCFix.Ui
             column.Children.Add(options);
 
             WrapPanel actions = new WrapPanel();
-            actions.Margin = new Thickness(0, 4, 0, 0);
+            actions.Margin = new Thickness(0, 12, 0, 0);
             string effectItem = ac ? "lightbarEffectAc" : "lightbarEffectDc";
             Dictionary<string, Button> effectButtons = ac ? _lightbarEffectAcButtons : _lightbarEffectDcButtons;
             string[] effects = new string[] { "Monocolor", "Rainbow" };
@@ -822,7 +805,14 @@ namespace NUCFix.Ui
                 swatch.MinHeight = 32;
                 swatch.Padding = new Thickness(6);
                 swatch.Margin = new Thickness(0, 0, 8, 4);
-                swatch.ToolTip = color.Label + " #" + color.Hex;
+                ToolTip swatchTip = new ToolTip();
+                swatchTip.Content = color.Label + " #" + color.Hex;
+                swatchTip.Background = Theme.White;
+                swatchTip.Foreground = Theme.Ink;
+                swatchTip.BorderBrush = Theme.Line;
+                swatchTip.BorderThickness = new Thickness(1);
+                swatchTip.Padding = new Thickness(8, 4, 8, 4);
+                swatch.ToolTip = swatchTip;
                 AutomationProperties.SetAutomationId(swatch, "Setting.keyboardColor." + color.Hex);
                 _paletteButtons[color.Hex] = swatch;
                 palette.Children.Add(swatch);
@@ -840,6 +830,7 @@ namespace NUCFix.Ui
             _colorInput.BorderBrush = Theme.Line;
             _colorInput.BorderThickness = new Thickness(1);
             _colorInput.VerticalContentAlignment = VerticalAlignment.Center;
+            Theme.Chrome(_colorInput);
             _colorInput.TextChanged += OnColorInputChanged;
             _colorInput.LostKeyboardFocus += OnColorInputLostFocus;
             AutomationProperties.SetAutomationId(_colorInput, "Setting.keyboardColor.Input");
@@ -889,7 +880,7 @@ namespace NUCFix.Ui
 
             Grid options = new Grid();
             options.VerticalAlignment = VerticalAlignment.Center;
-            options.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            options.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             options.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             Slider slider = new Slider();
@@ -899,8 +890,11 @@ namespace NUCFix.Ui
             slider.LargeChange = 10;
             slider.TickFrequency = 5;
             slider.IsSnapToTickEnabled = false;
+            slider.Width = 360;
+            slider.HorizontalAlignment = HorizontalAlignment.Left;
             slider.VerticalAlignment = VerticalAlignment.Center;
             slider.Margin = new Thickness(0, 4, 12, 4);
+            Theme.Chrome(slider);
             slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
             {
                 if (_syncing) return;
@@ -986,7 +980,7 @@ namespace NUCFix.Ui
         private Grid NewRowGrid(RowView row)
         {
             Grid rowGrid = new Grid();
-            rowGrid.Margin = new Thickness(0, 0, 0, 8);
+            rowGrid.Margin = new Thickness(0, 0, 0, 14);
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -1111,7 +1105,6 @@ namespace NUCFix.Ui
             if (_stagedLightbarDc.Length > 0 && _stagedLightbarDc == _liveLightbarDc) _stagedLightbarDc = "";
             if (_stagedLightbarEffectAc.Length > 0 && _stagedLightbarEffectAc == _liveLightbarEffectAc) _stagedLightbarEffectAc = "";
             if (_stagedLightbarEffectDc.Length > 0 && _stagedLightbarEffectDc == _liveLightbarEffectDc) _stagedLightbarEffectDc = "";
-            if (_stagedLightbarEnabled.Length > 0 && _stagedLightbarEnabled == LightbarMasterLive()) _stagedLightbarEnabled = "";
             string breathingLive = _lightbarProfileKnown ? (_liveLightbarBreathing ? "true" : "false") : "";
             if (_stagedLightbarBreathing.Length > 0 && _stagedLightbarBreathing == breathingLive) _stagedLightbarBreathing = "";
             if (_stagedLightbarIdleAc.Length > 0 && _stagedLightbarIdleAc == _liveLightbarIdleAc) _stagedLightbarIdleAc = "";
@@ -1186,8 +1179,8 @@ namespace NUCFix.Ui
                 return;
             }
             _powerText.Text = _powerPluggedIn
-                ? "当前电源：外接电源（插电）；厂商服务自动使用外接电源亮度。"
-                : "当前电源：电池（离电）；厂商服务自动使用电池亮度。";
+                ? "当前电源：外接电源"
+                : "当前电源：电池";
         }
 
         private void UpdateRowStates()
@@ -1251,14 +1244,12 @@ namespace NUCFix.Ui
                 else if (row.Item == "keyboardBrightnessAc" || row.Item == "keyboardBrightnessDc")
                 {
                     bool active = row.Item == "keyboardBrightnessAc" ? _powerPluggedIn : !_powerPluggedIn;
-                    row.Current.Text = "当前：" + (row.Known ? row.Live + "%" : "—")
-                        + (_powerKnown && active ? " · 生效中" : "");
+                    SetCurrentActive(row.Current, "当前：" + (row.Known ? row.Live + "%" : "—"), _powerKnown && active);
                 }
                 else
                 {
                     bool active = row.Item == "keyboardIdleTimerAc" ? _powerPluggedIn : !_powerPluggedIn;
-                    row.Current.Text = "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—")
-                        + (_powerKnown && active ? " · 生效中" : "");
+                    SetCurrentActive(row.Current, "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—"), _powerKnown && active);
                 }
 
                 bool lightSetting = row.Item == "keyboardColor"
@@ -1285,11 +1276,11 @@ namespace NUCFix.Ui
                 }
                 else if (row.Item == "keyboardColor" && row.Live.Length == 0)
                 {
-                    row.Note.Text = "未记录用户选择，可直接选择颜色";
+                    row.Note.Text = "";
                 }
                 else if (lightSetting && _enabledKnown && _liveEnabled == "false")
                 {
-                    row.Note.Text = "键盘灯已关闭；这里保存后，开启时生效";
+                    row.Note.Text = "键盘灯已关闭";
                 }
                 else if ((row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc")
                     && row.Live.Length > 0 && !IsPresetIdleTimer(row.Live))
@@ -1307,7 +1298,7 @@ namespace NUCFix.Ui
         {
             if (row.Item == "keyboardLedsEnabled") return row.Staged == "true" ? "开" : "关";
             if (row.Item == "keyboardColor") return "#" + row.Staged;
-            if (row.Item == "lightbarEnabled" || row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc"
+            if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc"
                 || row.Item == "lightbarBreathing") return row.Staged == "true" ? "开" : "关";
             if (row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
                 return row.Staged == "reset" ? "恢复默认" : LevelsText(row.Staged);
@@ -1319,8 +1310,7 @@ namespace NUCFix.Ui
 
         private static bool IsLightbarRow(string item)
         {
-            return item == "lightbarEnabled"
-                || item == "lightbarEnabledAc" || item == "lightbarEnabledDc"
+            return item == "lightbarEnabledAc" || item == "lightbarEnabledDc"
                 || item == "lightbarColorAc" || item == "lightbarColorDc"
                 || item == "lightbarBreathing"
                 || item == "lightbarIdleTimerAc" || item == "lightbarIdleTimerDc";
@@ -1328,7 +1318,6 @@ namespace NUCFix.Ui
 
         private void UpdateLightbarRow(RowView row)
         {
-            bool master = row.Item == "lightbarEnabled";
             bool idle = row.Item == "lightbarIdleTimerAc" || row.Item == "lightbarIdleTimerDc";
             bool ac = row.Item == "lightbarEnabledAc" || row.Item == "lightbarColorAc"
                 || row.Item == "lightbarIdleTimerAc";
@@ -1343,14 +1332,7 @@ namespace NUCFix.Ui
             string effect = ac ? _liveLightbarEffectAc : _liveLightbarEffectDc;
             bool active = ac ? _powerPluggedIn : !_powerPluggedIn;
 
-            if (master)
-            {
-                string liveMaster = LightbarMasterLive();
-                row.Live = liveMaster;
-                row.Staged = _stagedLightbarEnabled;
-                row.Current.Text = "当前：" + (row.Known ? (liveMaster == "true" ? "开" : "关") : "—");
-            }
-            else if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc")
+            if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc")
             {
                 row.Live = ColorToSwitch(liveColor);
                 row.Staged = resetPending ? "" : ColorToSwitch(stagedColor);
@@ -1360,10 +1342,9 @@ namespace NUCFix.Ui
             {
                 row.Live = liveColor;
                 row.Staged = resetPending ? "reset" : stagedColor;
-                row.Current.Text = "当前：" + (row.Known
+                SetCurrentActive(row.Current, "当前：" + (row.Known
                         ? LevelsText(liveColor) + " · " + (effect.Length > 0 ? effect : "未知")
-                        : "—")
-                    + (_powerKnown && active ? " · 生效中" : "");
+                        : "—"), _powerKnown && active);
             }
             else if (row.Item == "lightbarBreathing")
             {
@@ -1375,8 +1356,7 @@ namespace NUCFix.Ui
             {
                 row.Live = ac ? _liveLightbarIdleAc : _liveLightbarIdleDc;
                 row.Staged = resetPending ? "" : (ac ? _stagedLightbarIdleAc : _stagedLightbarIdleDc);
-                row.Current.Text = "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—")
-                    + (_powerKnown && active ? " · 生效中" : "");
+                SetCurrentActive(row.Current, "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—"), _powerKnown && active);
             }
 
             if (!_connected)
@@ -1394,14 +1374,6 @@ namespace NUCFix.Ui
             else if (!row.Enabled)
             {
                 row.Note.Text = _applying ? "正在应用…" : row.LockNote;
-            }
-            else if (master && row.Staged.Length > 0)
-            {
-                row.Note.Text = "待应用：" + (row.Staged == "true" ? "开" : "关");
-            }
-            else if (master)
-            {
-                row.Note.Text = "关闭会保存两侧颜色/效果/呼吸，开启时恢复";
             }
             else if (resetPending)
             {
@@ -1421,11 +1393,25 @@ namespace NUCFix.Ui
             }
             else if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc")
             {
-                row.Note.Text = "关闭写 0|0|0 并把该侧效果归单色；开启还原上次颜色与效果";
+                row.Note.Text = "";
             }
             else
             {
                 row.Note.Text = "";
+            }
+        }
+
+        // The active-side suffix is green like the header status; Inlines keep the base text its own
+        // color. RowCurrent re-joins the runs because TextBlock.Text is empty once Inlines are used.
+        private static void SetCurrentActive(TextBlock target, string baseText, bool active)
+        {
+            target.Inlines.Clear();
+            target.Inlines.Add(new Run(baseText));
+            if (active)
+            {
+                Run suffix = new Run(" · 生效中");
+                suffix.Foreground = Theme.Green;
+                target.Inlines.Add(suffix);
             }
         }
 
@@ -1532,7 +1518,6 @@ namespace NUCFix.Ui
         private void SyncLightbarControls()
         {
             bool editable = CanEditLightbarProfile();
-            SyncLightbarSwitch(_lightbarEnabledButtons, _stagedLightbarEnabled, LightbarMasterLive(), editable);
             SyncLightbarSwitch(_lightbarAcButtons, ColorToSwitch(_stagedLightbarAc), ColorToSwitch(_liveLightbarAc), editable);
             SyncLightbarSwitch(_lightbarDcButtons, ColorToSwitch(_stagedLightbarDc), ColorToSwitch(_liveLightbarDc), editable);
             SyncLightbarEffectButtons(_lightbarEffectAcButtons, _stagedLightbarEffectAc, _liveLightbarEffectAc, editable);

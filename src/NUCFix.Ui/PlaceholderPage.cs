@@ -74,8 +74,9 @@ namespace NUCFix.Ui
                 _badgeText.Text = "未接管";
                 _badgeText.Foreground = Theme.Amber;
                 _body.Text = "「" + title + "」的控制项尚未接入。";
-                _reason.Text = "该分组在能力目录中尚未标记为已接管。";
+                _reason.Text = "";
             }
+            _reason.Visibility = _reason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void BuildLayout()
@@ -133,7 +134,7 @@ namespace NUCFix.Ui
             content.Children.Add(_reason);
 
             TextBlock note = new TextBlock();
-            note.Text = "本页只展示占位，未发出任何写请求。";
+            note.Text = "尚未发出任何写请求，请检查与控制服务后端的连接";
             note.FontSize = 11;
             note.Foreground = Theme.Muted;
             note.Margin = new Thickness(0, 24, 0, 0);

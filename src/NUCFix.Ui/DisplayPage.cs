@@ -482,9 +482,9 @@ namespace NUCFix.Ui
             cardGrid.Children.Add(_title);
 
             _effect = new TextBlock();
-            _effect.FontSize = 12;
-            _effect.Foreground = Theme.Ink;
-            _effect.Margin = new Thickness(0, 6, 0, 8);
+            _effect.FontSize = 11;
+            _effect.Foreground = Theme.Muted;
+            _effect.Margin = new Thickness(0, 10, 0, 12);
             _effect.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(_effect, "Display.EffectState");
             Grid.SetRow(_effect, 1);
@@ -495,6 +495,7 @@ namespace NUCFix.Ui
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Theme.Chrome(scroll);
             scroll.Content = _body;
             Grid.SetRow(scroll, 2);
             cardGrid.Children.Add(scroll);
@@ -503,11 +504,23 @@ namespace NUCFix.Ui
             Grid.SetRow(card, 0);
             root.Children.Add(card);
 
+            Grid halves = new Grid();
+            halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            StackPanel left = new StackPanel();
+            StackPanel right = new StackPanel();
+            right.Margin = new Thickness(14, 0, 0, 0);
+            Grid.SetColumn(left, 0);
+            Grid.SetColumn(right, 1);
+            halves.Children.Add(left);
+            halves.Children.Add(right);
+            _body.Children.Add(halves);
+
             AddPairSection("console", "厂商色彩组件", _consoleButtons, "Display.VendorConsole.",
-                new string[] { "false", "true" }, ControlSpec.ConsoleLabel, out _consoleNote,
+                new string[] { "false", "true" }, ControlSpec.ConsoleLabel, left, out _consoleNote,
                 delegate(string value) { SelectConsole(value); });
             AddPairSection("management", "显示色彩管理", _managementButtons, "Display.Management.",
-                new string[] { "false", "true" }, ControlSpec.BoolLabel, out _managementNote,
+                new string[] { "false", "true" }, ControlSpec.BoolLabel, left, out _managementNote,
                 delegate(string value) { SelectManagement(value); });
 
             _rowKeys.Add("mode");
@@ -516,7 +529,7 @@ namespace NUCFix.Ui
             modeSection.Children.Add(_modeOptions);
             _modeNote = Note();
             modeSection.Children.Add(_modeNote);
-            _body.Children.Add(modeSection);
+            left.Children.Add(modeSection);
 
             _rowKeys.Add("edit");
             StackPanel editSection = Section("编辑目标模式");
@@ -524,7 +537,7 @@ namespace NUCFix.Ui
             editSection.Children.Add(_editOptions);
             _editNote = Note();
             editSection.Children.Add(_editNote);
-            _body.Children.Add(editSection);
+            right.Children.Add(editSection);
 
             _rowKeys.Add("color");
             StackPanel colorSection = Section("色彩参数");
@@ -552,16 +565,18 @@ namespace NUCFix.Ui
             _previewText.Margin = new Thickness(8, 0, 0, 0);
             previewRow.Children.Add(_previewText);
             colorSection.Children.Add(previewRow);
-            _body.Children.Add(colorSection);
+            right.Children.Add(colorSection);
 
             _rowKeys.Add("recover");
             StackPanel recoverSection = Section("恢复默认");
-            _recoverButton = Theme.OutlinedButton("恢复该模式出厂色彩", delegate { RequestRecover(); });
+            _recoverButton = Theme.OutlinedButton("恢复该模式默认设置", delegate { RequestRecover(); });
+            _recoverButton.Width = 360;
+            _recoverButton.HorizontalAlignment = HorizontalAlignment.Left;
             AutomationProperties.SetAutomationId(_recoverButton, "Display.Recover");
             recoverSection.Children.Add(_recoverButton);
             _recoverNote = Note();
             recoverSection.Children.Add(_recoverNote);
-            _body.Children.Add(recoverSection);
+            right.Children.Add(recoverSection);
 
             Grid footer = new Grid();
             footer.Margin = new Thickness(18, 10, 18, 14);
@@ -591,7 +606,7 @@ namespace NUCFix.Ui
         }
 
         private void AddPairSection(string key, string title, Dictionary<string, Button> buttons,
-            string idPrefix, string[] values, Func<string, string> labeler, out TextBlock note,
+            string idPrefix, string[] values, Func<string, string> labeler, Panel target, out TextBlock note,
             Action<string> onSelect)
         {
             _rowKeys.Add(key);
@@ -608,7 +623,7 @@ namespace NUCFix.Ui
             section.Children.Add(options);
             note = Note();
             section.Children.Add(note);
-            _body.Children.Add(section);
+            target.Children.Add(section);
         }
 
         private StackPanel Section(string title)
@@ -663,6 +678,7 @@ namespace NUCFix.Ui
             slider.IsSnapToTickEnabled = step > 1;
             slider.Width = 220;
             slider.VerticalAlignment = VerticalAlignment.Center;
+            Theme.Chrome(slider);
             string captured = field;
             slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
             {

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -71,7 +72,7 @@ namespace NUCFix.Ui
                 "level: connecting is wait");
             Check(report, ref failures, UiState.StatusText(null, "watching") == "正在加载监控数据…",
                 "status: watching before the first snapshot");
-            Check(report, ref failures, UiState.StatusText(connected, "watching") == "运行中",
+            Check(report, ref failures, UiState.StatusText(connected, "watching") == "服务已连接",
                 "status: connected snapshot");
             Check(report, ref failures, UiState.Level(connected, "watching") == StatusLevel.Ok,
                 "level: connected snapshot is ok");
@@ -310,6 +311,8 @@ namespace NUCFix.Ui
             DefaultsFileTest(report, ref failures);
             DefaultsTest(report, ref failures);
             MessageEventTest(report, ref failures);
+            ThemeTest(report, ref failures);
+            RetryAndStatusTest(report, ref failures);
 
             string result = failures == 0 ? "ui selftest: PASS" : "ui selftest: FAIL (" + failures + ")";
             report.AppendLine(result);
@@ -705,6 +708,224 @@ namespace NUCFix.Ui
             window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
         }
 
+        private static Border InvokeBuildHeader(MainWindow window)
+        {
+            MethodInfo method = typeof(MainWindow).GetMethod("BuildHeader", BindingFlags.Instance | BindingFlags.NonPublic);
+            return method == null ? null : method.Invoke(window, null) as Border;
+        }
+
+        private static Button InvokeThemeToggle(MainWindow window)
+        {
+            FieldInfo field = typeof(MainWindow).GetField("_themeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
+            return field == null ? null : field.GetValue(window) as Button;
+        }
+
+        private static TextBlock FindTextBlock(DependencyObject root, string text)
+        {
+            if (root == null) return null;
+            TextBlock direct = root as TextBlock;
+            if (direct != null && direct.Text == text) return direct;
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                DependencyObject node = child as DependencyObject;
+                if (node == null) continue;
+                TextBlock found = FindTextBlock(node, text);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void RetryAndStatusTest(StringBuilder report, ref int failures)
+        {
+            Check(report, ref failures, UiState.StatusText(null, "timeout") == "服务连接超时",
+                "retry: the timeout phase reads as a connection timeout");
+            Check(report, ref failures, UiState.Level(null, "timeout") == StatusLevel.Error,
+                "retry: the timeout phase is an error level");
+            Check(report, ref failures, Theme.Alert.Color == Color.FromRgb(0xE7, 0x48, 0x56),
+                "retry: the timeout red matches the OSD off red");
+
+            CorePipeClient client = new CorePipeClient("NUCFix.UiSelftest.Unused", 1000,
+                delegate(Dictionary<string, object> s, bool stale, bool refresh) { },
+                delegate(string phase, string detail) { });
+            FieldInfo attempts = typeof(CorePipeClient).GetField("_failedAttempts",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo gate = typeof(CorePipeClient).GetField("_retryGate",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            ManualResetEventSlim park = (ManualResetEventSlim)gate.GetValue(client);
+            Check(report, ref failures, !park.IsSet,
+                "retry: the timeout park gate starts unsignaled so the first timeout holds");
+            attempts.SetValue(client, 7);
+            client.RetryConnection();
+            Check(report, ref failures, (int)attempts.GetValue(client) == 0 && park.IsSet,
+                "retry: RetryConnection resets the budget and releases the park");
+
+            List<CatalogItem> items = new List<CatalogItem>();
+            items.Add(new CatalogItem("shortcuts", "keyWinLock", "KeyWinLock", true));
+            items.Add(new CatalogItem("shortcuts", "keyFnLock", "KeyFnLock", true));
+            items.Add(new CatalogItem("shortcuts", "keyOsd", "KeyOSD", true));
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            HashSet<string> features = new HashSet<string>(StringComparer.Ordinal);
+            features.Add("KeyWinLock");
+            features.Add("KeyFnLock");
+            features.Add("KeyOSD");
+            SettingsPage shortcuts = new SettingsPage();
+            shortcuts.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+            FieldInfo rowsPanel = typeof(SettingsPage).GetField("_rowsPanel",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            StackPanel panel = (StackPanel)rowsPanel.GetValue(shortcuts);
+            Grid halves = panel.Children.Count > 0 ? panel.Children[0] as Grid : null;
+            Check(report, ref failures, halves != null && halves.ColumnDefinitions.Count == 2,
+                "shortcuts: the page is split into two halves");
+        }
+
+        private static void ThemeTest(StringBuilder report, ref int failures)
+        {
+            bool hadFlag = false;
+            int originalFlag = 0;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                object raw = key == null ? null : key.GetValue("UiDarkMode");
+                hadFlag = raw is int;
+                if (raw is int) originalFlag = (int)raw;
+            }
+
+            try
+            {
+                Theme.WriteDarkFlag(false);
+                Theme.Apply(false);
+
+                Color paperLight = Theme.Paper.Color;
+                Color cardLight = Theme.White.Color;
+
+                // Realize a button template first: seal-time freezing would already have happened.
+                Button probe = Theme.OutlinedButton("probe", null);
+                probe.Measure(new Size(120, 40));
+                probe.Arrange(new Rect(0, 0, 120, 40));
+                probe.UpdateLayout();
+                probe.ApplyTemplate();
+
+                SolidColorBrush[] all = new SolidColorBrush[]
+                {
+                    Theme.Ink, Theme.Muted, Theme.Line, Theme.Paper, Theme.Green, Theme.Amber, Theme.Red,
+                    Theme.HeaderMuted, Theme.BarFill, Theme.BarHover, Theme.BarPressed, Theme.TileHover,
+                    Theme.TilePressed, Theme.PrimaryHover, Theme.PrimaryPressed, Theme.Header, Theme.HeaderInk,
+                    Theme.White
+                };
+                bool unfrozen = true;
+                for (int i = 0; i < all.Length; i++) if (all[i].IsFrozen) unfrozen = false;
+                Check(report, ref failures, unfrozen,
+                    "theme: shared brushes stay unfrozen after a button template is realized");
+
+                Check(report, ref failures, !ReferenceEquals(Theme.White, Brushes.White),
+                    "theme: White is a mutable instance, not the frozen Brushes.White");
+
+                // Chrome templates must survive ApplyTemplate (triggered by Measure), not just
+                // XamlReader.Parse, which accepts members the loader later rejects.
+                bool chromeLoads = true;
+                try
+                {
+                    ScrollViewer chromeScroll = new ScrollViewer();
+                    Theme.Chrome(chromeScroll);
+                    chromeScroll.Content = new TextBlock();
+                    chromeScroll.Measure(new Size(240, 200));
+                    Slider chromeSlider = new Slider();
+                    Theme.Chrome(chromeSlider);
+                    chromeSlider.Measure(new Size(240, 40));
+                }
+                catch { chromeLoads = false; }
+                Check(report, ref failures, chromeLoads,
+                    "theme: chrome templates load when measured");
+
+                Border surface = Theme.Card(new TextBlock());
+                SolidColorBrush held = (SolidColorBrush)surface.Background;
+                Theme.Apply(true);
+                Check(report, ref failures, ReferenceEquals(surface.Background, held) && held.Color != cardLight,
+                    "theme: dark mode recolors a card through its held brush instance without rebuilding");
+                Check(report, ref failures, Theme.Paper.Color != paperLight,
+                    "theme: dark mode recolors the window paper brush");
+
+                SolidColorBrush hardware = Theme.Brush(0x12, 0x34, 0x56);
+                Color hardwareColor = hardware.Color;
+                Theme.Apply(false);
+                Theme.Apply(true);
+                Check(report, ref failures, hardware.Color == hardwareColor,
+                    "theme: hardware color brushes are unaffected by Apply");
+
+                Theme.Apply(false);
+
+                int fired = 0;
+                Action counter = delegate { fired++; };
+                Theme.Changed += counter;
+                Theme.Apply(true);
+                Theme.Changed -= counter;
+                Check(report, ref failures, fired == 1, "theme: Changed fires once per Apply");
+                Theme.Apply(false);
+
+                string dumpPath = Path.Combine(Path.GetTempPath(), "nuc-theme-" + Guid.NewGuid().ToString("N") + ".json");
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                // Regression: a fired template trigger used to freeze the brush it resolved, which made
+                // Apply throw on the next toggle. Show + focus + Apply must leave every brush mutable.
+                window.Show();
+                window.UpdateLayout();
+                window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
+                string[] probeNames = new string[] { "Ink", "Muted", "Line", "Paper", "Green", "Amber", "Red",
+                    "HeaderMuted", "BarFill", "BarHover", "BarPressed", "TileHover", "TilePressed",
+                    "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White" };
+                Button probeToggle = InvokeThemeToggle(window);
+                if (probeToggle != null) probeToggle.Focus();
+                window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
+                for (int i = 0; i < all.Length; i++)
+                    Check(report, ref failures, !all[i].IsFrozen,
+                        "theme: " + probeNames[i] + " stays unfrozen after focus trigger fires");
+                Theme.Apply(true);
+                for (int i = 0; i < all.Length; i++)
+                    Check(report, ref failures, !all[i].IsFrozen,
+                        "theme: " + probeNames[i] + " stays unfrozen after Apply on a shown window");
+                Theme.Apply(false);
+                window.Close();
+                Border header = InvokeBuildHeader(window);
+                TextBlock title = FindTextBlock(header, SystemInfo.ProductTitle);
+                Check(report, ref failures, ReferenceEquals(header == null ? null : header.Background, Theme.Header),
+                    "theme: header background uses the dedicated Header brush");
+                Check(report, ref failures, ReferenceEquals(title == null ? null : title.Foreground, Theme.HeaderInk),
+                    "theme: header title uses the dedicated HeaderInk brush");
+                Theme.Apply(true);
+                Check(report, ref failures, Theme.Header.Color != Theme.Ink.Color,
+                    "theme: header stays distinct from inverted body ink");
+                Theme.Apply(false);
+
+                Button toggle = InvokeThemeToggle(window);
+                Check(report, ref failures, toggle != null && "深色模式".Equals(toggle.Content as string),
+                    "theme: header toggle offers the dark target while light");
+                bool wasDark = Theme.IsDark;
+                if (toggle != null) toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(report, ref failures, toggle != null && Theme.IsDark == !wasDark,
+                    "theme: header toggle flips the mode");
+                Check(report, ref failures, toggle != null && "浅色模式".Equals(toggle.Content as string),
+                    "theme: header toggle label follows the new mode");
+                if (toggle != null) toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(report, ref failures, Theme.IsDark == wasDark,
+                    "theme: header toggle flips back");
+                try { File.Delete(dumpPath); } catch { }
+
+                Theme.WriteDarkFlag(true);
+                Check(report, ref failures, Theme.ReadDarkFlag(),
+                    "theme: dark flag round-trips through the registry");
+                Theme.WriteDarkFlag(false);
+                Check(report, ref failures, !Theme.ReadDarkFlag(),
+                    "theme: light flag round-trips through the registry");
+            }
+            finally
+            {
+                Theme.Apply(false);
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    if (hadFlag) key.SetValue("UiDarkMode", originalFlag, RegistryValueKind.DWord);
+                    else key.DeleteValue("UiDarkMode", false);
+                }
+            }
+        }
+
         private static Dictionary<string, object> ReadDump(string path)
         {
             return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path)) as Dictionary<string, object>;
@@ -930,6 +1151,26 @@ namespace NUCFix.Ui
             log.Add(StatusLevel.Ok, "message two");
             Check(report, ref failures, page.LatestMessageText == "message two" && !page.HistoryOpen,
                 "control: the latest entry advances and history stays closed");
+            page.MessageBarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.HistoryOpen,
+                "control: the message bar opens history");
+            StackPanel historyPanel = (StackPanel)typeof(ControlPage)
+                .GetField("_historyPanel", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(page);
+            Grid lastRow = historyPanel.Children[historyPanel.Children.Count - 1] as Grid;
+            bool newestAtBottom = false;
+            if (lastRow != null)
+            {
+                foreach (UIElement child in lastRow.Children)
+                {
+                    TextBlock rowText = child as TextBlock;
+                    if (rowText != null && rowText.Text == "message two") newestAtBottom = true;
+                }
+            }
+            Check(report, ref failures, newestAtBottom,
+                "control: history lists the newest entry at the bottom");
+            page.MessageBarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, !page.HistoryOpen,
+                "control: the message bar toggles history closed");
             page.CloseHistory();
         }
 
@@ -1272,7 +1513,7 @@ namespace NUCFix.Ui
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
                 page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "屏显提示（OSD）" &&
                 page.RowLabel(4) == "全屏时显示OSD" && page.RowLabel(5) == "全局快捷键" &&
-                page.RowLabel(6) == "切档快捷键" && page.RowLabel(7) == "狂暴模式快捷键" &&
+                page.RowLabel(6) == "切换档位快捷键" && page.RowLabel(7) == "狂暴模式快捷键" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
                 page.RowState(5) == "ready" && page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
@@ -1902,30 +2143,29 @@ namespace NUCFix.Ui
             LightingPage page = new LightingPage();
             page.Show(snapshot, true, true, true);
 
-            Check(report, ref failures, page.RowCount == 14 &&
-                page.RowLabel(6) == "光条总开关" &&
-                page.RowLabel(7) == "外接电源光条" && page.RowLabel(8) == "外接电源颜色" &&
-                page.RowLabel(9) == "电池光条" && page.RowLabel(10) == "电池颜色" &&
-                page.RowLabel(11) == "呼吸效果" && page.RowLabel(12) == "光条外接电源空闲熄灭" &&
-                page.RowLabel(13) == "光条电池空闲熄灭" &&
+            Check(report, ref failures, page.RowCount == 13 &&
+                page.RowLabel(6) == "外接电源光条" && page.RowLabel(7) == "外接电源颜色" &&
+                page.RowLabel(8) == "电池光条" && page.RowLabel(9) == "电池颜色" &&
+                page.RowLabel(10) == "呼吸效果" && page.RowLabel(11) == "光条外接电源空闲熄灭" &&
+                page.RowLabel(12) == "光条电池空闲熄灭" &&
                 page.RowState(6) == "ready" && page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
-                page.RowState(11) == "ready" && page.RowState(12) == "ready" && page.RowState(13) == "ready",
-                "lightbar: master and seven detail rows render after the keyboard rows");
+                page.RowState(10) == "ready" && page.RowState(11) == "ready" && page.RowState(12) == "ready",
+                "lightbar: seven detail rows render after the keyboard rows");
             Check(report, ref failures, page.RowCurrent(6) == "当前：开" &&
-                page.RowCurrent(7) == "当前：开" && page.RowCurrent(9) == "当前：开" &&
-                page.RowCurrent(8).IndexOf("R100 G0 B0", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(8).IndexOf("Monocolor", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(8).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(10).IndexOf("R0 G0 B100", StringComparison.Ordinal) >= 0 &&
-                page.RowCurrent(11) == "当前：关" &&
-                page.RowCurrent(12) == "当前：不超时 · 生效中" &&
-                page.RowCurrent(13) == "当前：30 秒" &&
+                page.RowCurrent(8) == "当前：开" &&
+                page.RowCurrent(7).IndexOf("R100 G0 B0", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(7).IndexOf("Monocolor", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(7).IndexOf("生效中", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(9).IndexOf("R0 G0 B100", StringComparison.Ordinal) >= 0 &&
+                page.RowCurrent(10) == "当前：关" &&
+                page.RowCurrent(11) == "当前：不超时 · 生效中" &&
+                page.RowCurrent(12) == "当前：30 秒" &&
                 page.LightbarSwitchAc == "true" && page.LightbarSwitchDc == "true" &&
                 page.LightbarSwitchEnabled == "true",
-                "lightbar: levels, effect, breathing, master and timers show the live state");
+                "lightbar: levels, effect, breathing and timers show the live state");
 
             Check(report, ref failures, page.SelectLightbarEnabled(true, "false") &&
-                page.StagedLightbarColorAc == "0|0|0" && page.RowState(7) == "staged" &&
+                page.StagedLightbarColorAc == "0|0|0" && page.RowState(6) == "staged" &&
                 page.PendingChanges().Count == 1 &&
                 page.PendingChanges()[0].Key == "lightbarColorAc" &&
                 page.PendingChanges()[0].Value == "0|0|0",
@@ -1952,17 +2192,11 @@ namespace NUCFix.Ui
                 "lightbar: pending changes follow colors, effects, breathing then timers");
 
             page.Show(snapshot, true, true, true);
-            Check(report, ref failures, page.SelectLightbarMaster("false") &&
-                page.StagedLightbarEnabled == "false" &&
-                page.PendingChanges().Count == 1 &&
-                page.PendingChanges()[0].Key == "lightbarEnabled" &&
-                page.PendingChanges()[0].Value == "false",
-                "lightbar: the master switch stages one transient command");
             Check(report, ref failures, page.SelectLightbarReset(true) &&
-                page.StagedLightbarResetAc == "true" && page.StagedLightbarEnabled == "" &&
+                page.StagedLightbarResetAc == "true" &&
                 page.PendingChanges().Count == 1 &&
                 page.PendingChanges()[0].Key == "lightbarResetAc",
-                "lightbar: a side reset clears the master stage and stages one command");
+                "lightbar: a side reset stages one command");
 
             Dictionary<string, object> remembered = LightbarSnapshot("0|0|0", "0|0|0", "Monocolor",
                 false, 0, 30, "100|0|0", "");
@@ -1985,8 +2219,8 @@ namespace NUCFix.Ui
                 false, 0, 30, "100|100|100", "");
             LightingPage rainbowPage = new LightingPage();
             rainbowPage.Show(rainbow, true, true, true);
-            Check(report, ref failures, rainbowPage.RowCurrent(8).IndexOf("Rainbow", StringComparison.Ordinal) >= 0 &&
-                rainbowPage.RowNote(8).IndexOf("颜色值保留", StringComparison.Ordinal) >= 0 &&
+            Check(report, ref failures, rainbowPage.RowCurrent(7).IndexOf("Rainbow", StringComparison.Ordinal) >= 0 &&
+                rainbowPage.RowNote(7).IndexOf("颜色值保留", StringComparison.Ordinal) >= 0 &&
                 rainbowPage.SelectLightbarEffect(true, "Monocolor") &&
                 rainbowPage.StagedLightbarEffectAc == "Monocolor",
                 "lightbar: a vendor rainbow effect is reported and switching to single color stages the effect");
@@ -2037,17 +2271,16 @@ namespace NUCFix.Ui
                 ControlSpec.CanonicalValue("lightbarEffectAc", "rainbow") == "Rainbow" &&
                 ControlSpec.CanonicalValue("lightbarEffectDc", "Monocolor") == "Monocolor" &&
                 ControlSpec.CanonicalValue("lightbarEffectAc", "Breathing") == null &&
-                ControlSpec.CanonicalValue("lightbarEnabled", "TRUE") == "true" &&
                 ControlSpec.CanonicalValue("lightbarResetAc", "true") == "true" &&
                 ControlSpec.CanonicalValue("lightbarResetDc", "false") == null &&
                 ControlSpec.CanonicalValue("lightbarIdleTimerAc", "18000") == "18000" &&
                 ControlSpec.CanonicalValue("lightbarIdleTimerDc", "18001") == null &&
                 ControlSpec.LevelsLabel("100|0|50") == "R100 G0 B50" &&
                 ControlSpec.Find("lightbarEffectAc") != null &&
-                ControlSpec.Find("lightbarEnabled") != null &&
+                ControlSpec.Find("lightbarEnabled") == null &&
                 ControlSpec.Find("lightbarResetDc") != null &&
                 ControlSpec.Find("lightbarEnabledAc") == null,
-                "lightbar: levels, effects, master, reset and the vendor timer ceiling canonicalize");
+                "lightbar: levels, effects, reset and the vendor timer ceiling canonicalize");
         }
 
         private static void LightingPageTest(StringBuilder report, ref int failures)
@@ -2058,7 +2291,7 @@ namespace NUCFix.Ui
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
             page.Show(snapshot, true, true, true);
 
-            Check(report, ref failures, page.RowCount == 14 &&
+            Check(report, ref failures, page.RowCount == 13 &&
                 page.RowLabel(0) == "键盘灯" && page.RowLabel(1) == "单区颜色" &&
                 page.RowLabel(2) == "外接电源亮度" && page.RowLabel(3) == "电池亮度" &&
                 page.RowLabel(4) == "外接电源空闲熄灭" && page.RowLabel(5) == "电池空闲熄灭" &&
@@ -2173,7 +2406,7 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
             unreadPage.Show(unread, true, true, true);
-            Check(report, ref failures, unreadPage.RowCount == 14 &&
+            Check(report, ref failures, unreadPage.RowCount == 13 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "unknown" &&
@@ -3212,7 +3445,7 @@ namespace NUCFix.Ui
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "lighting" &&
                     UiState.GetString(dump, "group") == "lighting" &&
-                    UiState.GetInt(dump, "lightingRowCount") == 14 &&
+                    UiState.GetInt(dump, "lightingRowCount") == 13 &&
                     UiState.GetBool(dump, "keyboardLedsEnabled") &&
                     UiState.GetBool(dump, "keyboardLedsEnabledKnown") &&
                     UiState.GetString(dump, "keyboardColor") == "00FF00" &&

@@ -72,8 +72,6 @@ namespace NUCFix.Ui
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
             new ControlSpec("keyboardIdleTimerDc", "lighting", "电池空闲熄灭",
                 new string[] { "0", "5", "30", "60", "300", "1800" }, UiState.IdleTimerText),
-            new ControlSpec("lightbarEnabled", "lighting", "光条总开关",
-                new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("lightbarColorAc", "lighting", "光条外接电源颜色",
                 new string[0], LevelsLabel),
             new ControlSpec("lightbarColorDc", "lighting", "光条电池颜色",
@@ -107,7 +105,7 @@ namespace NUCFix.Ui
                 new string[] { "false", "true" }, BoolLabel);
 
         public static readonly ControlSpec HotkeyProfileNextSpec =
-            new ControlSpec("hotkeyProfileNext", "shortcuts", "切档快捷键",
+            new ControlSpec("hotkeyProfileNext", "shortcuts", "切换档位快捷键",
                 new string[] { }, HotkeyLabel);
 
         public static readonly ControlSpec HotkeyBenchmarkSpec =
@@ -189,7 +187,6 @@ namespace NUCFix.Ui
                 || item == "hotkeyProfileNext"
                 || item == "hotkeyBenchmark"
                 || item == "keyboardLedsEnabled"
-                || item == "lightbarEnabled"
                 || item == "lightbarBreathing")
             {
                 if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "true";
@@ -889,10 +886,14 @@ namespace NUCFix.Ui
             cardGrid.Children.Add(_summary);
 
             _rowsPanel = new StackPanel();
-            _rowsPanel.Margin = new Thickness(0, 4, 0, 0);
+            _rowsPanel.Margin = new Thickness(0, 0, 0, 0);
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            // A permanent gap above the viewport keeps the clip line below the title, so scrolled
+            // rows can never touch it (FanPage gets the same gap from its info row).
+            scroll.Margin = new Thickness(0, 12, 0, 0);
+            Theme.Chrome(scroll);
             scroll.Content = _rowsPanel;
             Grid.SetRow(scroll, 2);
             cardGrid.Children.Add(scroll);
@@ -942,23 +943,21 @@ namespace NUCFix.Ui
 
             if (CurrentGroup == "shortcuts")
             {
-                // Explicit order: the NumPad switch belongs directly above the OSD rows, which
-                // the catalogue loop cannot express because NumPad is a UI-local preference.
-                string[] order =
-                {
-                    "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen",
-                    "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark"
-                };
-                for (int i = 0; i < order.Length; i++)
-                {
-                    ControlSpec spec = ControlSpec.Find(order[i]);
-                    if (spec == null) continue;
-                    bool local = spec == ControlSpec.NumLockPreference || spec == ControlSpec.FullscreenPreference
-                        || spec == ControlSpec.HotkeyEnabledPreference
-                        || spec == ControlSpec.HotkeyProfileNextSpec || spec == ControlSpec.HotkeyBenchmarkSpec;
-                    if (!local && FindCatalogItem(spec.Item) == null) continue;
-                    AddRow(spec);
-                }
+                // Two halves: the switches on the left, the three global-hotkey controls right.
+                Grid halves = new Grid();
+                halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                StackPanel left = new StackPanel();
+                StackPanel right = new StackPanel();
+                right.Margin = new Thickness(14, 0, 0, 0);
+                Grid.SetColumn(left, 0);
+                Grid.SetColumn(right, 1);
+                halves.Children.Add(left);
+                halves.Children.Add(right);
+                _rowsPanel.Children.Add(halves);
+
+                AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen" }, left);
+                AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark" }, right);
             }
             else
             {
@@ -967,7 +966,7 @@ namespace NUCFix.Ui
                     ControlSpec spec = ControlSpec.All[i];
                     if (spec.Group != CurrentGroup) continue;
                     if (FindCatalogItem(spec.Item) == null) continue;
-                    AddRow(spec);
+                    AddRow(spec, _rowsPanel);
                 }
             }
 
@@ -987,7 +986,21 @@ namespace NUCFix.Ui
             }
         }
 
-        private RowView AddRow(ControlSpec spec)
+        private void AddShortcutRows(string[] order, Panel target)
+        {
+            for (int i = 0; i < order.Length; i++)
+            {
+                ControlSpec spec = ControlSpec.Find(order[i]);
+                if (spec == null) continue;
+                bool local = spec == ControlSpec.NumLockPreference || spec == ControlSpec.FullscreenPreference
+                    || spec == ControlSpec.HotkeyEnabledPreference
+                    || spec == ControlSpec.HotkeyProfileNextSpec || spec == ControlSpec.HotkeyBenchmarkSpec;
+                if (!local && FindCatalogItem(spec.Item) == null) continue;
+                AddRow(spec, target);
+            }
+        }
+
+        private RowView AddRow(ControlSpec spec, Panel target)
         {
             RowView row = new RowView();
             row.Spec = spec;
@@ -1066,7 +1079,7 @@ namespace NUCFix.Ui
                 rowGrid.Children.Add(row.Options);
             }
 
-            _rowsPanel.Children.Add(rowGrid);
+            target.Children.Add(rowGrid);
             _rows.Add(row);
             return row;
         }
@@ -1232,7 +1245,7 @@ namespace NUCFix.Ui
                 hint.FontSize = 10;
                 hint.Foreground = Theme.Muted;
                 hint.VerticalAlignment = VerticalAlignment.Center;
-                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空（不监听）";
+                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空";
                 row.Options.Children.Add(hint);
                 return;
             }

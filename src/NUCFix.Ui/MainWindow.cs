@@ -8,7 +8,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace NUCFix.Ui
@@ -36,6 +35,8 @@ namespace NUCFix.Ui
         private ContentControl _host;
         private TextBlock _statusText;
         private TextBlock _subtitleText;
+        private Button _themeToggle;
+        private Button _retryButton;
 
         private Dictionary<string, object> _snapshot;
         private string _phase = "connecting";
@@ -127,6 +128,8 @@ namespace NUCFix.Ui
                 return ConfirmDialog.Show(this, title, body, confirmText, cancelText);
             };
 
+            Theme.Apply(Theme.ReadDarkFlag());
+
             Title = "NUC控制台";
             Width = 960;
             Height = 720;
@@ -137,6 +140,10 @@ namespace NUCFix.Ui
             FontFamily = Theme.UiFont;
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            SourceInitialized += delegate { NativeTheme.ApplyDarkCaption(this, Theme.IsDark); };
+            // The history Popup is a topmost HWND; without this it stays floating over other
+            // windows when the console loses focus.
+            Deactivated += delegate { _controlPage.CloseHistory(); };
 
             _controlPage = new ControlPage(_messages);
             _monitorPage = new MonitorPage();
@@ -227,7 +234,7 @@ namespace NUCFix.Ui
         private Border BuildHeader()
         {
             Border header = new Border();
-            header.Background = Theme.Ink;
+            header.Background = Theme.Header;
             header.Padding = new Thickness(18, 14, 18, 14);
 
             DockPanel panel = new DockPanel();
@@ -247,57 +254,68 @@ namespace NUCFix.Ui
             DockPanel.SetDock(_statusText, Dock.Right);
             panel.Children.Add(_statusText);
 
+            _themeToggle = Theme.BarButton("", delegate { ToggleTheme(); });
+            _themeToggle.MinHeight = 26;
+            _themeToggle.Height = 26;
+            _themeToggle.Padding = new Thickness(10, 0, 10, 0);
+            _themeToggle.FontSize = 11;
+            _themeToggle.Margin = new Thickness(0, 0, 12, 0);
+            _themeToggle.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(_themeToggle, "ThemeToggle");
+            DockPanel.SetDock(_themeToggle, Dock.Right);
+            panel.Children.Add(_themeToggle);
+            UpdateThemeToggleText();
+
+            _retryButton = Theme.BarButton("重试服务连接", delegate { RetryServiceConnection(); });
+            _retryButton.MinHeight = 26;
+            _retryButton.Height = 26;
+            _retryButton.Padding = new Thickness(10, 0, 10, 0);
+            _retryButton.FontSize = 11;
+            _retryButton.Margin = new Thickness(0, 0, 12, 0);
+            _retryButton.VerticalAlignment = VerticalAlignment.Center;
+            _retryButton.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetAutomationId(_retryButton, "RetryConnection");
+            DockPanel.SetDock(_retryButton, Dock.Right);
+            panel.Children.Add(_retryButton);
+
             StackPanel titles = new StackPanel();
             TextBlock title = new TextBlock();
-            title.Text = "NUC控制台";
+            title.Text = SystemInfo.ProductTitle;
             title.FontSize = 20;
             title.FontWeight = FontWeights.Bold;
-            title.Foreground = Theme.White;
+            title.Foreground = Theme.HeaderInk;
             _subtitleText = new TextBlock();
-            _subtitleText.Text = "控制台总览";
+            _subtitleText.Text = SystemInfo.WindowsDisplay;
             _subtitleText.FontSize = 11;
             _subtitleText.Foreground = Theme.HeaderMuted;
             _subtitleText.Margin = new Thickness(0, 3, 0, 0);
             titles.Children.Add(title);
             titles.Children.Add(_subtitleText);
 
-            StackPanel brand = new StackPanel();
-            brand.Orientation = Orientation.Horizontal;
-            ImageSource markSource = LoadHeaderMark();
-            if (markSource != null)
-            {
-                Image mark = new Image();
-                mark.Source = markSource;
-                mark.Width = 24;
-                mark.Height = 24;
-                mark.Stretch = Stretch.Uniform;
-                mark.VerticalAlignment = VerticalAlignment.Center;
-                mark.Margin = new Thickness(0, 0, 10, 0);
-                RenderOptions.SetBitmapScalingMode(mark, BitmapScalingMode.HighQuality);
-                AutomationProperties.SetAutomationId(mark, "HeaderMark");
-                brand.Children.Add(mark);
-            }
-            brand.Children.Add(titles);
-            DockPanel.SetDock(brand, Dock.Left);
-            panel.Children.Add(brand);
+            DockPanel.SetDock(titles, Dock.Left);
+            panel.Children.Add(titles);
 
             header.Child = panel;
             return header;
         }
 
-        private static ImageSource LoadHeaderMark()
+        private void UpdateThemeToggleText()
         {
-            using (Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("NUCFixHeaderMark"))
-            {
-                if (stream == null) return null;
-                BitmapImage image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.StreamSource = stream;
-                image.EndInit();
-                image.Freeze();
-                return image;
-            }
+            if (_themeToggle != null) _themeToggle.Content = Theme.IsDark ? "浅色模式" : "深色模式";
+        }
+
+        private void ToggleTheme()
+        {
+            Theme.Apply(!Theme.IsDark);
+            Theme.WriteDarkFlag(Theme.IsDark);
+            UpdateThemeToggleText();
+            NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
+        }
+
+        private void RetryServiceConnection()
+        {
+            _client.RetryConnection();
+            if (_retryButton != null) _retryButton.Visibility = Visibility.Collapsed;
         }
 
         private void NavigateTo(string page)
@@ -309,7 +327,6 @@ namespace NUCFix.Ui
                 _page = "monitor";
                 _group = "";
                 _groupState = "";
-                _subtitleText.Text = "监控面板";
             }
             else if (page == "lighting")
             {
@@ -317,7 +334,6 @@ namespace NUCFix.Ui
                 _page = "lighting";
                 _group = "lighting";
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · 灯效";
             }
             else if (page == "fan")
             {
@@ -325,7 +341,6 @@ namespace NUCFix.Ui
                 _page = "fan";
                 _group = "fan";
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · 风扇";
             }
             else if (page == "display")
             {
@@ -333,7 +348,6 @@ namespace NUCFix.Ui
                 _page = "display";
                 _group = "display";
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · 显示设置";
             }
             else if (page == "settings" && _settingsPage.CurrentGroup.Length > 0)
             {
@@ -342,7 +356,6 @@ namespace NUCFix.Ui
                 _page = "settings";
                 _group = _settingsPage.CurrentGroup;
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · " + (group != null ? group.Title : _settingsPage.CurrentGroup);
             }
             else if (page == "profileConfig" && _settingsPage.CurrentGroup == "performance")
             {
@@ -350,7 +363,6 @@ namespace NUCFix.Ui
                 _page = "profileConfig";
                 _group = "performance";
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · 性能档位高级设置";
             }
             else if (page == "powerWall" && _settingsPage.CurrentGroup == "performance")
             {
@@ -358,14 +370,12 @@ namespace NUCFix.Ui
                 _page = "powerWall";
                 _group = "performance";
                 _groupState = "ready";
-                _subtitleText.Text = "控制台 · 功耗墙";
             }
             else if (page == "placeholder" && _group.Length > 0)
             {
                 ControlGroup group = ControlPage.FindGroup(_group);
                 _host.Content = _placeholderPage.Root;
                 _page = "placeholder";
-                _subtitleText.Text = "控制台 · " + (group != null ? group.Title : _group);
             }
             else
             {
@@ -373,7 +383,6 @@ namespace NUCFix.Ui
                 _page = "control";
                 _group = "";
                 _groupState = "";
-                _subtitleText.Text = "控制台总览";
             }
             Dump();
         }
@@ -565,6 +574,14 @@ namespace NUCFix.Ui
                 if (_lastPhaseLogged == "disconnected") return;
                 AppendMessage(StatusLevel.Error, UiState.MessageText("disconnected", detail));
                 _lastPhaseLogged = "disconnected";
+                return;
+            }
+
+            if (phase == "timeout")
+            {
+                if (_lastPhaseLogged == "timeout") return;
+                AppendMessage(StatusLevel.Error, "服务连接超时，已停止重试");
+                _lastPhaseLogged = "timeout";
                 return;
             }
 
@@ -765,8 +782,17 @@ namespace NUCFix.Ui
         {
             if (_statusText == null) return;
             _statusText.Text = UiState.StatusText(_snapshot, _phase);
-            StatusLevel level = UiState.Level(_snapshot, _phase);
-            _statusText.Foreground = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+            if (_phase == "timeout")
+            {
+                _statusText.Foreground = Theme.Alert;
+            }
+            else
+            {
+                StatusLevel level = UiState.Level(_snapshot, _phase);
+                _statusText.Foreground = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+            }
+            if (_retryButton != null)
+                _retryButton.Visibility = _phase == "timeout" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void ObserveWrite(Dictionary<string, object> snapshot)
@@ -1518,7 +1544,6 @@ namespace NUCFix.Ui
                 state["lightingStagedLightbarColorDc"] = _lightingPage.StagedLightbarColorDc;
                 state["lightingStagedLightbarEffectAc"] = _lightingPage.StagedLightbarEffectAc;
                 state["lightingStagedLightbarEffectDc"] = _lightingPage.StagedLightbarEffectDc;
-                state["lightingStagedLightbarEnabled"] = _lightingPage.StagedLightbarEnabled;
                 state["lightingStagedLightbarResetAc"] = _lightingPage.StagedLightbarResetAc;
                 state["lightingStagedLightbarResetDc"] = _lightingPage.StagedLightbarResetDc;
                 state["lightingStagedLightbarBreathing"] = _lightingPage.StagedLightbarBreathing;

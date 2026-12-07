@@ -57,7 +57,7 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
   /out:"src\NUCFix.Ui\bin\NUCFix.Ui.exe" ^
   /win32icon:"%APPICON%" ^
   /lib:"%CSCDIR%WPF" ^
-  /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
+  /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll /r:System.Management.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
   src\NUCFix.Ui\*.cs
 if errorlevel 1 exit /b 1

@@ -16,6 +16,7 @@ namespace NUCFix.Ui
             IsReadOnlyCaretVisible = false;
             Width = 200;
             TextAlignment = TextAlignment.Center;
+            Theme.Chrome(this);
             PreviewKeyDown += OnPreviewKeyDown;
         }
 

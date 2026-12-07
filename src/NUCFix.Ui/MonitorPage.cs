@@ -197,6 +197,7 @@ namespace NUCFix.Ui
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            Theme.Chrome(scroll);
             _metricsText = new TextBlock();
             _metricsText.Text = "暂无指标";
             _metricsText.FontFamily = Theme.MonoFont;

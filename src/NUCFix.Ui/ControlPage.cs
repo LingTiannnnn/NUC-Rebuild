@@ -5,7 +5,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace NUCFix.Ui
 {
@@ -281,6 +283,7 @@ namespace NUCFix.Ui
             Grid.SetRow(bottom, 1);
             root.Children.Add(bottom);
 
+            root.PreviewMouseLeftButtonDown += OnRootPreviewMouseDown;
             Root = root;
         }
 
@@ -342,7 +345,7 @@ namespace NUCFix.Ui
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _messageBar = Theme.BarButton(BuildMessageContent(), delegate { OpenHistory(); });
+            _messageBar = Theme.BarButton(BuildMessageContent(), delegate { ToggleHistory(); });
             _messageBar.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             _messageBar.Margin = new Thickness(0, 0, 6, 0);
             AutomationProperties.SetAutomationId(_messageBar, "MessageBar");
@@ -409,6 +412,7 @@ namespace NUCFix.Ui
             _historyScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             _historyScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             _historyScroll.MaxHeight = 240;
+            Theme.Chrome(_historyScroll);
             _historyScroll.Content = _historyPanel;
 
             _historyTitle = new TextBlock();
@@ -431,13 +435,13 @@ namespace NUCFix.Ui
             _historyPopup = new Popup();
             _historyPopup.Child = frame;
             _historyPopup.Placement = PlacementMode.Top;
-            _historyPopup.StaysOpen = false;
+            _historyPopup.StaysOpen = true;
             _historyPopup.AllowsTransparency = false;
             _historyPopup.PopupAnimation = PopupAnimation.None;
             _historyPopup.Opened += delegate
             {
                 RefreshHistory();
-                _historyScroll.ScrollToTop();
+                ScrollHistoryToEnd();
             };
         }
 
@@ -447,6 +451,36 @@ namespace NUCFix.Ui
             _historyPopup.PlacementTarget = _messageBar;
             _historyPopup.Width = Math.Max(420, _messageBar.ActualWidth);
             _historyPopup.IsOpen = true;
+        }
+
+        private void ToggleHistory()
+        {
+            if (HistoryOpen) CloseHistory();
+            else OpenHistory();
+        }
+
+        private void ScrollHistoryToEnd()
+        {
+            _historyScroll.Dispatcher.BeginInvoke(new Action(delegate { _historyScroll.ScrollToEnd(); }),
+                DispatcherPriority.Background);
+        }
+
+        // StaysOpen is true so the bar can toggle; close when the user clicks elsewhere on the page.
+        private void OnRootPreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (_historyPopup == null || !_historyPopup.IsOpen) return;
+            if (IsWithin(e.OriginalSource as DependencyObject, _messageBar)) return;
+            CloseHistory();
+        }
+
+        private static bool IsWithin(DependencyObject node, DependencyObject ancestor)
+        {
+            while (node != null)
+            {
+                if (ReferenceEquals(node, ancestor)) return true;
+                node = VisualTreeHelper.GetParent(node);
+            }
+            return false;
         }
 
         private void RefreshHistory()
@@ -465,7 +499,9 @@ namespace NUCFix.Ui
                 return;
             }
 
-            for (int i = 0; i < messages.Length; i++)
+            // Recent() is newest-first; the popup opens upward, so render oldest-first and keep the
+            // newest entry at the bottom where the scroll rests.
+            for (int i = messages.Length - 1; i >= 0; i--)
             {
                 _historyPanel.Children.Add(BuildHistoryRow(messages[i]));
             }
@@ -511,7 +547,11 @@ namespace NUCFix.Ui
         private void OnLogChanged()
         {
             UpdateLatestMessage();
-            if (_historyPopup != null && _historyPopup.IsOpen) RefreshHistory();
+            if (_historyPopup != null && _historyPopup.IsOpen)
+            {
+                RefreshHistory();
+                ScrollHistoryToEnd();
+            }
         }
 
         private void UpdateLatestMessage()
