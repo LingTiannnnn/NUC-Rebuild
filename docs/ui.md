@@ -18,7 +18,7 @@
 
 ## 配色与主题
 
-- 调色板是 `Theme` 的 18 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题。
+- 调色板是 `Theme` 的 19 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）。
 - 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；因为 240 余处引用持有的是同一实例，页面、按钮模板状态、曲线图都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
 - 深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
 - **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色下页头仍是深色带，白色标识继续成立；不得让页头随正文反色变成亮带。
@@ -46,7 +46,7 @@
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
-- 一级格显示标题、态徽标、一行范围摘要与进入/查看；占位页只显示原因，不出现控件、不发写请求。`pending` 不再附加「该分组在能力目录中尚未标记为已接管」一句；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
+- 一级格自上而下显示图标、标题与态徽标、一行范围摘要、进入/查看。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页只显示原因，不出现控件、不发写请求。`pending` 不再附加「该分组在能力目录中尚未标记为已接管」一句；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
 - 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace NUCFix.Ui
@@ -56,6 +57,7 @@ namespace NUCFix.Ui
 
         private readonly MessageLog _log;
         private readonly List<Button> _tiles = new List<Button>();
+        private readonly List<Path> _icons = new List<Path>();
         private readonly Dictionary<string, TileView> _tileViews = new Dictionary<string, TileView>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _states = new Dictionary<string, string>(StringComparer.Ordinal);
         private CatalogModel _catalog;
@@ -223,6 +225,11 @@ namespace NUCFix.Ui
             return _tiles[index];
         }
 
+        public Path TileIcon(int index)
+        {
+            return _icons[index];
+        }
+
         public string LatestMessageText
         {
             get { return _messageText.Text; }
@@ -292,8 +299,14 @@ namespace NUCFix.Ui
             Grid content = new Grid();
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Path icon = TileIcons.Create(group.Key);
+            _icons.Add(icon);
+            Grid.SetRow(icon, 0);
+            content.Children.Add(icon);
 
             DockPanel header = new DockPanel();
             header.LastChildFill = false;
@@ -312,7 +325,8 @@ namespace NUCFix.Ui
             DockPanel.SetDock(badge, Dock.Right);
             header.Children.Add(badge);
 
-            Grid.SetRow(header, 0);
+            header.Margin = new Thickness(0, 3.5, 0, 0);
+            Grid.SetRow(header, 1);
             content.Children.Add(header);
 
             TextBlock summary = new TextBlock();
@@ -322,7 +336,7 @@ namespace NUCFix.Ui
             summary.TextWrapping = TextWrapping.Wrap;
             summary.VerticalAlignment = VerticalAlignment.Top;
             summary.Margin = new Thickness(0, 14, 0, 0);
-            Grid.SetRow(summary, 1);
+            Grid.SetRow(summary, 2);
             content.Children.Add(summary);
 
             enter = new TextBlock();
@@ -330,7 +344,7 @@ namespace NUCFix.Ui
             enter.FontSize = 11;
             enter.Foreground = Theme.Muted;
             enter.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetRow(enter, 3);
+            Grid.SetRow(enter, 4);
             content.Children.Add(enter);
 
             return content;

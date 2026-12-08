@@ -32,6 +32,8 @@ namespace NUCFix.Ui
         public static readonly SolidColorBrush Header = Brush(0x22, 0x26, 0x2E);
         public static readonly SolidColorBrush HeaderInk = Brush(0xFF, 0xFF, 0xFF);
         public static readonly SolidColorBrush White = Brush(0xFF, 0xFF, 0xFF);
+        // Tile icons are knocked-out tiles: the glyph shows the card behind them.
+        public static readonly SolidColorBrush IconMark = Brush(0x00, 0x00, 0x00);
 
         public static readonly FontFamily UiFont = new FontFamily("Microsoft YaHei UI");
         public static readonly FontFamily MonoFont = new FontFamily("Consolas");
@@ -82,7 +84,8 @@ namespace NUCFix.Ui
                 MakeEntry(PrimaryHover, 0xCB, 0xD5, 0xE4),
                 MakeEntry(PrimaryPressed, 0xFF, 0xFF, 0xFF),
                 MakeEntry(Header, 0x10, 0x16, 0x1E),
-                MakeEntry(HeaderInk, 0xF2, 0xF5, 0xFA)
+                MakeEntry(HeaderInk, 0xF2, 0xF5, 0xFA),
+                MakeEntry(IconMark, 0xFF, 0xFF, 0xFF)
             };
         }
 

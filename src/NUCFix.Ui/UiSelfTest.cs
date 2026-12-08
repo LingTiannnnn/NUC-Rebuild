@@ -857,7 +857,7 @@ namespace NUCFix.Ui
                     Theme.Ink, Theme.Muted, Theme.Line, Theme.Paper, Theme.Green, Theme.Amber, Theme.Red,
                     Theme.HeaderMuted, Theme.BarFill, Theme.BarHover, Theme.BarPressed, Theme.TileHover,
                     Theme.TilePressed, Theme.PrimaryHover, Theme.PrimaryPressed, Theme.Header, Theme.HeaderInk,
-                    Theme.White
+                    Theme.White, Theme.IconMark
                 };
                 bool unfrozen = true;
                 for (int i = 0; i < all.Length; i++) if (all[i].IsFrozen) unfrozen = false;
@@ -918,7 +918,7 @@ namespace NUCFix.Ui
                 window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
                 string[] probeNames = new string[] { "Ink", "Muted", "Line", "Paper", "Green", "Amber", "Red",
                     "HeaderMuted", "BarFill", "BarHover", "BarPressed", "TileHover", "TilePressed",
-                    "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White" };
+                    "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White", "IconMark" };
                 Button probeToggle = InvokeThemeToggle(window);
                 if (probeToggle != null) probeToggle.Focus();
                 window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
@@ -1224,6 +1224,29 @@ namespace NUCFix.Ui
                 if (page.TileTitle(i) != expected[i] || page.TileState(i) != "pending") titles = false;
             }
             Check(report, ref failures, titles, "control: tile titles and states are stable");
+
+            bool icons = true;
+            for (int i = 0; i < page.TileCount; i++)
+            {
+                var icon = page.TileIcon(i);
+                if (icon == null || icon.Data == null ||
+                    Math.Abs(icon.Data.Bounds.Width - 33) > 0.01 ||
+                    Math.Abs(icon.Data.Bounds.Height - 33) > 0.01 ||
+                    !ReferenceEquals(icon.Fill, Theme.IconMark)) icons = false;
+            }
+            Check(report, ref failures, icons,
+                "control: six tiles carry theme-colored icons inside the viewBox margin");
+
+            bool wasDark = Theme.IsDark;
+            Theme.Apply(false);
+            Color iconLight = Theme.IconMark.Color;
+            Theme.Apply(true);
+            Color iconDark = Theme.IconMark.Color;
+            Theme.Apply(wasDark);
+            Check(report, ref failures,
+                iconLight.R == 0 && iconLight.G == 0 && iconLight.B == 0 &&
+                iconDark.R == 0xFF && iconDark.G == 0xFF && iconDark.B == 0xFF,
+                "control: tile icons follow the theme in place");
 
             page.TileButton(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             page.RestoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
