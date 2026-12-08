@@ -44,6 +44,16 @@ internal static class Program
 {
     private const string DefaultAddress = "ws://localhost:58594/UniwillService";
 
+    private static int CpuFieldCount(ProbeCallback cb)
+    {
+        lock (cb.Last)
+        {
+            SystemMonitorData cpu;
+            if (cb.Last.TryGetValue(SysMonType.Cpu, out cpu) && cpu.Data != null) return cpu.Data.Count;
+        }
+        return 0;
+    }
+
     private static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -83,7 +93,93 @@ internal static class Program
             Console.WriteLine("subscribe=" + ok + " types=" + all.Length);
 
             int seconds = args.Length > 2 ? int.Parse(args[2]) : 5;
-            Thread.Sleep(seconds * 1000);
+            if (mode == "watchcpu")
+            {
+                for (int i = 1; i <= 30; i++)
+                {
+                    Thread.Sleep(1000);
+                    string sample = "";
+                    lock (cb.Last)
+                    {
+                        SystemMonitorData cpu;
+                        if (cb.Last.TryGetValue(SysMonType.Cpu, out cpu) && cpu.Data != null)
+                        {
+                            foreach (KeyValuePair<string, string> pair in cpu.Data) sample += " " + pair.Key + "=" + pair.Value;
+                        }
+                    }
+                    Console.WriteLine("t=" + i + "s cpu=" + sample.Trim());
+                }
+            }
+            else if (mode == "keys")
+            {
+                for (int i = 1; i <= 4; i++)
+                {
+                    Thread.Sleep(4000);
+                    string error = null;
+                    try { proxy.GetCurrentKeyStates(); } catch (Exception ex) { error = ex.GetType().Name; }
+                    Thread.Sleep(1000);
+                    Console.WriteLine("keys round " + i + " at ~" + (i * 5) + "s error=" + (error ?? "-") + " cpuFields=" + CpuFieldCount(cb));
+                }
+            }
+            else if (mode == "bisect")
+            {
+                Thread.Sleep(4000);
+                Console.WriteLine("step 0 cpuFields=" + CpuFieldCount(cb));
+                List<string> names = new List<string>();
+                List<Action> calls = new List<Action>();
+                calls.Add(delegate { proxy.GetSupportedFeatures(); }); names.Add("features");
+                calls.Add(delegate { proxy.GetCurrentState(); }); names.Add("state");
+                calls.Add(delegate { proxy.GetCurrentProfiles(); }); names.Add("profiles");
+                calls.Add(delegate { proxy.GetBatteryChargingLevel(); proxy.GetBatteryMode(); }); names.Add("battery");
+                calls.Add(delegate { proxy.GetWhisperModeType(); proxy.GetWhisperModeFps(); }); names.Add("whisper");
+                calls.Add(delegate { proxy.GetCurrentKeyStates(); }); names.Add("keys");
+                calls.Add(delegate { proxy.GetSavedDisplayModes(); }); names.Add("displayModes");
+                calls.Add(delegate { proxy.GetCurrentKeyboardLedProfile(); }); names.Add("keyboard");
+                calls.Add(delegate { proxy.GetIdleTimerValue(); }); names.Add("keyboardIdle");
+                calls.Add(delegate { proxy.GetCurrentLightbarProfile(); }); names.Add("lightbar");
+                calls.Add(delegate { proxy.GetLightBarIdleTimerValue(); }); names.Add("lightbarIdle");
+                calls.Add(delegate { proxy.GetProjectAuroraState(); }); names.Add("aurora");
+                calls.Add(delegate { proxy.RestoreFanCurve(1, FanType.Cpu, true); }); names.Add("fanCurve");
+
+                for (int i = 0; i < calls.Count; i++)
+                {
+                    string error = null;
+                    try { calls[i](); } catch (Exception ex) { error = ex.GetType().Name; }
+                    Thread.Sleep(4000);
+                    int count = CpuFieldCount(cb);
+                    string sample = "";
+                    lock (cb.Last)
+                    {
+                        SystemMonitorData cpu;
+                        if (cb.Last.TryGetValue(SysMonType.Cpu, out cpu) && cpu.Data != null)
+                        {
+                            foreach (KeyValuePair<string, string> pair in cpu.Data) sample += " " + pair.Key + "=" + pair.Value;
+                        }
+                    }
+                    Console.WriteLine("step " + (i + 1) + " " + names[i] + " error=" + (error ?? "-") + " cpuFields=" + count + sample);
+                    if (count > 0) break;
+                }
+            }
+            else if (mode == "resub")
+            {
+                DateTime end = DateTime.UtcNow.AddSeconds(seconds);
+                while (DateTime.UtcNow < end)
+                {
+                    Thread.Sleep(3000);
+                    bool again = proxy.SysMonitorSubscribe(new List<SysMonType>(all));
+                    int cpuFields = 0;
+                    lock (cb.Last)
+                    {
+                        SystemMonitorData cpu;
+                        if (cb.Last.TryGetValue(SysMonType.Cpu, out cpu) && cpu.Data != null) cpuFields = cpu.Data.Count;
+                    }
+                    Console.WriteLine("resub=" + again + " cpuFields=" + cpuFields + " notifications=" + cb.Notifications);
+                }
+            }
+            else
+            {
+                Thread.Sleep(seconds * 1000);
+            }
 
             Console.WriteLine("notifications=" + cb.Notifications);
             lock (cb.Last)
@@ -91,10 +187,8 @@ internal static class Program
                 foreach (KeyValuePair<SysMonType, SystemMonitorData> kv in cb.Last)
                 {
                     string sample = "";
-                    int n = 0;
                     foreach (KeyValuePair<string, string> d in kv.Value.Data)
                     {
-                        if (n++ == 3) break;
                         sample += " " + d.Key + "=" + d.Value;
                     }
                     Console.WriteLine("  " + kv.Key + " fields=" + kv.Value.Data.Count + sample);

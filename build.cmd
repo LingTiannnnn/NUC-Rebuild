@@ -139,5 +139,12 @@ if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" "tools\repro\NUCFix.Contracts.dll" >nul
 if errorlevel 1 exit /b 1
 
+"%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
+  /out:"tools\repro\ContractProbe.exe" ^
+  /r:System.dll /r:System.Core.dll /r:System.ServiceModel.dll ^
+  /r:"src\NUCFix.Contracts\bin\NUCFix.Contracts.dll" ^
+  tools\repro\ContractProbe.cs
+if errorlevel 1 exit /b 1
+
 popd
 exit /b 0
