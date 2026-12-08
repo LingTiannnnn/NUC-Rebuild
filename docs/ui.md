@@ -131,13 +131,13 @@
 
 | 行 | 选项 | 规则 |
 |---|---|---|
-| AC/DC 开关 | 开/关 | 派生控件：live 颜色非全 0 即开；关闭暂存颜色 `0|0|0` + 该侧效果 `Monocolor`，呼吸不动 |
+| AC/DC 开关 | 开/关 | 派生控件：该侧 `Monocolor` 且颜色全 0 才算关，`Rainbow` 配 `0|0|0` 仍亮、显示开；关闭暂存颜色 `0|0|0` 与该侧效果 `Monocolor`（已熄灭侧不重复写），呼吸不动；已点亮侧选开不产生暂存 |
 | AC/DC 颜色 | R/G/B 三个 0–100 滑条 + 数值 + 色块；单色/彩虹分段按钮；恢复默认按钮 | 颜色 `lightbarColorAc/Dc`；效果 `lightbarEffectAc/Dc`；恢复默认 `lightbarResetAc/Dc` |
 | 全局呼吸 | 开/关 | `lightbarBreathing` |
 | AC/DC 空闲熄灭 | 与键盘相同的六档 | `lightbarIdleTimerAc/Dc` |
 
 - 分侧开：暂存 Core 记忆的上次非零颜色与上次效果（`lightbarLastColorAc/Dc`、`lightbarLastEffectAc/Dc`），无记忆用白色 `100|100|100` + `Monocolor`；开关行与颜色行共享同侧暂存，同侧颜色只发一条写。
-- 记忆随状态文件 `memory` 段跨 Core 重启保留。光条无独立总开关：厂商只有 AC/DC 两套配置，「任一侧开启」仅作 dump 派生字段 `lightbarSwitchEnabled`，不渲染控件。
+- 记忆随状态文件 `memory` 段跨 Core 重启保留。光条无独立总开关：厂商只有 AC/DC 两套配置，「任一侧未熄灭」（该侧 `Monocolor` 且颜色全 0 才算熄灭）仅作 dump 派生字段 `lightbarSwitchEnabled`，不渲染控件。
 - 色块按 `档位×255/100` 显示换算；厂商 hex 往返有损，本页直接暴露档位。
 - 颜色行显示 `R100 G0 B0 · Monocolor` 与生效侧；当前为 Rainbow 时提示「彩虹效果下颜色值保留，切回单色后生效」，颜色或效果写入互不覆盖。
 - 点「恢复默认」只暂存该侧 reset 并清掉该侧其它暂存；AC 默认 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 默认 Monocolor `0|0|0`、DC 定时 30、呼吸不动。
@@ -313,7 +313,7 @@ batteryChargeLimit=80
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
 | 键盘灯 | `keyboardLedsEnabled`/`Known`、`keyboardColor`/`Known`、`keyboardColorRequested`、`keyboardBrightnessAc`/`Dc`/`Known`、`keyboardIdleTimerAc`/`Dc`/`Known`、`keyboardEffect`/`Known`、`powerPluggedIn`、`powerKnown` |
 | 键盘暂存 | `lightingRowCount`（14）、`lightingStaged`、`lightingStagedEnabled`、`lightingStagedColor`、`lightingSelectedColor`、`lightingStagedBrightnessAc`、`lightingStagedBrightnessDc`、`lightingStagedIdleTimerAc`、`lightingStagedIdleTimerDc` |
-| 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarLastEffectAc`/`Dc`、`lightbarSwitchAc`/`Dc`、`lightbarSwitchEnabled`（任一侧开启的派生值，无对应控件） |
+| 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarLastEffectAc`/`Dc`、`lightbarSwitchAc`/`Dc`、`lightbarSwitchEnabled`（任一侧未熄灭的派生值：该侧 `Monocolor` 且颜色全 0 才算熄灭；无对应控件） |
 | 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarEffectAc`、`lightingStagedLightbarEffectDc`、`lightingStagedLightbarResetAc`、`lightingStagedLightbarResetDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
 | 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`gpuValues`/`changed`/`cpuChanged`/`gpuChanged`/`locked`，`values` 为 `PL1/PL2`、`gpuValues` 为 `TGP/DB`） |
@@ -335,7 +335,7 @@ batteryChargeLimit=80
 - `build.cmd`。
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
-- p3 共 202 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、分侧恢复默认、Core 侧 `lightbarEnabled` 关闭捕获与开启恢复、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
+- p3 共 203 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、分侧恢复默认、Core 侧 `lightbarEnabled` 关闭捕获与开启恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
 - 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界

@@ -63,11 +63,17 @@ namespace NUCFix.Core
             return FormatLevels(setting.R_Brightness, setting.G_Brightness, setting.B_Brightness);
         }
 
-        // An all-zero setting is how the vendor's own client expresses "extinguished"; the
-        // main endpoint has no separate lightbar power operation.
-        public static bool IsExtinguished(string canonical)
+        // An all-zero color is the vendor's own "black" in its derived switch, but Rainbow
+        // overrides a zero color, so only Monocolor plus zero levels is physically off.
+        public static bool IsColorZero(string canonical)
         {
             return canonical == "0|0|0";
+        }
+
+        public static bool IsExtinguished(LightbarSetting setting)
+        {
+            return setting != null && setting.Effect == LightBarEffect.Monocolor
+                && IsColorZero(FormatLevels(setting));
         }
 
         public static LightbarSetting Copy(LightbarSetting setting)

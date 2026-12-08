@@ -237,7 +237,7 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 |---|---|---|
 | `lightbarColorAc` / `lightbarColorDc` | 三段竖线串，各 `0`–`100` | 规范串去前导零；读改写只替换该侧颜色，保留该侧 Effect |
 | `lightbarEffectAc` / `lightbarEffectDc` | `Monocolor`/`Rainbow` | 每侧效果；读改写只替换该侧 Effect，发整 profile |
-| `lightbarEnabled` | `true`/`false` | 整体开关；关：捕获完整 profile 到记忆 → 两侧 `0|0|0`/`Monocolor`、呼吸 false；开：恢复记忆，无记忆用默认（AC Rainbow `100|100|100`、DC Monocolor `0|0|0`、呼吸 false）；瞬时项，不进回放 |
+| `lightbarEnabled` | `true`/`false` | 整体开关；回读为「任一侧不是 `Monocolor`+`0|0|0` 即 true」；关只在任一侧未熄灭时写：捕获完整 profile 到记忆 → 两侧 `0|0|0`/`Monocolor`、呼吸 false；开只在两侧都已熄灭时恢复记忆，无记忆用默认（AC Rainbow `100|100|100`、DC Monocolor `0|0|0`、呼吸 false）；瞬时项，不进回放 |
 | `lightbarResetAc` / `lightbarResetDc` | `true` | 分侧恢复默认；AC 回 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 回 Monocolor `0|0|0`、DC 定时 30、呼吸不动；瞬时项，不进回放 |
 | `lightbarBreathing` | `true`/`false` | 全局呼吸；写入不动两侧颜色与效果 |
 | `lightbarIdleTimerAc` / `lightbarIdleTimerDc` | `0`–`18000` 秒 | 上限是厂商 NSS 的 `IDLE_MAX_INT`＝5 小时；UI 提供与键盘相同的六档 |
@@ -248,7 +248,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 - 光条是 lightbar 不是 `ChassisLed`；读改写先 `GetCurrentLightbarProfile`，任一侧 null 抛 `LightbarProfileNotFoundException`。
 - 颜色写入保留该侧效果；效果写入保留两侧颜色；未写侧整组原样复制。档位是 EC 0–100，不是 255。
-- 熄灭必须 `Effect=Monocolor` 配 `0|0|0`：厂商 `Rainbow` 会覆盖全 0 颜色。分侧开关是 UI 复合写（颜色 0 + 效果 Monocolor，呼吸不动）；整体开关关时两侧都清并把呼吸置 false。
+- 熄灭必须 `Effect=Monocolor` 配 `0|0|0`：厂商 `Rainbow` 会覆盖全 0 颜色。分侧开关是 UI 复合写（颜色 0 + 效果 Monocolor，呼吸不动）；整体开关关时两侧都清并把呼吸置 false。`lightbarEnabled` 的回读与整体开关的写判据沿用同一熄灭定义。
 - 分侧恢复默认同时回读 profile 与对应定时器；`lightbarEnabled`/`lightbarReset*` 确认后把实际落地的子项写入 `desired`，命令本身不回放。
 - 主端点无开关：`SwitchLightBarLED` 只在 `IUniwillConsoleService`，其客户端 `UniwillConsole.exe` 已改名屏蔽，Core 不连。
 - 记忆：每侧 last color/effect 只在该侧颜色非全 0 时更新；整体开关关时捕获 master 记忆（两侧颜色/效果/呼吸）。两者随状态文件的 `memory` 段持久化，跨 Core 重启保留；master 记忆不暴露给快照。

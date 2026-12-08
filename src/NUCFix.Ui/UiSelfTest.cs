@@ -2398,6 +2398,28 @@ namespace NUCFix.Ui
                 rainbowPage.StagedLightbarEffectAc == "",
                 "lightbar: a color write preserves the current rainbow effect");
 
+            Dictionary<string, object> rainbowZero = LightbarSnapshot("0|0|0", "0|0|0", "Rainbow",
+                false, 0, 30, "100|100|100", "");
+            LightingPage rainbowZeroPage = new LightingPage();
+            rainbowZeroPage.Show(rainbowZero, true, true, true);
+            Check(report, ref failures, rainbowZeroPage.LightbarSwitchAc == "true" &&
+                rainbowZeroPage.LightbarSwitchEnabled == "true" &&
+                rainbowZeroPage.RowCurrent(6) == "当前：开",
+                "lightbar: rainbow over zero levels counts as lit");
+            Check(report, ref failures, rainbowZeroPage.SelectLightbarEnabled(true, "false") &&
+                rainbowZeroPage.StagedLightbarColorAc == "" &&
+                rainbowZeroPage.StagedLightbarEffectAc == "Monocolor" &&
+                rainbowZeroPage.PendingChanges().Count == 1 &&
+                rainbowZeroPage.PendingChanges()[0].Key == "lightbarEffectAc" &&
+                rainbowZeroPage.PendingChanges()[0].Value == "Monocolor",
+                "lightbar: turning a rainbow zero side off stages the effect alone");
+            rainbowZeroPage.Show(rainbowZero, true, true, true);
+            Check(report, ref failures, rainbowZeroPage.SelectLightbarEnabled(true, "true") &&
+                rainbowZeroPage.StagedLightbarColorAc == "" &&
+                rainbowZeroPage.StagedLightbarEffectAc == "" &&
+                rainbowZeroPage.PendingChanges().Count == 0,
+                "lightbar: turning an already lit side on stays a no-op");
+
             LightingPage unsupported = new LightingPage();
             unsupported.Show(snapshot, true, true, false);
             Check(report, ref failures, unsupported.RowState(0) == "ready" &&

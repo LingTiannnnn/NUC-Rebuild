@@ -2073,6 +2073,13 @@ namespace NUCFix.Core
                 && reloadedMaster.BreathingEnable,
                 "snapshot: persisted lightbar memory reloads into a new cache");
 
+            Check(LightbarLighting.IsExtinguished(LightbarLighting.Monocolor(0, 0, 0))
+                && !LightbarLighting.IsExtinguished(LightbarLighting.Create(LightBarEffect.Rainbow, 0, 0, 0))
+                && !LightbarLighting.IsExtinguished(LightbarLighting.Monocolor(1, 0, 0))
+                && LightbarLighting.IsColorZero("0|0|0")
+                && !LightbarLighting.IsColorZero("0|0|1"),
+                "lightbar: only Monocolor with zero levels counts as extinguished");
+
             cache.SetLightbarIdleTimers(0, 30);
             snap = cache.Build();
             Check((bool)snap["lightbarIdleTimerKnown"] && (int)snap["lightbarIdleTimerAc"] == 0

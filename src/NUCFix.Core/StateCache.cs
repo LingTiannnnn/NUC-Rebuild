@@ -876,12 +876,12 @@ namespace NUCFix.Core
                 _lightbarEffectDc = profile.DcSetting.Effect.ToString();
                 _lightbarBreathing = profile.BreathingEnable;
                 _lightbarProfileKnown = true;
-                if (!LightbarLighting.IsExtinguished(_lightbarColorAc))
+                if (!LightbarLighting.IsColorZero(_lightbarColorAc))
                 {
                     _lightbarLastColorAc = _lightbarColorAc;
                     _lightbarLastEffectAc = _lightbarEffectAc;
                 }
-                if (!LightbarLighting.IsExtinguished(_lightbarColorDc))
+                if (!LightbarLighting.IsColorZero(_lightbarColorDc))
                 {
                     _lightbarLastColorDc = _lightbarColorDc;
                     _lightbarLastEffectDc = _lightbarEffectDc;

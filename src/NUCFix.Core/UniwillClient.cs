@@ -709,8 +709,8 @@ namespace NUCFix.Core
         {
             IUniwillService proxy = RequireProxy();
             LightbarProfile current = ReadWritableLightbar(proxy);
-            bool anyOn = !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(current.AcSetting))
-                || !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(current.DcSetting));
+            bool anyOn = !LightbarLighting.IsExtinguished(current.AcSetting)
+                || !LightbarLighting.IsExtinguished(current.DcSetting);
             if (enabled && anyOn) return;
             if (!enabled && !anyOn) return;
 

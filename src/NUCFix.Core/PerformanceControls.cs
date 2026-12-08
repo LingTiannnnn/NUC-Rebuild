@@ -1014,8 +1014,8 @@ namespace NUCFix.Core
                 if (item == "lightbarBreathing") return profile.BreathingEnable ? "true" : "false";
                 if (item == "lightbarEnabled")
                 {
-                    bool anyOn = !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(profile.AcSetting))
-                        || !LightbarLighting.IsExtinguished(LightbarLighting.FormatLevels(profile.DcSetting));
+                    bool anyOn = !LightbarLighting.IsExtinguished(profile.AcSetting)
+                        || !LightbarLighting.IsExtinguished(profile.DcSetting);
                     return anyOn ? "true" : "false";
                 }
                 if (item == "lightbarEffectAc" || item == "lightbarEffectDc")
