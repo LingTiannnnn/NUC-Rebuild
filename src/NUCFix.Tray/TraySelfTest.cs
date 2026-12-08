@@ -84,8 +84,11 @@ namespace NUCFix.Tray
         private static void CheckDebounce(List<string> lines, ref int failures)
         {
             bool ok = !TrayHost.DebounceAllows(0) && !TrayHost.DebounceAllows(4999)
-                && TrayHost.DebounceAllows(5000) && TrayHost.DebounceAllows(6000);
-            Record(lines, ref failures, ok, "debounce: only one left click lands per five seconds");
+                && TrayHost.DebounceAllows(5000) && TrayHost.DebounceAllows(6000)
+                && TrayHost.ElapsedMs(int.MinValue, int.MaxValue - 5000) == 5001
+                && TrayHost.ElapsedMs(int.MinValue, int.MaxValue - 299) == 300;
+            Record(lines, ref failures, ok,
+                "debounce: only one left click lands per five seconds, including across the tick-count wrap");
         }
 
         private static void CheckOptions(List<string> lines, ref int failures)

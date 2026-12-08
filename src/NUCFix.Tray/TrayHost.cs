@@ -22,8 +22,8 @@ namespace NUCFix.Tray
         private readonly int _sessionId;
 
         private StatusPanel _panel;
-        private long _lastLeftTicks;
-        private long _suppressTicks;
+        private int _lastLeftTicks;
+        private int _suppressTicks;
         private bool _disposed;
 
         public TrayHost(bool systemUsesLight, TrayOptions options, TrayPalette palette)
@@ -54,6 +54,13 @@ namespace NUCFix.Tray
             return elapsedMs >= LeftDebounceMs;
         }
 
+        // TickCount is signed and wraps; the unchecked 32-bit difference stays correct for
+        // intervals under 24.8 days, unlike widening both sides to long.
+        internal static int ElapsedMs(int now, int last)
+        {
+            return unchecked(now - last);
+        }
+
         private void OnMouseClick(object sender, MouseEventArgs e)
         {
             if (_disposed) return;
@@ -65,8 +72,8 @@ namespace NUCFix.Tray
         {
             ClosePanel();
 
-            long now = Environment.TickCount;
-            if (_lastLeftTicks != 0 && !DebounceAllows(unchecked(now - _lastLeftTicks))) return;
+            int now = Environment.TickCount;
+            if (_lastLeftTicks != 0 && !DebounceAllows(ElapsedMs(now, _lastLeftTicks))) return;
             _lastLeftTicks = now;
 
             bool launched;
@@ -80,8 +87,8 @@ namespace NUCFix.Tray
 
         private void HandleRightClick()
         {
-            long now = Environment.TickCount;
-            if (_suppressTicks != 0 && unchecked(now - _suppressTicks) < PanelSuppressMs) return;
+            int now = Environment.TickCount;
+            if (_suppressTicks != 0 && ElapsedMs(now, _suppressTicks) < PanelSuppressMs) return;
 
             if (_panel != null && !_panel.IsDisposed)
             {
