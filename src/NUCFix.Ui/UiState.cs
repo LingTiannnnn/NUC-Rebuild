@@ -84,10 +84,29 @@ namespace NUCFix.Ui
 
         public static string FooterText(DateTime lastReadUtc, int snapshots)
         {
+            return FooterText(lastReadUtc, snapshots, DateTime.MinValue);
+        }
+
+        public static string FooterText(DateTime lastReadUtc, int snapshots, DateTime connectedSince)
+        {
             string stamp = lastReadUtc == DateTime.MinValue
                 ? "上次读取 —"
                 : "上次读取 " + lastReadUtc.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-            return stamp + " · 快照 " + snapshots.ToString(CultureInfo.InvariantCulture) + " 条";
+            string text = stamp + " · 快照 " + snapshots.ToString(CultureInfo.InvariantCulture) + " 条";
+            if (connectedSince != DateTime.MinValue)
+            {
+                text += " · 已连接 " + FormatDuration(DateTime.Now - connectedSince);
+            }
+            return text;
+        }
+
+        public static string FormatDuration(TimeSpan span)
+        {
+            if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+            if (span.TotalSeconds < 60) return ((int)span.TotalSeconds).ToString(CultureInfo.InvariantCulture) + " 秒";
+            if (span.TotalMinutes < 60) return ((int)span.TotalMinutes).ToString(CultureInfo.InvariantCulture) + " 分钟";
+            if (span.TotalHours < 24) return ((int)span.TotalHours).ToString(CultureInfo.InvariantCulture) + " 小时";
+            return ((int)span.TotalDays).ToString(CultureInfo.InvariantCulture) + " 天";
         }
 
         public static DateTime ParseUtc(Dictionary<string, object> snapshot, string key)
@@ -653,6 +672,81 @@ namespace NUCFix.Ui
             if (newest == long.MaxValue || newest <= 10000) return "";
             return "监控推送已停止，最新数据 " + FormatAge(newest)
                 + "；控制服务正在尝试恢复。厂商的监控开关是全局的，其它客户端停止监控会一并打断本机推送。";
+        }
+
+        // Hardware telemetry renders the raw fields Core already pushes; the UI only adds a
+        // unit when the vendor string does not carry one itself.
+        public static Dictionary<string, string> MetricFields(Dictionary<string, object> snapshot, string channel)
+        {
+            Dictionary<string, object> metrics = GetMap(snapshot, "metrics");
+            Dictionary<string, object> entry = GetMap(metrics, channel);
+            Dictionary<string, string> fields = GetStringMap(entry, "fields");
+            return fields != null && fields.Count > 0 ? fields : null;
+        }
+
+        // dGpu carries the full set while dGpu_basic repeats only usage and temperature.
+        public static Dictionary<string, string> MergedGpuFields(Dictionary<string, object> snapshot)
+        {
+            Dictionary<string, string> dgpu = MetricFields(snapshot, "dGpu");
+            Dictionary<string, string> basic = MetricFields(snapshot, "dGpu_basic");
+            if (dgpu == null) return basic;
+            if (basic == null) return dgpu;
+
+            Dictionary<string, string> merged = new Dictionary<string, string>(dgpu, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, string> pair in basic)
+            {
+                string existing;
+                if (!merged.TryGetValue(pair.Key, out existing) || UnknownValue(existing)) merged[pair.Key] = pair.Value;
+            }
+            return merged;
+        }
+
+        public static long NewestMetricAgeMs(Dictionary<string, object> snapshot)
+        {
+            Dictionary<string, object> metrics = GetMap(snapshot, "metrics");
+            if (metrics == null) return -1;
+            long newest = long.MaxValue;
+            foreach (KeyValuePair<string, object> pair in metrics)
+            {
+                Dictionary<string, object> entry = pair.Value as Dictionary<string, object>;
+                if (entry == null) continue;
+                long age = GetLong(entry, "ageMs");
+                if (age >= 0 && age < newest) newest = age;
+            }
+            return newest == long.MaxValue ? -1 : newest;
+        }
+
+        public static string FieldText(Dictionary<string, string> fields, string key, string unit)
+        {
+            string raw;
+            if (fields == null || !fields.TryGetValue(key, out raw)) return "—";
+            raw = (raw ?? "").Trim();
+            if (UnknownValue(raw)) return "—";
+
+            decimal number;
+            if (!decimal.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) return raw;
+            if (string.IsNullOrEmpty(unit)) return raw;
+            return unit == "%" ? raw + "%" : raw + " " + unit;
+        }
+
+        public static string BatteryStateText(Dictionary<string, string> fields)
+        {
+            string raw;
+            if (fields == null || !fields.TryGetValue("Abnormal", out raw)) return "—";
+            raw = (raw ?? "").Trim();
+            if (UnknownValue(raw)) return "—";
+            return raw == "0" ? "正常" : "异常";
+        }
+
+        public static string PowerText(Dictionary<string, object> snapshot)
+        {
+            if (!GetBool(snapshot, "powerKnown")) return "—";
+            return GetBool(snapshot, "powerPluggedIn") ? "外接电源" : "电池";
+        }
+
+        private static bool UnknownValue(string raw)
+        {
+            return string.IsNullOrEmpty(raw) || string.Equals(raw, "Unknown", StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool GetBool(Dictionary<string, object> values, string key)

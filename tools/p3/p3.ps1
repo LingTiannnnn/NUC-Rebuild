@@ -3016,6 +3016,47 @@ try {
         else { Fail 'snapshots did not advance' }
     }
     if ($ui1 -ne $null -and -not $ui1.HasExited) { Pass 'ui process alive while streaming' } else { Fail 'ui process exited while streaming' }
+
+    Step 'ui monitor page shows hardware telemetry'
+    if ($ui1 -eq $null -or $ui1.HasExited) {
+        Fail 'monitor page skipped: no ui'
+    }
+    else {
+        if (-not (Invoke-UiElement $ui1.Id 'OpenMonitorButton')) {
+            Fail 'could not open the monitor page'
+        }
+        else {
+            $dm = Wait-Dump $dump1 { param($d) $d.page -eq 'monitor' -and [int]$d.monitorCells -eq 32 } 10
+            if ($dm -eq $null) {
+                $dmLast = Read-Dump $dump1
+                Fail ('monitor page did not expose hardware cells: page=' + [string]$dmLast.page + ' cells=' + [string]$dmLast.monitorCells)
+            }
+            else {
+                if ([int]$dm.monitorFilled -ge 6 -and $dm.monitorRawExpanded -eq $false) {
+                    Pass ('monitor hardware: ' + [string]$dm.monitorFilled + '/' + [string]$dm.monitorCells + ' cells, raw collapsed')
+                }
+                else {
+                    Fail ('monitor hardware: filled=' + [string]$dm.monitorFilled + '/' + [string]$dm.monitorCells + ' raw=' + [string]$dm.monitorRawExpanded)
+                }
+                if ([string]::IsNullOrEmpty([string]$dm.monitorMemUsage) -or [string]$dm.monitorMemUsage -eq '—') {
+                    Fail ('monitor memory usage missing: ' + [string]$dm.monitorMemUsage)
+                }
+                else { Pass ('monitor memory usage: ' + [string]$dm.monitorMemUsage) }
+                if (-not (Invoke-UiElement $ui1.Id 'MonitorRawToggle')) {
+                    Fail 'could not toggle the raw dump'
+                }
+                else {
+                    $dt = Wait-Dump $dump1 { param($d) $d.monitorRawExpanded -eq $true } 5
+                    if ($dt -eq $null) { Fail 'monitor raw toggle did not expand' }
+                    else { Pass 'monitor raw dump expands on demand' }
+                }
+                $null = Invoke-UiElement $ui1.Id 'MonitorBack'
+                $db = Wait-Dump $dump1 { param($d) $d.page -eq 'control' } 5
+                if ($db -eq $null) { Fail 'monitor page did not return to control' }
+            }
+        }
+    }
+
     if ($d1 -ne $null -and (Capture-Ui $ui1.Id $shot)) { Pass ('screenshot saved (control page): ' + $shot) } else { Fail 'screenshot failed' }
 
     Step 'ui opens the lighting page from the control grid'

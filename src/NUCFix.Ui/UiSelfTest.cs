@@ -133,6 +133,41 @@ namespace NUCFix.Ui
             Check(report, ref failures, UiState.MetricsStaleNote(mixedMetrics) == "",
                 "metrics: a rarely pushed channel does not make the panel look stale");
 
+            Dictionary<string, object> hardware = Snapshot(true, true, "");
+            hardware["metrics"] = new Dictionary<string, object>
+            {
+                { "Memory", new Dictionary<string, object> { { "ageMs", 500L }, { "fields", new Dictionary<string, object>
+                    { { "Usage", "67" }, { "MemoryUsableSize", "10.5 GB" }, { "MemoryTotalSize", "31.5 GB" }, { "MemoryFrequency", "3200 MHz" } } } } },
+                { "dGpu", new Dictionary<string, object> { { "ageMs", 800L }, { "fields", new Dictionary<string, object>
+                    { { "Usage", "49" }, { "Temperature", "68" }, { "Memory", "8.0 GB" } } } } },
+                { "dGpu_basic", new Dictionary<string, object> { { "ageMs", 900L }, { "fields", new Dictionary<string, object>
+                    { { "Usage", "0" }, { "Temperature", "67" } } } } },
+                { "Fan", new Dictionary<string, object> { { "ageMs", 1200L }, { "fields", new Dictionary<string, object>
+                    { { "CpuFanSpeed", "3654" }, { "CpuFanDuty", "60" } } } } },
+                { "Battery", new Dictionary<string, object> { { "ageMs", 1000L }, { "fields", new Dictionary<string, object>
+                    { { "Percent", "99" }, { "Abnormal", "0" } } } } }
+            };
+            Dictionary<string, string> memoryFields = UiState.MetricFields(hardware, "Memory");
+            Dictionary<string, string> gpuFields = UiState.MergedGpuFields(hardware);
+            Check(report, ref failures, UiState.FieldText(memoryFields, "Usage", "%") == "67%" &&
+                UiState.FieldText(memoryFields, "MemoryTotalSize", "") == "31.5 GB" &&
+                UiState.FieldText(new Dictionary<string, string> { { "HostClockFrequency", "4395" } }, "HostClockFrequency", "MHz") == "4395 MHz" &&
+                UiState.FieldText(memoryFields, "Temperature", "°C") == "—",
+                "metrics: hardware units are labelled without doubling vendor units");
+            Check(report, ref failures, UiState.FieldText(gpuFields, "Usage", "%") == "49%" &&
+                UiState.FieldText(gpuFields, "Temperature", "°C") == "68 °C",
+                "metrics: the full dGpu channel wins over the basic one");
+            Check(report, ref failures, UiState.FieldText(null, "Usage", "%") == "—" &&
+                UiState.FieldText(new Dictionary<string, string> { { "Temperature", "" } }, "Temperature", "°C") == "—" &&
+                UiState.FieldText(new Dictionary<string, string> { { "Temperature", "Unknown" } }, "Temperature", "°C") == "—",
+                "metrics: missing, empty and unknown fields stay blank");
+            Check(report, ref failures, UiState.NewestMetricAgeMs(hardware) == 500L &&
+                UiState.NewestMetricAgeMs(null) == -1,
+                "metrics: the hardware age uses the newest channel");
+            Check(report, ref failures, UiState.BatteryStateText(UiState.MetricFields(hardware, "Battery")) == "正常" &&
+                UiState.PowerText(hardware) == "—",
+                "metrics: the battery flag and unknown power source are localized");
+
             Check(report, ref failures, UiState.Field(unknown, "profile") == "—",
                 "fields: unknown is rendered as blank");
             DateTime footerTime = new DateTime(2026, 1, 1, 12, 34, 56);
@@ -142,6 +177,15 @@ namespace NUCFix.Ui
                 "footer: frame count is separate from the read timestamp");
             Check(report, ref failures, UiState.FooterText(DateTime.MinValue, 0).IndexOf("上次读取 —", StringComparison.Ordinal) >= 0,
                 "footer: no read keeps the empty timestamp");
+            Check(report, ref failures, UiState.FormatDuration(TimeSpan.FromSeconds(30)) == "30 秒" &&
+                UiState.FormatDuration(TimeSpan.FromSeconds(90)) == "1 分钟" &&
+                UiState.FormatDuration(TimeSpan.FromHours(2.5)) == "2 小时" &&
+                UiState.FormatDuration(TimeSpan.FromDays(3)) == "3 天",
+                "footer: the connected duration is coarse and readable");
+            DateTime connectedSince = DateTime.Now.AddMinutes(-5).AddSeconds(-5);
+            Check(report, ref failures, UiState.FooterText(footerTime, 3, connectedSince).IndexOf("已连接 5 分钟", StringComparison.Ordinal) >= 0 &&
+                UiState.FooterText(footerTime, 3).IndexOf("已连接", StringComparison.Ordinal) < 0,
+                "footer: a connected session appends its duration");
             Check(report, ref failures, UiState.ParseUtc(readSnapshot, "lastReadUtc") ==
                 new DateTime(2026, 1, 1, 12, 34, 56, DateTimeKind.Utc).ToLocalTime(),
                 "footer: lastReadUtc parses as UTC");
@@ -290,6 +334,7 @@ namespace NUCFix.Ui
             MessageLogTest(report, ref failures);
             MessageTextTest(report, ref failures);
             ControlPageTest(report, ref failures);
+            MonitorPageTest(report, ref failures);
             CatalogStateTest(report, ref failures);
             SettingsPageTest(report, ref failures);
             ShortcutsPageTest(report, ref failures);
@@ -1213,6 +1258,57 @@ namespace NUCFix.Ui
             Check(report, ref failures, !page.HistoryOpen,
                 "control: the message bar toggles history closed");
             page.CloseHistory();
+        }
+
+        private static void MonitorPageTest(StringBuilder report, ref int failures)
+        {
+            MonitorPage page = new MonitorPage();
+
+            Dictionary<string, object> snapshot = Snapshot(true, true, "");
+            snapshot["powerPluggedIn"] = true;
+            snapshot["powerKnown"] = true;
+            snapshot["metrics"] = new Dictionary<string, object>
+            {
+                { "Cpu", new Dictionary<string, object> { { "ageMs", 500L }, { "fields", new Dictionary<string, object>
+                    { { "Usage", "55" }, { "Temperature", "81" }, { "HostClockFrequency", "4395 Mhz" }, { "MaxTurboFrequency", "4600 Mhz" } } } } },
+                { "Memory", new Dictionary<string, object> { { "ageMs", 600L }, { "fields", new Dictionary<string, object>
+                    { { "Usage", "67" }, { "MemoryUsableSize", "10.5 GB" }, { "MemoryTotalSize", "31.5 GB" }, { "MemoryFrequency", "3200 MHz" } } } } },
+                { "Fan", new Dictionary<string, object> { { "ageMs", 900L }, { "fields", new Dictionary<string, object>
+                    { { "CpuFanSpeed", "3654" }, { "GpuFanSpeed", "3558" }, { "CpuFanDuty", "60" }, { "fan0", "2400" } } } } },
+                { "Battery", new Dictionary<string, object> { { "ageMs", 800L }, { "fields", new Dictionary<string, object>
+                    { { "Percent", "99" }, { "Voltage", "12.1" }, { "Abnormal", "0" } } } } }
+            };
+
+            page.SetSnapshot(snapshot);
+            page.SetMetrics(UiState.MetricsText(snapshot));
+
+            Check(report, ref failures, page.CellCount == 32 && page.FilledCells >= 10,
+                "monitor: hardware cells are built and filled from the snapshot");
+            Check(report, ref failures, page.Value("MonCpuUsage") == "55%" &&
+                page.Value("MonCpuTemp") == "81 °C" &&
+                page.Value("MonCpuClock") == "4395 Mhz" &&
+                page.Value("MonMemUsage") == "67%" &&
+                page.Value("MonMemTotal") == "31.5 GB" &&
+                page.Value("MonFanCpu") == "3654 RPM" &&
+                page.Value("MonBatPower") == "外接电源" &&
+                page.Value("MonBatVoltage") == "12.1 V" &&
+                page.Value("MonBatState") == "正常",
+                "monitor: hardware values carry localized units and states");
+            Check(report, ref failures, page.Value("MonGpuUsage") == "—" && page.Value("MonIgpuUsage") == "—",
+                "monitor: absent channels stay blank");
+            Check(report, ref failures, !page.RawExpanded && (page.RawToggle.Content as string) == "展开",
+                "monitor: the raw dump starts collapsed");
+            page.RawToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, page.RawExpanded && (page.RawToggle.Content as string) == "收起",
+                "monitor: the raw toggle expands the dump");
+            page.RawToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, !page.RawExpanded,
+                "monitor: the raw toggle collapses again");
+
+            Dictionary<string, object> empty = Snapshot(true, true, "");
+            page.SetSnapshot(empty);
+            Check(report, ref failures, page.CellCount == 32 && page.FilledCells == 0,
+                "monitor: a snapshot without metrics leaves every hardware cell blank");
         }
 
         private static void CatalogStateTest(StringBuilder report, ref int failures)
@@ -3437,8 +3533,10 @@ namespace NUCFix.Ui
 
                 CallWindow(window, "NavigateTo", "monitor");
                 dump = ReadDump(dumpPath);
-                Check(report, ref failures, UiState.GetString(dump, "page") == "monitor",
-                    "navigation: the monitor page is a second-level page");
+                Check(report, ref failures, UiState.GetString(dump, "page") == "monitor" &&
+                    UiState.GetInt(dump, "monitorCells") == 32 &&
+                    !UiState.GetBool(dump, "monitorRawExpanded"),
+                    "navigation: the monitor page is a second-level page with collapsed raw data");
                 CallWindow(window, "BackToControl");
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "control",

@@ -152,6 +152,7 @@ namespace NUCFix.Ui
 
             _controlPage = new ControlPage(_messages);
             _monitorPage = new MonitorPage();
+            _monitorPage.RawToggled += delegate { Dump(); };
             _placeholderPage = new PlaceholderPage();
             _settingsPage = new SettingsPage();
             _profileConfigPage = new ProfileConfigPage();
@@ -712,7 +713,7 @@ namespace NUCFix.Ui
             _monitorPage.SetMetricsNote(UiState.MetricsStaleNote(snapshot));
 
             UpdateErrorPanel();
-            _lastFooter = UiState.FooterText(_lastReadUtc, _snapshots);
+            _lastFooter = UiState.FooterText(_lastReadUtc, _snapshots, UiState.ParseUtc(snapshot, "connectedSinceUtc"));
             _monitorPage.SetFooter(_lastFooter);
 
             UpdateStatus();
@@ -1421,6 +1422,19 @@ namespace NUCFix.Ui
                 state["metrics"] = UiState.MetricCount(_snapshot);
                 state["firstMetricValue"] = UiState.FirstMetricValue(_snapshot);
                 state["metricsStaleNote"] = _monitorPage.MetricsNote;
+                state["monitorCpuUsage"] = _monitorPage.Value("MonCpuUsage");
+                state["monitorCpuTemp"] = _monitorPage.Value("MonCpuTemp");
+                state["monitorMemUsage"] = _monitorPage.Value("MonMemUsage");
+                state["monitorMemTotal"] = _monitorPage.Value("MonMemTotal");
+                state["monitorGpuUsage"] = _monitorPage.Value("MonGpuUsage");
+                state["monitorGpuTemp"] = _monitorPage.Value("MonGpuTemp");
+                state["monitorFanCpu"] = _monitorPage.Value("MonFanCpu");
+                state["monitorBatteryPercent"] = _monitorPage.Value("MonBatPercent");
+                state["monitorNetDownload"] = _monitorPage.Value("MonNetDown");
+                state["monitorStorageUsage"] = _monitorPage.Value("MonStorageUsage");
+                state["monitorCells"] = _monitorPage.CellCount;
+                state["monitorFilled"] = _monitorPage.FilledCells;
+                state["monitorRawExpanded"] = _monitorPage.RawExpanded;
                 state["lastRefreshOutcome"] = _lastRefreshOutcome;
                 state["lastRefreshUtc"] = _lastRefreshUtc == DateTime.MinValue
                     ? ""

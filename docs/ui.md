@@ -263,10 +263,13 @@ batteryChargeLimit=80
 - 超时清除 pending、重发 `refresh`，迟到的同 id 应答忽略；断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
-- 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、全部运行数据。
-- 运行数据区在最新通道年龄超过 10 秒时显示红色停滞横幅（`MetricsStale`）：厂商监控开关是全局的，别的客户端停掉推送后通道仍健康、页脚"上次读取"仍在推进，只有通道年龄能暴露这件事。取各通道**最小**年龄，避免只推一次的 `SystemInfo` 造成误报。
+- 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、硬件遥测、默认折叠的原始运行数据。
+- 硬件遥测分四组：处理器与内存、显卡（dGPU + iGPU）、风扇与电池、网络与存储。值取 `metrics` 各通道原始字段，厂商字符串已带单位（GB/MHz/mWh/Kbps 等）的直接沿用，缺单位的按实测单位补齐（见 `docs/recon.md`）；缺失、空串或 `Unknown` 显示 `—`。风扇 duty 不显示；电池剩余时间插电时为 -1，不显示；处理器取 `Cpu` 通道，Core 已忽略与真实样本交替出现的空帧。
+- 硬件遥测 AutomationId：`MonCpuUsage`/`MonCpuTemp`/`MonCpuClock`/`MonCpuTurbo`，`MonMemUsage`/`MonMemUsable`/`MonMemTotal`/`MonMemClock`，`MonGpuUsage`/`MonGpuTemp`/`MonGpuClock`/`MonGpuMemClock`/`MonGpuMemory`/`MonGpuPState`，`MonIgpuUsage`/`MonIgpuTemp`/`MonIgpuClock`，`MonFanCpu`/`MonFanGpu`，`MonBatPower`/`MonBatPercent`/`MonBatVoltage`/`MonBatCurrent`/`MonBatCycles`/`MonBatState`，`MonNetUp`/`MonNetDown`，`MonStorageModel`/`MonStorageType`/`MonStorageUsage`/`MonStorageTemp`/`MonStorageHours`；数据年龄 `MonAge`。
+- 原始运行数据默认折叠，`MonitorRawToggle` 展开/收起，展开状态写入 dump；文本内容仍是 `MetricsText` 的全通道原始键值。
+- 停滞横幅 `MetricsStale` 位于硬件遥测卡顶部：厂商监控开关是全局的，别的客户端停掉推送后通道仍健康、页脚"上次读取"仍在推进，只有通道年龄能暴露这件事。取各通道**最小**年龄，避免只推一次的 `SystemInfo` 造成误报；折叠原始数据时横幅仍可见。
 - 启动恢复只读快照 `restore`：无需恢复/等待稳定/等待旧控制台退出/正在恢复 n/m/已完成/部分失败 n/m（带最后错误）。
-- 页脚「上次读取 — · 快照 0 条」；`lastReadUtc` 来自 Core；watch 帧增「快照 N 条」；后端不可达时上次读取不前进。
+- 页脚「上次读取 — · 快照 0 条」；`lastReadUtc` 来自 Core；watch 帧增「快照 N 条」；后端不可达时上次读取不前进。已连接时追加「· 已连接 N」（取 `connectedSinceUtc`，按秒/分钟/小时/天取整），断连或缺失不显示。
 - 错误主行排序：请求错误 > 设备错误 > 刷新注记 > 无；dump `errorSource` 为 `request`/`backend`/`stale`/`none`。
 - 请求级错误不结束订阅、不触发重连；`request` 包含未到达 Core 的本地失败。
 - `lastRefreshOutcome`（`none`/`fresh`/`stale`/`error`）与 `lastRefreshUtc` 表示最近一次已到终态的刷新；刷新应答、请求错误、本地发送失败都更新。
@@ -320,6 +323,7 @@ batteryChargeLimit=80
 | 测试写入 | `setOnceTotal`、`setOnceDone`、`setOnceConfirmed`、`setOnceFailed`、`setOnceLastError`、`setOnceResults`（逐项 `item`/`requested`/`observed`/`confirmed`/`error`/`timedOut`） |
 | 消息 | `messageCount`、`lastMessage`、`lastMessageLevel`（`Ok`/`Wait`/`Error`） |
 | 刷新/监控 | `lastReadUtc`、`lastRefreshOutcome`、`lastRefreshUtc`、`errorSource`、`refreshCount`、`requestError`、`firstMetricValue`、`metricsStaleNote` |
+| 硬件遥测 | `monitorCpuUsage`、`monitorCpuTemp`、`monitorMemUsage`、`monitorMemTotal`、`monitorGpuUsage`、`monitorGpuTemp`、`monitorFanCpu`、`monitorBatteryPercent`、`monitorNetDownload`、`monitorStorageUsage`（显示文本）、`monitorCells`、`monitorFilled`、`monitorRawExpanded` |
 | 启动恢复 | `restoreState`、`restoreError`、`restoreTotal`、`restoreDone`、`restoreFailed`、`restorePending`、`restoreAttempts`、`restoreSavedUtc`、`restoreStartedUtc`、`restoreFinishedUtc`、`restoreItems` |
 
 - dump 字段直接来自最新快照或 UI 本地状态；`restore*` 只展示，不触发回放。
