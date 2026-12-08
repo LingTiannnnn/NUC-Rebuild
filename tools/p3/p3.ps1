@@ -2524,6 +2524,32 @@ try {
         }
         Pass 'reset DC replays its defaults, keeps breathing and leaves AC untouched'
 
+        # Rainbow over a zero color is still lit, so the master switch must count that side
+        # as on and write Monocolor; the readback uses the same definition.
+        $null = Invoke-PerfSet lightbarEffectAc 'Rainbow'
+        $null = Invoke-PerfSet lightbarColorAc '0|0|0'
+        $response = Invoke-PerfSet lightbarEnabled 'false'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'false' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Monocolor' -or
+            (Get-LiveValue $lbSnap 'lightbarColorDc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarEffectDc -ne 'Monocolor') {
+            throw ('master off skipped a rainbow zero side: ' +
+                (Get-LiveValue $lbSnap 'lightbarColorAc') + '/' + [string]$lbSnap.lightbarEffectAc +
+                ' dc=' + (Get-LiveValue $lbSnap 'lightbarColorDc') + '/' + [string]$lbSnap.lightbarEffectDc)
+        }
+        $response = Invoke-PerfSet lightbarEnabled 'true'
+        $lbSnap = (Get-Snap).snapshot
+        if ([string]$response.observed -ne 'true' -or
+            (Get-LiveValue $lbSnap 'lightbarColorAc') -ne '0|0|0' -or
+            [string]$lbSnap.lightbarEffectAc -ne 'Rainbow') {
+            throw ('master on did not restore a rainbow zero side or readback stayed false: ' +
+                (Get-LiveValue $lbSnap 'lightbarColorAc') + '/' + [string]$lbSnap.lightbarEffectAc +
+                ' observed=' + [string]$response.observed)
+        }
+        Pass 'master off covers rainbow over zero levels; readback and restore agree'
+
         $null = Invoke-PerfSet lightbarEffectAc $lbEffectAcOriginal
         $null = Invoke-PerfSet lightbarEffectDc $lbEffectDcOriginal
         $null = Invoke-PerfSet lightbarColorAc $lbAcOriginal
@@ -3074,9 +3100,11 @@ try {
                 Fail ('lighting page did not open: page=' + [string]$dlLast.page + ' group=' + [string]$dlLast.group + ' rows=' + [string]$dlLast.lightingRowCount)
             }
             else {
-                $lbMasterExpected = 'false'
-                if ([string]$script:perfOriginals.lightbarColorAc -ne '0|0|0' -or
-                    [string]$script:perfOriginals.lightbarColorDc -ne '0|0|0') { $lbMasterExpected = 'true' }
+                $lbMasterExpected = 'true'
+                if ([string]$script:perfOriginals.lightbarColorAc -eq '0|0|0' -and
+                    [string]$script:perfOriginals.lightbarEffectAc -eq 'Monocolor' -and
+                    [string]$script:perfOriginals.lightbarColorDc -eq '0|0|0' -and
+                    [string]$script:perfOriginals.lightbarEffectDc -eq 'Monocolor') { $lbMasterExpected = 'false' }
                 if ((Normalize-Bool $dl.keyboardLedsEnabledKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardColorKnown) -eq 'true' -and
                     (Normalize-Bool $dl.keyboardBrightnessKnown) -eq 'true' -and

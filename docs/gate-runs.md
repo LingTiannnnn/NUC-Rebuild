@@ -74,3 +74,4 @@
 | P14 | p2 | 354e544 | RESULT: PASS | 51 | 0 | - | tools/gate/launch.ps1 -Phase P14 -Gate p2 |
 | P14 | p4 | 354e544 | RESULT: FAIL (3) | 27 | 3 | native startup install returned 1; full install failed: exit 1; exception: full install failed | tools/gate/launch.ps1 -Phase P14 -Gate p4 |
 | P14 | p4 | 354e544 | RESULT: PASS | 127 | 0 | - | tools/gate/launch.ps1 -Phase P14 -Gate p4 |
+| P15 | p3 | 6514476 | RESULT: FAIL (2) | 203 | 2 | the custom table did not raise the duty under load: 20 -> 20 side=dc profile=BatterySaver; verify after restore: 1 | tools/gate/launch.ps1 -Phase P15 -Gate p3 |
