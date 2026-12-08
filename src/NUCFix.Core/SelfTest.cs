@@ -1534,6 +1534,18 @@ namespace NUCFix.Core
             Check(fan != null && fan.ContainsKey("updatedUtc") && fan.ContainsKey("ageMs"),
                 "snapshot: metric timestamps present");
 
+            SystemMonitorData emptyFan = new SystemMonitorData();
+            emptyFan.DataType = SysMonType.Fan;
+            emptyFan.Data = new Dictionary<string, string>();
+            cache.ApplySysMon(emptyFan);
+            Dictionary<string, object> afterEmpty = (Dictionary<string, object>)cache.Build()["metrics"];
+            Dictionary<string, object> keptFan = afterEmpty["Fan"] as Dictionary<string, object>;
+            Dictionary<string, string> keptFields = keptFan != null && keptFan.ContainsKey("fields")
+                ? keptFan["fields"] as Dictionary<string, string>
+                : null;
+            Check(keptFields != null && keptFields.ContainsKey("fan0") && keptFields["fan0"] == "2400",
+                "snapshot: an empty frame does not erase the last real sample");
+
             string json = new JavaScriptSerializer().Serialize(cache.Build());
             Check(json.IndexOf("\"schema\":1", StringComparison.Ordinal) >= 0, "snapshot: serializes to json");
             Check(json.IndexOf("fan0", StringComparison.Ordinal) >= 0, "snapshot: metric fields serialized");

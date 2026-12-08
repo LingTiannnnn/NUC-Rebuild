@@ -363,7 +363,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 保留：`whisperFps`/`batteryChargeLimit` 在切到 `Off`/预设后仍保留最后值；两个键锁、`displayMode`、键盘六项、光条七项按最近确认值保留；开关为 false 时颜色/亮度仍保存但回放跳过。
 - `keyboardColor`：`desired` 是请求色，快照/`lastWrite.observed` 是厂商实际值；不得把实际色当请求色回写。
 - 跨进程：状态文件与快照 `restore`；`desired` 不因重启自动恢复；`lastWrite` 字段 `item`/`requested`/`observed`/`confirmed`/`error`/`atUtc`，失败也更新；live 与 `desired` 不同不视为错误。
-- `metrics`：以 `SysMonType` 名为键，值 `{ fields, updatedUtc, ageMs }`；`fields` 是原始 `SystemMonitorData.Data`，数值不换算；`Fan` 字段是 `CpuFanSpeed`/`GpuFanSpeed` + `CpuFanDuty`/`GpuFanDuty`。
+- `metrics`：以 `SysMonType` 名为键，值 `{ fields, updatedUtc, ageMs }`；`fields` 是原始 `SystemMonitorData.Data`，数值不换算；`Fan` 字段是 `CpuFanSpeed`/`GpuFanSpeed` + `CpuFanDuty`/`GpuFanDuty`。同通道的空 `Data` 帧不覆盖已有字段：厂商对 `Cpu` 交替推送空帧与真实帧，空帧只计入通知活性，不更新 `fields`/`updatedUtc`。
 
 管道 ACL：创建者与 `LocalSystem` 完全控制，`BuiltinUsers` 读写；WCF 端点本身无认证，ACL 不构成机密边界。
 

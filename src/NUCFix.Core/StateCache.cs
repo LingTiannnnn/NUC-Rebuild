@@ -1067,12 +1067,26 @@ namespace NUCFix.Core
         {
             lock (_gate)
             {
+                string name = data.DataType.ToString();
+                MetricEntry existing;
+                // The vendor alternates an empty frame with the real sample on some channels
+                // (Cpu on this build); an empty frame must not erase the last real sample.
+                if (data.Data == null || data.Data.Count == 0)
+                {
+                    if (_metrics.TryGetValue(name, out existing) && existing.Fields.Count > 0)
+                    {
+                        _notifications++;
+                        MarkRead();
+                        return;
+                    }
+                }
+
                 MetricEntry entry = new MetricEntry();
                 entry.Fields = data.Data != null
                     ? new Dictionary<string, string>(data.Data)
                     : new Dictionary<string, string>();
                 entry.UpdatedUtc = DateTime.UtcNow;
-                _metrics[data.DataType.ToString()] = entry;
+                _metrics[name] = entry;
                 _notifications++;
                 MarkRead();
             }

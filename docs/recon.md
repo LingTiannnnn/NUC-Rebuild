@@ -142,6 +142,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - NSS 重启回开：`KeyboardProfileManager` 构造即 `ApplyProfile`，`KeyboardPatternManager._on` 初值 `true`，未把 `Power` 当启动真值；Core 不复制，回放只在存档开关为 `true` 时应用颜色/亮度。
 - 暖色：`ColorProbe` 实测 `R>230` 且 `B<20` 时 `G` 乘 0.7 并写回（`FFA500→FF7300`、`FF7300→FF5000`、`FFFF00→FFB200`）；重复应用会逐次变暗。Core 发请求色、不逆缩放，`desired`/状态文件保存请求色，快照保留实际值；回读接受请求色或投影，live 已满足时跳过 setter。
 - 空闲：NSS `KeyboardIdleTimer` 是 0–13 档（0 不超时、1=5 秒、2=10 秒、3=15 秒、4=30 秒、5=45 秒、6=1 分钟、7=2 分钟、8=5 分钟、9=10 分钟、10=30 分钟、11=1 小时、12=2 小时、13=3 小时），写入前换算秒；`GetIdleTimerValue()` 返回 `(AcSeconds,DcSeconds)`，真机 `(0,30)` 与注册表 `Timer_AC=0`/`Timer_DC=30` 一致；Core 保存 0–86400，UI 六档；空闲不点亮键盘，不受开关门控。
+- 键盘灯光的设备能力、HID 协议、服务端动画循环与实测数据见 `keyboard-lighting.md`。
 
 ## 风扇模式与风扇曲线
 
@@ -245,6 +246,21 @@ status 极性按类型不同，不能统一取反：
 - `EnableDisplay(bool)` 忽略入参、无条件调 `OffDisplay()`，语义是关屏，不暴露；`RecoverDisplayMode` 对不存在索引不判空直接解引用，必然 NullReferenceException，写入口必须先校验。
 - 观察窗：`staging/ConsoleObserveProbe.exe` 把组件改回原名并拉起，留 `--hold <秒>` 确认内置屏亮度/对比度/色温/RGB、外接屏影响与 Windows 色彩管理冲突；随后按映像路径结束、改名回屏蔽态；记录两名 SHA-256 与硬链接，断言厂商 PID 不变、字节仍原厂。
 - 观察窗结论：厂商 gamma ramp 作用于所有输出，不是只内置屏，且与 Windows 色彩管理冲突（内屏偏红、两屏对比度加深，切换 Windows 色彩配置文件后恢复）；厂商没有任何模式不调整色彩，默认屏蔽是保持色准的正确方式。
+
+## 系统监控指标
+
+- 探针：`tools/repro/ContractProbe.exe watch ws://localhost:58594/UniwillService <秒>` 订阅全部 11 种 `SysMonType` 并打印每通道全部字段；末尾 `StopMonitoring` 是厂商全局停推送，跑前停 UI/Core，跑后重启 Core 让其重新订阅。
+- 本机实测（空闲与多核负载结果一致，负载时 `Fan` 由 3654/3558 升到 4436/4329 RPM、Duty 60→80）：
+  - `Memory`：`Usage` 百分比数字；`MemoryUsableSize`/`MemoryTotalSize` 自带 `GB`；`MemoryFrequency` 自带 `MHz`。
+  - `dGpu`：`Usage` 百分比数字；`CoreFrequency`/`MemoryFrequency` 自带 `Mhz`；`Memory` 自带 `GB`；`PState` 与 `Temperature` 为数字。
+  - `dGpu_basic`：仅 `Usage` 与 `Temperature`；与 `dGpu` 同时推送时以 `dGpu` 为准，缺失键由 basic 补。
+  - `iGpu`：`Usage` 百分比数字；`SliceGraphicsFrequency`/`UnsliceGraphicsFrequency` 自带 `Mhz`；`Memory` 自带 `GB`；`Temperature` 为数字。
+  - `Network`：`Upload`/`Download` 自带 `Kbps`。
+  - `Battery`：`Percent` 百分比数字；`TimeRemaining` 插电恒 -1；`Abnormal` 0 表示正常；`CycleCount` 为数字；`DesignCapacity` 自带 `mWh`；`DesignVoltage`/`Voltage`/`Current` 为纯数字（按 V/A 显示）。
+  - `Storage`：单盘 `Index=1`；`Model`/`Type`/`Interface` 为文本；`Usage` 百分比数字；`Temperature` 为数字；`PowerOnHours`/`PowerOnCount` 为数字。
+  - `Fan`：`CpuFanSpeed`/`GpuFanSpeed` 为 RPM；`CpuFanDuty`/`GpuFanDuty` 是 EC 原始值不是百分比，UI 不显示。
+- `Cpu`：`Usage` 百分比数字、`Temperature` 为数字、`HostClockFrequency`/`MaxTurboFrequency` 自带 `Mhz`。厂商对该通道约每秒交替推送一帧空 `Data` 与一帧真实字段；逐秒采样可见空/满交替。Core 忽略空帧、保留最后一次真实样本，否则 1 秒 watch 与空帧同相时界面会长期显示空。
+- 温度按 °C、风扇按 RPM、使用率按 %；与 NSS 界面数值的目视对照由用户完成。
 - OSD 观察窗：`staging/observe-osd.ps1` 无人值守跑完机械面并自行还原；UI `--set-once` 开启、UIA 点击关闭，自启键与进程随开关增删并清零；写键锁触发吐司后前景窗口不变、topmost、4 秒内自动隐藏、FnLock 写回原值。极性链自洽：锁定写→status=0→「Fn 键已锁定」，解锁→status=1→「Fn 键已解锁」。屏幕观感与各热键吐司已人工确认。
 
 ## 基线状态
