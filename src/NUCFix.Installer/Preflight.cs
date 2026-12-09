@@ -272,7 +272,7 @@ namespace NUCFix.Installer
             }
         }
 
-        private static bool IsAdministrator()
+        public static bool IsAdministrator()
         {
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
             {

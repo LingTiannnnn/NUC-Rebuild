@@ -1,5 +1,8 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 
 namespace NUCFix.Installer
@@ -21,6 +24,10 @@ namespace NUCFix.Installer
                 return 0;
             }
 
+            string command = args[0].ToLowerInvariant();
+            if (ElevationRequired(command) && !Preflight.IsAdministrator())
+                return RelaunchElevated();
+
             try
             {
                 return Dispatch(args);
@@ -30,6 +37,56 @@ namespace NUCFix.Installer
                 InstallerLog.Write("unhandled: " + ex.GetType().FullName + ": " + ex.Message);
                 return 2;
             }
+        }
+
+        private static bool ElevationRequired(string command)
+        {
+            return command == "install" || command == "uninstall" || command == "rollback";
+        }
+
+        private static int RelaunchElevated()
+        {
+            ProcessStartInfo info = new ProcessStartInfo(
+                Assembly.GetEntryAssembly().Location,
+                ArgumentsAfterExecutable(Environment.CommandLine));
+            info.UseShellExecute = true;
+            info.Verb = "runas";
+            info.WorkingDirectory = Environment.CurrentDirectory;
+
+            Console.WriteLine("administrator rights required; requesting elevation");
+            try
+            {
+                using (Process process = Process.Start(info))
+                {
+                    process.WaitForExit();
+                    return process.ExitCode;
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223)
+                    Console.WriteLine("elevation cancelled; nothing changed");
+                else
+                    Console.WriteLine("elevation failed: " + ex.Message);
+                return 2;
+            }
+        }
+
+        private static string ArgumentsAfterExecutable(string commandLine)
+        {
+            string text = commandLine.TrimStart();
+            int index;
+            if (text.Length > 0 && text[0] == '"')
+            {
+                int close = text.IndexOf('"', 1);
+                index = close < 0 ? text.Length : close + 1;
+            }
+            else
+            {
+                index = text.IndexOf(' ');
+                if (index < 0) index = text.Length;
+            }
+            return text.Substring(index).TrimStart();
         }
 
         private static int Dispatch(string[] args)
