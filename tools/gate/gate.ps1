@@ -25,6 +25,25 @@ function Item([string]$text) {
     return $value
 }
 
+function Trim-Record([string]$path) {
+    $lines = [IO.File]::ReadAllLines($path)
+    $headerEnd = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\|\s*:?-{3}') { $headerEnd = $i; break }
+    }
+    if ($headerEnd -lt 0) { return }
+    $latest = [ordered]@{}
+    for ($i = $headerEnd + 1; $i -lt $lines.Count; $i++) {
+        $cells = $lines[$i].Split('|')
+        if ($cells.Count -lt 3) { continue }
+        $name = $cells[2].Trim()
+        if ($name.Length -gt 0) { $latest[$name] = $lines[$i] }
+    }
+    $kept = @($lines[0..$headerEnd]) + @($latest.Values)
+    $text = ($kept -join "`n") + "`n"
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false)))
+}
+
 function Write-Record([string]$verdict, [string]$passed, [string]$failed, [string]$failedItems, [string]$command) {
     if (-not (Test-Path $record)) { throw ('acceptance record file is missing: ' + $record) }
     $rev = 'unknown'
@@ -32,6 +51,7 @@ function Write-Record([string]$verdict, [string]$passed, [string]$failed, [strin
     if ($LASTEXITCODE -eq 0 -and $out.Count -gt 0) { $rev = ([string]$out[0]).Trim() }
     $row = '| ' + (Cell $Phase) + ' | ' + $Gate + ' | ' + $rev + ' | ' + (Cell $verdict) + ' | ' + $passed + ' | ' + $failed + ' | ' + (Cell $failedItems) + ' | ' + $command + ' |'
     [IO.File]::AppendAllText($record, $row + "`n")
+    Trim-Record $record
     Write-Host ('recorded: ' + $row)
 }
 
