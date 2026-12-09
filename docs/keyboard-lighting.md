@@ -9,7 +9,7 @@
 
 ## 产品现状
 
-- Core 只接管整灯开关、单色、AC/DC 亮度、AC/DC 空闲熄灭。
+- 接管范围：整灯开关、单色、AC/DC 亮度、AC/DC 空闲熄灭；写入与回放口径见 `docs/core.md` 与 `docs/ui.md`。
 - 颜色写入固定为 `Effect=Monocolor`、`ColorLength=1`、`Color[0]=目标色`、清空 `KeyColor`、`Speed=0`、`Direction=None`；效果模式、速度、方向、逐键颜色不接管。
 - 键盘开关没有 WCF getter，回读 `HKLM\SOFTWARE\Uniwill\RGBKeyboard\Power`。
 - 档案里的 `Brightness_AC/DC` 为 0 时，厂商应用后键盘会熄灭；做视觉验证要把亮度显式写成非 0（例如 100），并在结束时还原。

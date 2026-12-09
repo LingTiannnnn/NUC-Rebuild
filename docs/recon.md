@@ -99,9 +99,8 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 复现
 
-- 历史 1026 事件：`WebSocketException` 从 `WebSocket.ThrowOnInvalidState` 经 `SysMonitorNotification` 逃逸，栈底是 `TimerQueueTimer.Fire()`；SDK 的 Timer 线程把监控数据推给 WCF 回调，WebSocket 非 Open，发送立即抛异常。
-- 早期四种主动尝试（正常 `Abort()`、订阅后立即强杀、客户端冻结不读、回调瞬间 `Abort()`）都因会话拆除先于下一次定时器触发而未命中。
-- 稳态强杀可命中：持续接收通知约 50 秒后强制结束客户端，下一轮监控定时器产生与历史一致的 1026 事件；修补后的二进制不再产生事件。
+- 触发条件：`SysMonitorNotification` 在 WebSocket 非 Open 时由 SDK 的 Timer 线程推到 WCF 回调，`WebSocket.ThrowOnInvalidState` 的 `WebSocketException` 从 `TimerQueueTimer.Fire()` 逃逸。
+- 稳态复现：持续接收通知约 50 秒后强制结束客户端，下一轮监控定时器触发同一事件；修补后的二进制不再产生。
 - 确定性复现用 `tools/repro/CrashProbe.exe`：`GetUninitializedObject` 构造 `WCFUniwillService`（不执行构造函数、不接触硬件），反射把回调字段指向抛 `WebSocketException` 的桩，反射调用转发方法，判断异常是否逃逸。
 - 原版输出 `result: escaped` / `exception: WebSocketException`；探针不依赖时序，可重复执行，作为补丁回归验收工具：打补丁后必须输出 `contained`。
 
@@ -151,7 +150,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - 曲线读写在厂商实现中不可达：AC/DC 曲线表后备字段只在自身 getter/setter 出现，两个 setter 零调用，`.ctor` 只初始化 `Default_Curve_Table`；`GetRamFanTable`/`SetRamFanTable` 取恒 null 表后不判空，必然 NullReferenceException。12 组探针在健康通道上全部 `FaultException Code=Receiver`，`ContractDump` 证明线形一致，是厂商缺陷。
 - `RestoreFanCurve` 在 1.0.3.11 是纯读：只组装 `Default_Curve_Table` 的 performance/standard/quiet 三张表，方法内无 `PerfMode`/`ACPICtrl` 调用；12 组实测成功、每表 16 行、首次 31 ms，其余 0 ms；只读性依赖厂商版本。默认表由 `UWManager.Init` 经 EC 握手从 0xF00–0xF50 六个 16 字节块灌入。
 - 默认表：`Duty` 是 EC 原始值不是百分比，本机 0–200；温度 55–89 °C，`255` 是无阈值哨兵；有效点之后是填充。`metrics.Fan.fields` 是 `CpuFanSpeed`/`GpuFanSpeed` + `CpuFanDuty`/`GpuFanDuty`；p3 用连续 `CpuFanSpeed` 断言（1207 → 1207）。`UpdateFanCurveNotification` 无调用点，回调不能作回读源。
-- 真机 12 组默认表（`staging/p56-fan-defaults.txt`）：AC/DC 逐字节相同（`RestoreFanCurve` 的 AC 参数只回填标签，数据同源）；有阈值的行数 m1 Cpu 8、m1 Gpu 9、m2 Cpu 7、m2 Gpu 7、m3 Cpu 5、m3 Gpu 6；升温阈值非严格递增（如 m1 Gpu 60/60/60），部分行 `down > up`（如 m1 Gpu 第 6 行 71 > 70）；首个 `up=255` 行可能仍带有效 `down`（m1 Cpu 第 8 行 down=89 duty=180）。所以安全规则不能按「严格递增」写，只能按「不低于原厂的攻击性」写。
+- 真机 12 组默认表：AC/DC 逐字节相同（`RestoreFanCurve` 的 AC 参数只回填标签，数据同源）；有阈值的行数 m1 Cpu 8、m1 Gpu 9、m2 Cpu 7、m2 Gpu 7、m3 Cpu 5、m3 Gpu 6；升温阈值非严格递增（如 m1 Gpu 60/60/60），部分行 `down > up`（如 m1 Gpu 第 6 行 71 > 70）；首个 `up=255` 行可能仍带有效 `down`（m1 Cpu 第 8 行 down=89 duty=180）。所以安全规则不能按「严格递增」写，只能按「不低于原厂的攻击性」写。
 - 注入点：`UWPerformance::_ZwxbWGvwcWMNvm7DUVlcP0RLo8l` 内三处 `ldfld UWFanCurveTable::{performance|standard|quiet}_table`，下一指令都是 `callvirt PerfMode::SetEcRamFanModeAsync`，正好 3 点；Whisper 点（`whisper_table`，另一方法）字段名不同，天然不命中。`SetRamFanTable`/`RestoreRamFanDefaultTable` 里同名字段的 `ldfld` 后接 `stloc`，也不会误命中。
 - 写入链：`SetEcRamFanModeAsync` 是异步推送（表存字段后 `Task.Run` 落 EC）；EC 行地址 CPU 3840/3856/3872、GPU 3888/3904/3920，每行一次 1990 读改写；银行选择 3933/3934/3935 只出现在 `LoadFanModeDefaultTable`（读默认表前写 3933=253、3934=201、3935=模式序号），推送本身不写银行。实测切档后 EC 窗口 0xF00–0xF4F 逐字节等于推送表，`0xF5D–0xF5F` 随模式变化（模式 1=C8、模式 2=82）。
 - 物理生效实测（`staging/FanEcProbe.cs` 只读直读 EC）：静置时 EC 不随表变化（任何表下的 duty 都恒约 20、rpm 约 1150）；CPU 持续负载下风扇模式决定转速——原厂模式 1 duty 55 / rpm 3157，模式 2 duty 65 / rpm 3724；强制表（全部有效行 up=40、duty=200）在同一负载下 duty 峰值 90 / rpm 4749，随后随温度回落。EC 不逐值执行表里的 duty（表值 200 实测峰 90），转速是 EC 内部闭环的输出；表内容只作控制输入。`metrics.Cpu.fields.Temperature` 空闲时常为空、负载下才出现，物理判据用 `metrics.Fan.fields`。
@@ -159,7 +158,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 小键盘
 
-- 探针：`staging/NumPadProbe.exe` 默认只读，`write` 参数才翻一次并留人工观察窗，`finally` 无条件还原；还原判据走 `KeyStateNotification`，getter 只作并列报告。
+- 探针：`staging/NumPadProbe.cs` 默认只读，`write` 参数才翻一次并留人工观察窗，`finally` 无条件还原；还原判据走 `KeyStateNotification`，getter 只作并列报告。
 - 读路径可达：主端点 `GetCurrentKeyStates` 返回 `NumPad` 项（本机 `False`，与 WinKey/FnKey/DisableTouchPadToggle 同列）；键盘能力仍是 `KEY85`（无物理数字键盘），87 键经 NumLock 改键实现。
 - 写入与回读不一致：写 `EnableKey(NumPad=True)` 后回调收到 `True`，但 2 秒内 getter 仍 `False`；同一次写入 `OsdNotification` 计数 0；经 UI 三次写开/关，Core 日志 `confirmed=True`、约 110 ms，但改键区始终是字母，原厂 NSS 自己的开关同样无效。回调确认只表示厂商接受值。
 - 物理按键极性不可靠：人工按物理组合 7 次，每次 `OsdNotification(NumPad,0)` 且 `KeyStateNotification(NumPad=False)`；与 CapsLock 同类，渲染只能取系统 `GetKeyState(VK_NUMLOCK)`。
@@ -168,7 +167,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 功耗墙
 
-- 契约面没有功耗墙操作：`IUniwillService` 的 41 个操作没有 PL1/PL2/TDP 参数面，`PerformanceMode` 只有 `CpuMode`/`DGpuMode`/`FanMode`；功耗墙在厂商内部是 EC 字节值，读写路径完整，缺的是参数面。IL 证据在 `staging/p57-all.il`，实测记录在 `staging/p60-*.txt`（探针 `staging/PowerWallProbe.exe`，默认只读，写项 `finally` 无条件还原）。
+- 契约面没有功耗墙操作：`IUniwillService` 的 41 个操作没有 PL1/PL2/TDP 参数面，`PerformanceMode` 只有 `CpuMode`/`DGpuMode`/`FanMode`；功耗墙在厂商内部是 EC 字节值，读写路径完整，缺的是参数面。IL 证据在 `staging/p57-all.il`；探针 `staging/PowerWallProbe.exe` 默认只读，写项 `finally` 无条件还原。
 - 写路径：`PerfMode::SetEcPowerMode` → `SetEcPL1Value` → `ACPICtrl::Write(1923,byte)`，`SetEcPL2Value` → `Write(1924,byte)`；PL1/PL2 共用这对寄存器，不按档位分；「各档位功耗墙」是切档时把该档缓存值写回同一对寄存器。
 - 默认值地址分两组，不是同一组：`GetEcDefaultPL1` 取 **1959(Mode1)/1840(Mode2)/1844(Mode3)**，`GetEcDefaultPL2` 取 **1960(Mode1)/1841(Mode2)/1845(Mode3)**，都按 `mode-1` 三路 switch 后 `ACPICtrl::Read`。本机实测默认：性能 65/90、平衡 45/65、省电 30/60。Mode=4 没有 EC 默认寄存器，`UWPerformance::Init` 硬编码 100/110。
 - 单位是瓦特，EC 不夹取：写 1923/1924 为 60/85 与 70/95 都原样读回。厂商自己写过的取值范围是 15（Whisper Quieter 的 PL1）到 110（Mode4 的 PL2），自定义夹取以此为锚。
@@ -184,7 +183,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 显卡功耗墙
 
-- 契约面同样没有参数面：`PerformanceMode.DGpuMode` 只是档位号，Core 让它跟随 CPU 档位，不是瓦数。GPU 功耗在厂商内部是 EC 字节值，自定义走功能补丁 + 注册表值通道。IL 证据在 `tools/inspect/il_dump.txt`，实测记录在 `staging/p71-*.log`（探针 `staging/GpuPowerProbe.exe`，默认只读，写项 `finally` 无条件还原；EC 1931 只读不写）。
+- 契约面同样没有参数面：`PerformanceMode.DGpuMode` 只是档位号，Core 让它跟随 CPU 档位，不是瓦数。GPU 功耗在厂商内部是 EC 字节值，自定义走功能补丁 + 注册表值通道。IL 证据在 `tools/inspect/il_dump.txt`；探针 `staging/GpuPowerProbe.exe` 默认只读，写项 `finally` 无条件还原；EC 1931 只读不写。
 - 写路径：`PerfMode::SetEcOCConfigureTGP(bool,byte)` 把入参原值写 **EC 1860**（启用与关闭两条分支都写），启用时读 1859 `|5`、关闭时 `&251`；`SetEcOCDynamicBoost(bool,byte)` 把入参原值写 **EC 1862**，启用时 **1861=45**、1859 `|3`，关闭时 **1861=0**、1859 `&253`。
 - 1859 位语义：**bit2 = cTGP 启用，bit1 = Dynamic Boost 启用，bit0 = 两者共用的「OC 生效」位**（两个 setter 都置位、都不清）。1861 只随 DB 启用位在 45/0 之间取值。
 - **单位是 80 W 基座之上的瓦数偏移，不是绝对瓦数**。关掉 DB 后扫 1860，NVIDIA 侧上限精确等于 `80 + 值`：0→80.00、10→90.00、25→105.00、35→115.00、45→125.00 W，0–45 区间不夹取。DB 开启时上限再叠加一个动态量（不超过 1862），所以带着 DB 扫 1860 的读数是抖的，定标必须先关 DB。
@@ -202,7 +201,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 光条
 
-- 「光条」是 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`；IL 落 `staging/p57-*.il`，动态结果 `staging/p57-lightbar-probe.txt`；NSS 语义矩阵与彩虹聚焦观察落 `staging/p111-verdict.txt`、`staging/p111-matrix.txt`、`staging/p111-focus-rainbow.txt`。
+- 「光条」是 lightbar（`IntelSDK.LightbarProfile`），不是 `ChassisLed`；IL 落 `staging/p57-*.il`；NSS 语义矩阵与彩虹聚焦的结论见本节。
 - 四个主端点操作可达且是真实 EC 写入：`SetLightbarProfile` → `UWManager.SetLightbarProfile` → `UWLedLightBar.SetCurrentProfile`：存静态字段 → 写注册表（10 次 `URegistry.RegistryValueWrite`）→ 写 EC；`GetCurrentLightbarProfile` 返回静态字段。
 - EC 层：`RGBLightbar_EC.ApplySetting`/`ApplyOnOff` 经 `ACPICtrl.Read/Write` 操作 1864/2018/2020 等端口，`R_level` 乘 2 后落字节；无不可达分支。
 - 回调：profile 回调零调用点（`CurrentLightbarProfileNotification` 只有定义，`ProfileChangedHandler` 无 add/remove；真机 12 次写入计数 0），颜色/效果/呼吸只能主动回读；空闲定时器回调可达，`SetLightBarIdleTimerValue(5,false)` 后约 123 ms 收到 `ac=0 dc=5`。
@@ -218,7 +217,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 
 ## 屏显与显示色彩
 
-- 实测记录：`staging/p58-recon.txt`（`staging/P58Probe.exe`，逐项还原，服务 PID 不变）。
+- 探针：`staging/P58Probe.cs`（`build-p58probe.cmd` 编译），逐项还原，服务 PID 不变。
 - 屏显开关：`EnableOnScreenDisplay(bool)` 置静态标志并写 `HKLM\SOFTWARE\Uniwill\OSD\Enable`（DWord 1/0），注册表是唯一回读源。
 - 事件源：同一标志门控 `OsdCodeReportHandler`；开启态写 FnKey 收到 1 条 `OsdNotification`，关闭态 0 条；WCF 写键锁也触发屏显事件，不只物理热键。
 - 服务端 `UWOSD::Osd_Event` 全是 EC 码分派（读 ACPI → 执行动作 → 上报），没有渲染代码；渲染原本是 NSS 的事。
@@ -244,7 +243,7 @@ status 极性按类型不同，不能统一取反：
 - 注册表值名是 `Temperature` 不是 `ColorTemp`；`Display\DisplayColor` 还有 `ModeEnable` 与 `ModeIndex`。
 - 物理生效链断在被改名的 `UniwillConsole.exe`：apply 链最终调 `ConsoleDisplayApplyColorNotification` → console 端点回调；服务自带 `DisplayModel.DisplayColorSetting::Apply`（gamma ramp）零调用点，是死代码；`displayMode` 在本机同样是纯数据面。
 - `EnableDisplay(bool)` 忽略入参、无条件调 `OffDisplay()`，语义是关屏，不暴露；`RecoverDisplayMode` 对不存在索引不判空直接解引用，必然 NullReferenceException，写入口必须先校验。
-- 观察窗：`staging/ConsoleObserveProbe.exe` 把组件改回原名并拉起，留 `--hold <秒>` 确认内置屏亮度/对比度/色温/RGB、外接屏影响与 Windows 色彩管理冲突；随后按映像路径结束、改名回屏蔽态；记录两名 SHA-256 与硬链接，断言厂商 PID 不变、字节仍原厂。
+- 观察窗：`staging/ConsoleObserveProbe.cs`（`build-consoleobserve.cmd` 编译）把组件改回原名并拉起，留 `--hold <秒>` 确认内置屏亮度/对比度/色温/RGB、外接屏影响与 Windows 色彩管理冲突；随后按映像路径结束、改名回屏蔽态；记录两名 SHA-256 与硬链接，断言厂商 PID 不变、字节仍原厂。
 - 观察窗结论：厂商 gamma ramp 作用于所有输出，不是只内置屏，且与 Windows 色彩管理冲突（内屏偏红、两屏对比度加深，切换 Windows 色彩配置文件后恢复）；厂商没有任何模式不调整色彩，默认屏蔽是保持色准的正确方式。
 
 ## 系统监控指标

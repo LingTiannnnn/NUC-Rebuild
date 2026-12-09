@@ -3,8 +3,9 @@
 替换已停止维护的 Uniwill 驱动服务与 NucSoftwareStudio 控制台。不重写驱动：只修补厂商服务的客户端异常边界，上层提供自己的后台服务、控制台、屏显与安装器。
 
 ```
-NUCFix.Ui  ──管道──┐
-NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF── 修补后的 UniwillService ── 驱动/ACPI
+NUCFix.Ui   ──管道────┐
+NUCFix.Osd  ──管道────┤
+NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ──WCF── 修补后的 UniwillService ── 驱动/ACPI
 ```
 
 范围外：重写 `UniwillService`、替换 Intel NUC Performance Driver / Watchdog Timer Driver、修改 WindowsApps 包内文件、原地写驱动存储。
@@ -43,24 +44,17 @@ tools/repro             崩溃探针、契约对拍、订阅压测、stopmon 全
 tools/core-cli          管道命令行客户端
 tools/p2|p3|p4|e2e      阶段验收脚本
 tools/gate              验收串联：build.cmd + 指定阶段门，结果追加 docs/gate-runs.md
-docs/                   取证、Core/UI/安装器口径、延后项与验收记录
+docs/                   取证、Core/UI/安装器口径、键盘灯光、延后项与验收记录
 build.cmd               csc 分段构建入口，产物落 src/<项目>/bin 与 tools/
 ```
 
 ## 当前状态
 
-- 门最近一轮：p3 P15 203 项通过、2 项未通过——风扇负载旁证在本机电池供电下 `20 → 20`；restore 后多出的 `System32` 临时文件已删除，`NUCFix.Patcher verify` 回到 match。p2 51 项 PASS（P14）、e2e 退出码 0、p4 127 项 PASS（P14）。托盘交互、载荷与卸载清理已经 p2/p4；UI 的 Tab/Alt 焦点键行为尚未经门。明细见 `docs/gate-runs.md`。
-- 光条动态彩虹与 Monocolor 熄灭已目视确认，恢复默认与呼吸叠加未单独目视复核。
-- 补丁与基线：规格锁 `UniwillService` 1.0.3.11 与原始 SHA-256，四类补丁各自计数——29 个 WCF 转发点异常边界 + 8 个 CPU 功耗墙写回点 + 19 个显卡功耗墙写回点 + 3 个风扇曲线推送点功能注入，重复执行幂等；`baseline/` 含文件副本、注册表导出、驱动包导出与 manifest。`restore` 正常、`--degraded`、`--prune` 三条路径都验证过。
-- Core：单实例、单客户端、单写者；37 项白名单（35 个数据写项 + 2 个热键命令项）；版本 4 状态文件、44 键启动回放与光条记忆段；强杀客户端/服务后自行收敛。
-- UI：三级控制台，六格全部可用（能力目录 23 项、20 项已接管）；监控（含硬件遥测与折叠的原始运行数据）、性能/电池、功耗墙（CPU 与显卡）、风扇（含六张曲线表编辑）、灯效（键盘 + 光条每侧颜色/效果/分侧恢复默认）、快捷开关、显示设置、恢复默认值与启动恢复状态都已接入。
-- 深色模式：页头右上角两态切换，整窗实时换色不重建页面；`HKCU\Software\NUCFix\UiDarkMode` 记忆；原生滚动条/滑块/输入框/tooltip/系统标题栏一并转深；物理色（键盘调色板、光条、RGB 预览）不随主题变。页头标题为产品族+系统型号、副标题为 Windows 版本+内部版本号；日志面板开合切换、倒序置底。构建、UI 自测与 p3 门均通过。
-- 屏显：`NUCFix.Osd.exe` 置顶不抢焦点，承载 OSD 渲染与全局热键，支持全屏抑制、分段着色与断连提示；由 UI 按开关条件自启并监督。
-- 托盘：`NUCFix.Tray.exe` 显示黑/白图标 `NUC控制服务`，按该用户任务栏深浅取图；左键单击（5 秒防抖）把已运行的 `NUCFix.Ui.exe` 切到前台，未运行时经 `explorer.exe` 拉起（脱离 Core 的 kill-on-close Job）；右键弹出失焦即关的状态面板：上半性能模式/风扇调度/被动散热/充电上限取自 Core 只读状态管道 `NUCFix.Status.v1` 的缓存快照，下半 Uniwill Service / Uniwill Console / Core Service / OSD Service 在弹出时本地探测一次。console 模式直接启动，服务模式经用户令牌进活动会话并绑定 Core 的 Job，Core 停止或崩溃即随 Job 结束；不参与启动判据，`--selftest` 不拉起托盘。
-- 安装器：事务化 `install` / `uninstall` / `rollback`；九个阶段逐一注入失败均能回滚；NSS 守卫 Run 链与原生启动任务两条链按原值恢复；T0 缺失时走受管 `.bak` 降级；载荷含 `NUCFix.Tray.exe`，卸载先结束托盘进程再删安装目录。
-- 未接管：Whisper 的 CPU 与显卡功耗墙、GPU D-state、键盘逐键/效果模式、机箱灯、充电速率、厂商 NumPad 写项、`HidLightbar` 与 console 端点光条开关、NSS 的 14 档光条空闲。原因与后续方向见 `docs/review-deferred.md` 和能力目录。
+- 门：p2/p3/p4/e2e 最近一轮均 PASS（p3 为 P15 206 项），明细与项数以 `docs/gate-runs.md` 为准。UI 的 Tab/Alt 焦点键行为尚未经门。
+- 已接管：CPU/GPU 功耗墙、风扇曲线、键盘与光条灯光、托盘、显示设置与快捷开关；能力目录 23 项、20 项已接管。未接管项与收口方向见 `docs/review-deferred.md`。
+- 固化口径：Core 37 写项与 44 个回放键；四类补丁 29/8/19/3，各自幂等；安装器九阶段事务回滚与三层备份；`restore` 正常/`--degraded`/`--prune` 三条路径可用。细节见 `docs/core.md` 与 `docs/installer.md`。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
-- 下一步：外接电源复跑 p3，覆盖风扇负载旁证与 UI 焦点键行为；功能收口从 `docs/review-deferred.md` 的「收口方向」和能力目录的未接管项出发。
+- 下一步：补 UI Tab/Alt 焦点键门；按 `docs/review-deferred.md` 的收口方向推进未接管能力。
 
 ## 构建与验收
 
@@ -81,19 +75,19 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 | P3 | UI、写路径、启动恢复 | `tools/p3` |
 | P4 | 安装 / 卸载 / 回滚 | `tools/p4` |
 | P5 | 功能接管（P5.1–P5.19） | `tools/p3`，安装相关另跑 p4 |
-| P6 | 各档位功耗墙：功能补丁 + Core 写项 + 独立页 + 注册表清理 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
-| P7 | 各档位显卡功耗墙（TGP + 动态加速）：取证 + 功能补丁 + Core 写项 + 功耗墙页扩展 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
-| P8 | 自定义风扇曲线（3 模式 × CPU/GPU，AC/DC 共用）：取证 + 功能补丁 + Core 写项与安全下限 + 曲线图编辑 + 注册表清理 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
-| P9 | 风扇曲线页打磨：UI 跨点非递减钳制、风扇转速百分比、隐藏第 0 点与填充行、左右布局；显示页白卡统一 | `tools/p3` |
-| P10 | 复核修复：曲线末点不受过渡行封顶、灯效断连禁用应用、充电上限保留非预设存档、特性未知与不支持分开渲染、风扇页进页刷新、曲线恢复默认清掩码、刷新总预算 | `tools/p3`、`tools/p2` |
-| P11 | 光条补齐：NSS 语义矩阵探测、每侧彩虹、整体开关、分侧恢复默认、开关记忆跨重启持久化 | `tools/p3`、`tools/p2`、`tools/e2e` |
-| P12 | 深色模式：全局配色就地切换、页头独立配色、原生控件与系统标题栏转深、页头切换键与注册表持久化；页头设备/系统信息、日志面板开合与倒序置底、占位页文案；重连 10 次上限与超时重试、状态色统一、快捷开关两半、光条去总开关、Popup 失焦关闭 | `tools/p3` |
-| P13 | 托盘宿主：Core 拉入活动用户会话与 kill-on-close Job、深浅色黑白图标、安装载荷与卸载清理 | `tools/p4`、`tools/p2` |
-| P14 | 托盘交互：只读状态管道 `NUCFix.Status.v1`（ping/status）、左键前台化/拉起 UI（5 秒防抖、explorer 脱离 Job）、右键状态面板（设备四行取快照、后端四行本地探测、深浅配色）、托盘自检 | `tools/p2`、`tools/p4`，视觉项人工确认 |
-| P15 | 复核修复：托盘 TickCount 回绕后的防抖自锁；光条熄灭判据统一（UI 分侧开关与派生字段、Core `lightbarEnabled` 回读、整灯写路径） | `tools/p3`、托盘自检 |
+| P6 | CPU 功耗墙：补丁 + 写项 + 独立页 + 注册表清理 | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
+| P7 | GPU 功耗墙（TGP + 动态加速） | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
+| P8 | 风扇曲线（3 模式 × CPU/GPU，AC/DC 共用） | `tools/p3`、`tools/p4`，另跑 p2 与 e2e |
+| P9 | 风扇曲线页打磨与显示页白卡统一 | `tools/p3` |
+| P10 | 复核修复：曲线末点、灯效断连、充电上限、特性未知、刷新预算 | `tools/p3`、`tools/p2` |
+| P11 | 光条补齐：每侧彩虹、整体开关、分侧恢复默认、记忆 | `tools/p3`、`tools/p2`、`tools/e2e` |
+| P12 | 深色模式、页头与日志面板、重连与快捷开关 | `tools/p3` |
+| P13 | 托盘宿主：用户会话、Job、图标、载荷与卸载清理 | `tools/p4`、`tools/p2` |
+| P14 | 托盘交互：状态管道、唤起 UI、状态面板、自检 | `tools/p2`、`tools/p4`，视觉项人工确认 |
+| P15 | 复核修复：托盘防抖回绕、光条熄灭判据、彩虹零色整灯关闭边界 | `tools/p3`、托盘自检 |
 | e2e | 补丁 → 订阅压测 → 还原 | `tools/e2e` |
 
-门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`。
+门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`，并保持每道门最新一轮。
 
 ## 设计约束
 
@@ -123,4 +117,4 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 - 不终止 Intel NUC Performance Driver、Watchdog Timer Driver 及任何未在清单内的 Intel 服务。
 - 不覆盖或删除驱动存储中的原包。
 - 不对未匹配补丁规格版本的二进制执行修补。
-- 不再分发修改后的二进制或复制的厂商组件；产物仅用于本机。
+- 不随产物分发修改后的二进制；`baseline/` 的未修改厂商文件仅作版本锁定与还原对照，产物仅用于本机。

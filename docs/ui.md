@@ -12,14 +12,14 @@
 - 设置页暂存后应用；控制服务断连时整页只读、暂存保留。
 - 单连接 `watch(seconds=0)`；`set` 单飞行、10 秒超时；`busy` 退避 10 秒。
 - 消息只来自真实管道与快照；历史最多 100 条；首个快照的 `lastWrite` 只作基线。
-- OSD 是功能条件自启：`keyOsd=true` 时写 `HKCU\...\Run\NUCFixOsd` 并拉起，`false` 时删值并结束进程。
+- OSD 是功能条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\...\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。
 - 默认值文件只含性能与电池 10 项；键锁、显示、键盘灯/光条不在默认值范围。
 - 配色只在 `src/NUCFix.Ui/Theme.cs` 一处定义；深色模式靠就地改共享刷子的 `Color` 生效，不得把色值散落到页面。按钮状态色不得放进任何 `Setter`——裸值在模板 Seal 时冻结、DynamicResource 在触发器激活时冻结，都会让下一次切换抛异常；状态层只用 Opacity 触发器，颜色经绑定读按钮上的本地 attached 值。
 
 ## 配色与主题
 
-- 调色板是 `Theme` 的 19 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）。
-- 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；因为 240 余处引用持有的是同一实例，页面、按钮模板状态、曲线图都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
+- 调色板是 `Theme` 的 20 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）。
+- 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；页面、按钮模板状态、曲线图持有的是同一实例，都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
 - 深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
 - **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色下页头仍是深色带，白色标识继续成立；不得让页头随正文反色变成亮带。
 - **物理色不随主题变**：键盘 7 色调色板、光条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
@@ -40,13 +40,13 @@
 |---|---|---|
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、风扇曲线编辑 |
-| 灯效 | `lighting` | 键盘灯 6 行、光条 8 行 |
+| 灯效 | `lighting` | 键盘灯 6 行、光条 7 行 |
 | 快捷开关 | `shortcuts` | 左右两半：左 5 行（3 个 Core 写项 + 数字键盘 + 全屏吐司），右 3 行全局快捷键控件 |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
-- 一级格自上而下显示图标、标题与态徽标、一行范围摘要、进入/查看。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页只显示原因，不出现控件、不发写请求。`pending` 不再附加「该分组在能力目录中尚未标记为已接管」一句；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
+- 一级格自上而下显示图标、标题与态徽标、一行范围摘要、进入/查看。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页只显示原因，不出现控件、不发写请求；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
 - 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
@@ -195,12 +195,18 @@
 ## 屏显与热键
 
 - 进程：`NUCFix.Osd.exe` 置顶、不抢焦点、不接收点击；工作区底部居中、任务栏之上；约 1.5 秒自动隐藏，新事件重置计时。
-- 条件自启：`keyOsd=true` 时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；`false` 时删值并结束进程。每次快照按观察到的 `keyOsd` 对账，同时看进程：开而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
+- 条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。每次快照按观察到的 `keyOsd` 与热键开关对账，同时看进程：需要屏显而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
 - 管道：经 `NUCFix.Osd.v1` 取事件，回送 `{"event":"intent","item":"profileNext"|"benchmarkToggle"}`；不连厂商服务；退避预算内管道始终不可达即自行退出，由 UI 冷却后重拉。
 - 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。
 - 全屏抑制：读 `HKCU\Software\NUCFix\OsdShowInFullscreen`；为 0 且前景窗口覆盖吐司所在屏的整个显示器矩形（排除桌面与 shell 窗口）时跳过。默认关；主显示器恒含 (0,0)，按 (0,0) 取屏与按主屏工作区定位是同一块。
 - 分段着色：三档性能（性能/平衡/省电）整串加粗，色 `#6AC7E5`/白/`#00B260`；「狂暴模式」整串 `#E74856` 加粗；开关类与电源只染尾部状态词，开/已开启/已解锁/已连接 `#6AC7E5`，关/已关闭/已锁定/已断开 `#E74856`，其余白色；键盘亮度三档与未知文案白色。由 `OsdText.Segment` 决定，文案由 `OsdCodes` 拥有；面板底色 `0x22,0x26,0x2E`、alpha `0xCE`。
 - 断连：意图发不到 Core 时渲染器弹「控制服务已断开」（前缀白、尾词「已断开」红）；屏显关时不弹，与「关屏显只关渲染」一致。
+
+## 托盘
+
+- `NUCFix.Tray.exe` 在用户会话显示黑白通知区图标，颜色取进程启动时的任务栏深浅；Core 停止或崩溃时随 Job 结束。
+- 左键（5 秒防抖）把同会话的 `NUCFix.Ui` 切到前台，未运行时经 `explorer.exe` 拉起；右键面板失焦即关。
+- 面板上半取状态管道 `NUCFix.Status.v1` 的缓存快照（性能/风扇/充电上限），下半本地探测 Uniwill Service、Uniwill Console、Core、OSD；进程与管道细节见 `docs/core.md`。
 
 ## 暂存与应用
 
@@ -259,8 +265,7 @@ batteryChargeLimit=80
 - 单连接订阅 `watch`（`seconds=0`），后台线程读快照；`refresh` 走同一连接写锁，只请求 Core 重读。
 - `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连，**连续 10 次失败即停**进入 `timeout` 态（不计 busy）；点页头「重试服务连接」重置计数并重试，成功 watching 再重置；关闭窗口释放唯一客户端名额。
 - 所有页显示期间持续消费快照；监控页不可见也更新摘要、错误面板、页脚与 dump。
-- `set` 带单调递增 `id`，客户端单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。
-- 超时清除 pending、重发 `refresh`，迟到的同 id 应答忽略；断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
+- `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
 - 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、硬件遥测、默认折叠的原始运行数据。
@@ -312,7 +317,7 @@ batteryChargeLimit=80
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
 | 键盘灯 | `keyboardLedsEnabled`/`Known`、`keyboardColor`/`Known`、`keyboardColorRequested`、`keyboardBrightnessAc`/`Dc`/`Known`、`keyboardIdleTimerAc`/`Dc`/`Known`、`keyboardEffect`/`Known`、`powerPluggedIn`、`powerKnown` |
-| 键盘暂存 | `lightingRowCount`（14）、`lightingStaged`、`lightingStagedEnabled`、`lightingStagedColor`、`lightingSelectedColor`、`lightingStagedBrightnessAc`、`lightingStagedBrightnessDc`、`lightingStagedIdleTimerAc`、`lightingStagedIdleTimerDc` |
+| 键盘暂存 | `lightingRowCount`（13）、`lightingStaged`、`lightingStagedEnabled`、`lightingStagedColor`、`lightingSelectedColor`、`lightingStagedBrightnessAc`、`lightingStagedBrightnessDc`、`lightingStagedIdleTimerAc`、`lightingStagedIdleTimerDc` |
 | 光条 | `lightbarColorAc`/`Dc`、`lightbarEffectAc`/`Dc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`/`Dc`/`Known`、`lightbarLastColorAc`/`Dc`、`lightbarLastEffectAc`/`Dc`、`lightbarSwitchAc`/`Dc`、`lightbarSwitchEnabled`（任一侧未熄灭的派生值：该侧 `Monocolor` 且颜色全 0 才算熄灭；无对应控件） |
 | 光条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarEffectAc`、`lightingStagedLightbarEffectDc`、`lightingStagedLightbarResetAc`、`lightingStagedLightbarResetDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
@@ -335,7 +340,7 @@ batteryChargeLimit=80
 - `build.cmd`。
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
-- p3 共 203 项：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡两组功耗墙、互斥、键锁与屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、分侧恢复默认、Core 侧 `lightbarEnabled` 关闭捕获与开启恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；最近一次 PASS 见 `docs/gate-runs.md`。
+- p3 覆盖：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡功耗墙、互斥/键锁/屏显、显示模式与五模式色彩、键盘灯/光条（含每侧效果、分侧恢复默认、`lightbarEnabled` 捕获与恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；项数以 `docs/gate-runs.md` 最新行为准。
 - 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界

@@ -31,7 +31,7 @@
 状态文件保存失败只写 `core.log`，快照 `restore.error` 不体现；已确认的硬件写入不回滚。是否需要 UI 可见或重试保存，延后决定。
 
 ### 旧 Core 读到新回放键会丢弃整份状态 [候选]
-`DesiredStateStore.Load` 对不可回放键抛异常并丢弃整份 `desired.json`，不是只丢那一项。`cpuPower.*` 与 `gpuPower.*` 都会触发：降级安装旧版本前必须先手工删该文件。方向是按键跳过未知项而不是整份拒绝，但那会改变「状态文件要么全有效要么不用」的现有契约，需要单独定夺。
+`DesiredStateStore.Load` 对不可回放键抛异常并丢弃整份 `desired.json`，不是只丢那一项。`cpuPower.*` 与 `gpuPower.*` 都会触发：降级到不认识这些键的版本前必须先手工删该文件。方向是按键跳过未知项而不是整份拒绝，但那会改变「状态文件要么全有效要么不用」的现有契约，需要单独定夺。
 
 ### 键锁不进入默认值文件 [不修]
 `console-defaults.json` 只含性能与电池 10 项；键锁没有跨机型默认值，恢复默认值不重置键位偏好；键锁仍可单改并经 Core 回放。
@@ -59,7 +59,7 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 `GetCurrentDisplayMode` 是 one-way，回读依赖 `DisplayModeCallback(Current=true)`，Core 最多等 2 秒，超时记 `TimeoutException`。回调丢失时 `displayModeKnown=false`，显示页禁用该行；门禁只覆盖正常路径。
 
 ### OSD 只渲染已确定极性的类型 [不修]
-已接管 `keyOsd`、`OsdNotification` 与第二条管道；status 极性按类型不同，已确定的 `WindowsKeyLock`/`FnLock`/`CapsLock`/`TouchpadOn`/`DisableTouchpadToggle`/`AirplaneMode`/`PerformanceMode`/`RGBKeyboardBrightness`/`MicrophoneMute`/`NumPad` 见 `docs/recon.md`；`PowerAdapter` 无厂商上报点，由屏显进程自研检测；未确定类型继续忽略。
+已接管 `keyOsd`、`OsdNotification` 与第二条管道；各类型极性见 `docs/recon.md`；`PowerAdapter` 无厂商上报点，由屏显进程自研检测；未确定类型继续忽略。
 
 ### 显示模式的跨重启时延未单独验证 [取证]
 门禁验证了写入、回调回读、状态文件落盘与 Core 启动回放；厂商服务也持久化当前模式，冷启动后两者先后顺序未实测。若厂商先套用另一模式，用户可能看到一次短暂切换。
@@ -109,7 +109,7 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 `PipeServer`/`OsdPipeServer` 的 `StreamReader.ReadLine` 无长度上限，`JavaScriptSerializer` 用默认 2 MB；`NUCFixCore` 服务注册没有 failure actions，`OnStart` 失败直接抛出。方向是行长度上限、显式 `MaxJsonLength` 与 SCM 恢复策略。
 
 ### 端口 58594 的对外可达性与 WCF 绑定上限 [取证]
-厂商三个端点绑定 `http://+:58594`（所有接口），双向回调意味着任何能连上的进程都可订阅硬件通知；本机防火墙是否拦截未实测。Core 侧绑定是 `Security=None` 且三个 `int.MaxValue`，仓库里没有任何防火墙规则代码；厂商服务未监听时还存在本地端口被抢绑的可能。新 Core 只连 `127.0.0.1`，不改绑定；不可信网络使用前需要实测可达性，再定防火墙规则、绑定上限或对端校验。
+厂商端点绑定与可达性见 `docs/recon.md` 「安全」。新 Core 只连 `127.0.0.1`，不改绑定；不可信网络使用前需要实测可达性，再定防火墙规则、绑定上限或对端校验。
 
 ### 回滚降级路径未单独注入 [候选]
 卸载在 T0 损坏时的降级由 p4 实测；回滚与卸载共用 `RestoreVendorBinary`，但门禁没有在安装中途同时破坏安装器 T0 再触发回滚。注入需要改写 snapshot 之后、失败之前的 T0，暂无独立用例。
@@ -168,16 +168,10 @@ WCF 契约没有 `GetKeyboardLedsEnabled`，Core 只能回读 `HKLM\SOFTWARE\Uni
 OSD 上报 helper 16 个调用点覆盖 type 0/1/3/4/5/6/8/9，没有 type 7（PowerAdapter）；插拔电源不产生 `OsdNotification`，属厂商无实现；渲染器忽略该类型，电源吐司由屏显进程自研检测。
 
 ### 风扇曲线读写接口在厂商实现中不可达 [不修]
-AC/DC 曲线表后备字段只出现在自身 getter/setter，两个 setter 零调用，`GetRamFanTable`/`SetRamFanTable` 取恒 null 表后不判空，必然 NullReferenceException；12 组探针在健康通道上全部 `FaultException Code=Receiver`，线形对拍一致。不通过追加 IL 补丁「修好」这两张表；曲线编辑改由补丁在三个 `SetEcRamFanModeAsync` 推送点接管（见 `docs/recon.md` 与 `docs/core.md` 的 `fanCurve`）。
+`GetRamFanTable`/`SetRamFanTable` 在健康通道上必然抛异常，不通过追加 IL 补丁「修好」这两张表；曲线编辑由补丁在三个 `SetEcRamFanModeAsync` 推送点接管（见 `docs/recon.md` 与 `docs/core.md` 的 `fanCurve`）。
 
 ### `RestoreFanCurve` 的只读性依赖厂商版本 [取证]
 本版本 `RestoreRamFanDefaultTable` 只读 `Default_Curve_Table`，方法内无 `PerfMode`/`ACPICtrl` 调用；Core 未加运行时二进制哈希守卫（Core 无该机制，安装器状态在 console/p3 下不存在）。约束是每进程只取一次、失败只置 `fanCurveDefaultsKnown=false`，p3 断言读取后转速仍上报、窗口内无新增事件。
-
-### 曲线安全下限与高温锁定 [已实施]
-实施口径（Core `FanCurveState.Validate`）：每点 duty ≥ ceil(原厂×0.8)、原厂升温阈值 ≥80 °C 的行 duty ≥ 原厂、升温阈值只能提前（下限 40 °C，不晚于原厂）、降温阈值不高于原厂且不递减、哨兵行锁定、越界在 Core 写入口拒绝。原厂表非严格递增且存在 `down > up`，严格递增会拒绝原厂表自己，所以规则按「不低于原厂攻击性」写，而不是按单调性。曲线页在 UI 侧另行钳制跨点非递减：后一点风扇转速不低于前一点、也不高于后一点，允许相邻相等（原厂表本身就存在相等的相邻点）；Core 校验不含这条规则，CLI 与启动回放路径不受它约束。残余风险：把阈值整体前移到 40 °C 会让风扇提前满转，这是用户显式选择；高温段 duty 地板按原厂行计算，改到更低温度触发的行没有额外上限。
-
-### 狂暴模式与曲线写入的互斥 [已实施]
-`SetRamFanTable` 只写 EC RAM 索引，IL 看不到狂暴分支，但 `ApplyProfileIndex`/`ApplyCurrentSetting` 会重套风扇模式；接管后按最严互斥实施：Whisper 开启或狂暴开启时 Core 拒绝曲线写入、UI 曲线区锁灰，退出后由厂商重套当前档。
 
 ### 光条空闲熄灭只提供六档 [不修]
 NSS 有 14 档（不超时/5 秒/10 秒/15 秒/30 秒/45 秒/1/2/5/10/30 分钟/1/2/3 小时）；本产品与键盘共用六档（不超时/5 秒/30 秒/1 分钟/5 分钟/30 分钟）。非 NSS 值从状态文件回放仍可写入，UI 显示「非预设」并保持未暂存。
@@ -194,19 +188,19 @@ NSS 有 14 档（不超时/5 秒/10 秒/15 秒/30 秒/45 秒/1/2/5/10/30 分钟/
 Whisper 的 Quieter 15/60、Quiet 20/60、Balanced 30/60 是绕过 `UWPowerModeData` 缓存的硬编码对，不在 8 个写回点里。功耗墙只接管 CpuMode 1/2/3 与狂暴 Mode 4；Whisper 开启期间 Core 拒绝 `cpuPower` 写入、UI 整页锁灰，退出 Whisper 时厂商自己重套当前档位墙。
 
 ### Whisper 显卡墙不接管 [不修]
-Whisper 三档都用常量实参调 `SetEcOCConfigureTGP(false,0)` 与 `SetEcOCDynamicBoost(false,0)`，方法里没有 `ldfld`，19 点显卡 pass 够不到。实测三档都把 1859 压到 0x01、1860/1861/1862 全 0。Whisper 开启期间 Core 同样拒绝 `gpuPower` 写入、UI 整页锁灰，退出时厂商自己重套当前档位的 TGP/DB。
+Whisper 三档用常量实参调用 `SetEcOCConfigureTGP(false,0)` 与 `SetEcOCDynamicBoost(false,0)`，没有 `ldfld`，19 点显卡 pass 够不到；Whisper 期间 Core 拒绝 `gpuPower` 写入、UI 整页锁灰，退出时厂商重套当前档位的 TGP/DB。
 
 ### GPU D-state 不接管 [不修]
 `SetEcGPUDstate(byte)` 对 EC 1931 读改写 `(v & 248) + arg`，省电档置 2、其余档置 1。它是 GPU 低功耗状态开关，不是瓦数，与功耗墙不同轴；接管需要另立语义与 UI 表达。当前显卡 pass 只覆写 `CTGP`/`bEnalbeCTGP`/`DB`/`bEnableDB`，四处 `GPU_DState` 读原样保留。
 
 ### 显卡功耗墙的物理判据依赖 dGPU 醒着 [不修]
-`nvidia-smi` 的 Current Power Limit 直接报告生效上限，但显示器待机、dGPU 不工作时该读数不更新（停在旧值或 N/A）。门禁与探针取数必须在 dGPU 醒着时做；`metrics.dGpu`/`dGpu_basic` 没有功耗字段，不能替代。
+显卡功耗墙的物理判据取 `nvidia-smi` 的 Current Power Limit，必须在 dGPU 醒着时做；`metrics.dGpu`/`dGpu_basic` 没有功耗字段，不能替代。
 
 ### 色温滑条范围是产品决定 [不修]
 厂商不夹取色温，3000–12000 全部原样保存；滑条定为 4000–10000、步长 100，覆盖厂商 5000/6500 默认。这是产品决定而非厂商契约。
 
-### 暖色只显示请求色与旧状态迁移 [不修]
-厂商 `R>230`、`B<20` 时绿色乘 0.7 并写回；Core 发请求色、不逆缩放，`desired`/状态文件保存请求色，快照与 `lastWrite.observed` 保留实际值；UI 按产品决定只显示请求色。状态文件 v1 的暖色 `keyboardColor` 迁移时丢弃，冷色与其它项保留。
+### 暖色只显示请求色 [不修]
+厂商 `R>230`、`B<20` 时绿色乘 0.7 并写回；Core 发请求色、不逆缩放，`desired`/状态文件保存请求色，快照与 `lastWrite.observed` 保留实际值；UI 按产品决定只显示请求色。
 
 ### 开关关闭时颜色/亮度仍写入 profile [不修]
 真机探针确认关闭状态下写 profile/亮度不改变 `Power`，所以 UI 允许关闭时保存颜色/亮度并在开启时生效；空闲定时器不点亮键盘，关闭时也直接写入并回放。若未来固件把 profile 写入重新点亮，UI 需改为锁灰或写入后重关；门禁的 `Power` 不变断言会暴露。
@@ -218,7 +212,7 @@ Whisper 三档都用常量实参调 `SetEcOCConfigureTGP(false,0)` 与 `SetEcOCD
 观察窗内 NSS 收到 profile/亮度回调后可能套用自己的保存 profile，真机颜色/亮度会与 Core 刚恢复的值不同。安装器禁用 NSS 自启并在安装时阻止旧控制台运行；p3 在写灯光前 `Stop-OldConsole`，门禁结果不代表 NSS 同时运行。
 
 ### 光条物理效果由人工确认，门禁只验证数据面 [不修]
-p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不被改动」「熄灭需 `Monocolor` + `0|0|0`」「开关记忆落状态文件」等数据不变量；光条是否点亮、变色、呼吸、到点熄灭由观察窗人工确认。本机观察窗已确认动态彩虹、`Rainbow` + `0|0|0` 仍亮、`Monocolor` + `0|0|0` 熄灭；整体开关、分侧恢复默认与呼吸叠加的物理表现未单独目视复核。厂商换版本或换机型后需重新确认。
+p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不被改动」「熄灭需 `Monocolor` + `0|0|0`」「开关记忆落状态文件」等数据不变量；光条是否点亮、变色、呼吸、到点熄灭由观察窗人工确认。整体开关、分侧恢复默认与呼吸叠加的物理表现尚未单独目视复核；厂商换版本或换机型后需重新确认。
 
 ### 显示色彩的物理生效依赖厂商色彩组件 [不修]
 `displaySettings` 是 umbrella 目录项，不是写项。数据面全通；apply 链最终走 console 端点回调，服务自带 gamma ramp 是零调用点死代码，物理生效取决于 `UniwillConsole.exe` 是否在位并被拉起。观察窗结论：厂商 gamma ramp 作用于所有输出并与 Windows 色彩管理冲突，默认屏蔽是保持色准的正确方式；`EnableDisplay` 不接管（语义是关屏），`displayModeRecover` 不回放（否则抹掉用户编辑）。
@@ -226,7 +220,7 @@ p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不
 ## 已定产品边界
 
 ### 键盘灯仍未接管逐键、速度/方向与机箱灯 [不修]
-机箱灯、逐键颜色、键盘效果模式（波浪/呼吸等）、速度与方向不接管；光条已接管每侧 Monocolor/Rainbow、整体开关、分侧恢复默认与两侧空闲熄灭。光条颜色写入保留该侧效果，不再强制归单色。
+机箱灯、逐键颜色、键盘效果模式（波浪/呼吸等）、速度与方向不接管；光条已接管每侧 Monocolor/Rainbow、整体开关、分侧恢复默认与两侧空闲熄灭。光条颜色写入保留该侧效果。
 
 ### 显示模式不进入默认值文件 [不修]
 `console-defaults.json` 仍只含性能与电池 10 项；显示模式没有跨机型默认值，恢复默认值不改显示偏好；仍可通过显示设置页单改并经 Core 回放。
