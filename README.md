@@ -7,11 +7,12 @@ Intel NUC X15 Laptop Kit 性能控制台（仅适用于搭载11代Intel处理器
 修补已停止维护的 Uniwill Service 并替代 NucSoftwareStudio
 
 ```
-NUCFix.Ui  ──管道──┐
-NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF── 修补后的 UniwillService ── 驱动/ACPI
+NUCFix.Ui   ──管道────┐
+NUCFix.Osd  ──管道────┤
+NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ── WCF ── 修补后的 UniwillService ── 驱动/ACPI
 ```
 
-旨在接管并扩展原厂能力，提供近似于 NucSoftwareStudio 的基础功能，并额外加入：
+旨在接管并扩展原厂能力，提供近似于 NucSoftwareStudio 的基础体验，并提供下列功能：
 
 - 自定义各性能模式下 CPU PL1、PL2 功耗墙
 
@@ -26,12 +27,15 @@ NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF─�
 - 修复原厂驱动组件异常崩溃的问题
 
 - 屏蔽原厂错误的屏幕色彩管理，并为因此而不可用的功能提供替代方案
+
+- 常驻托盘。左键唤起控制台，右键查看设备状态简报
+
+- 接管（并计划在未来增强）键盘与光条的灯光效果
   
   
 
 **当前仅在设备 LAPKC71F (i7-11800H RTX3070Laptop) 上进行了有限测试**
-
-系统 Windows 10 LTSC 22H2 19045.6456，Uniwill Service版本 1.0.3.11
+*测试系统 Windows 10 IoT Enterprise LTSC 2021（22H2，19045.6456），Uniwill Service 版本 1.0.3.11*
 
 
 
@@ -50,15 +54,15 @@ NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF─�
 
 **安装 / 卸载**
 
-> 安装：PowerShell 管理员权限 运行 `NUCFix.Installer.exe install`
+> 安装：运行 `.\NUCFix.Installer.exe install`，非管理员时会自动弹出 UAC 请求提权
 > （原厂 NucSoftwareStudio 还在运行时会被拒绝，请先手动退出它）
-> 卸载：PowerShell 管理员权限 运行 `NUCFix.Installer.exe uninstall` 
-> （使用安装时创建的快照逐项还原。装到一半断了紧急抢修可以使用 `rollback` 参数运行）
+> 卸载：运行 `.\NUCFix.Installer.exe uninstall`
+> （使用安装时创建的快照逐项还原。装到一半断了紧急抢修可以使用 `rollback` 参数运行）
 
 **紧急抢修**
 
 > 理论上卸载即还原。
-> 如果快照发生丢失，运行 `NUCFix.Patcher restore --degraded` 将单独还原对Uniwill Service进行的反编译修改
+> 如果快照发生丢失，运行 `.\NUCFix.Patcher restore --degraded` 将单独还原对Uniwill Service进行的反编译修改
 > 其余内容如注册表、服务配置和原生控制台自启链将不会被恢复
 > 安装日志在 `%ProgramData%\NUCFix\logs` 如有必要请手工阅读日志并尝试还原修改
 
@@ -73,5 +77,3 @@ NUCFix.Osd ──管道──┴─ NUCFix.Core (Windows Service) ──WCF─�
 - 本项目可能含有未被发现的严重缺陷，不对可能存在的设备损坏情况负责。
 
 - 下载、使用或运行本软件，即表示您已充分理解并同意本声明
-
-
