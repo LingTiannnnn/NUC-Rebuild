@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.ServiceProcess;
 using System.Threading;
+using IntelSDK;
 
 namespace NUCFix.Core
 {
@@ -139,6 +140,19 @@ namespace NUCFix.Core
             DesiredState saved = _store.Load(out stateError);
             if (stateError.Length != 0) _log.Write("desired state: " + stateError);
             _cache.SetLightbarMemory(saved.Memory);
+
+            // One executor for both targets; the lightbar one reads the client lazily.
+            _lightbarIdle = new LightbarIdle(_cache, delegate { return _client; }, _log);
+            bool cutAc;
+            LightbarSetting cutSetting;
+            if (_cache.TryGetLightbarIdleCut(out cutAc, out cutSetting))
+            {
+                // A previous process died between cutting and restoring; the vendor profile is
+                // still black, so the captured side must be written back.
+                _log.Write("lightbar idle cut left by a previous run; restoring side="
+                    + (cutAc ? "ac" : "dc"));
+                EnqueueLightbarIdle(false);
+            }
             _replay = new ReplayController(saved, stateError, null, _log);
             _cache.SetRestore(_replay.Status());
 
@@ -274,6 +288,13 @@ namespace NUCFix.Core
             }
 
             UniwillClient client = _client;
+            // The lightbar cut is a persistent profile write, so it needs the backend that is
+            // about to be dropped; the keyboard's HID write does not and stays below.
+            if (_lightbarIdle != null && _cache.HasLightbarIdleCut)
+            {
+                _log.Write("idle owner lost at stop; restoring lightbar");
+                try { _lightbarIdle.Run(false); } catch (Exception ex) { _log.Error("lightbar stop restore", ex); }
+            }
             _client = null;
             if (client != null)
             {
@@ -876,14 +897,18 @@ namespace NUCFix.Core
 
         private void TickIdleOwner()
         {
-            if (!_idleCutApplied)
+            StatusPipeServer trayPipe = _trayPipe;
+            bool present = trayPipe != null && trayPipe.HasClient;
+            LogIdleState(present);
+
+            bool keyboardCut = _idleCutApplied;
+            bool lightbarCut = _cache.HasLightbarIdleCut;
+            if (!keyboardCut && !lightbarCut)
             {
                 _trayAbsentSinceUtc = DateTime.MinValue;
                 return;
             }
 
-            StatusPipeServer trayPipe = _trayPipe;
-            bool present = trayPipe != null && trayPipe.HasClient;
             if (present)
             {
                 _trayAbsentSinceUtc = DateTime.MinValue;
@@ -898,12 +923,20 @@ namespace NUCFix.Core
             }
 
             long absentMs = (long)(now - _trayAbsentSinceUtc).TotalMilliseconds;
-            if (!ShouldRestoreForLostOwner(_idleCutApplied, present, absentMs, IdleOwnerGraceMs)) return;
+            if (!ShouldRestoreForLostOwner(true, present, absentMs, IdleOwnerGraceMs)) return;
 
             _trayAbsentSinceUtc = DateTime.MinValue;
-            _idleCutApplied = false;
-            _log.Write("idle owner lost; restoring keyboard brightness");
-            RunKeyboardIdle(false);
+            if (keyboardCut)
+            {
+                _idleCutApplied = false;
+                _log.Write("idle owner lost; restoring keyboard brightness");
+                RunKeyboardIdle(false);
+            }
+            if (lightbarCut)
+            {
+                _log.Write("idle owner lost; restoring lightbar");
+                EnqueueLightbarIdle(false);
+            }
         }
 
         private void TickIdleRestore()

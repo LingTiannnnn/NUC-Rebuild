@@ -80,6 +80,15 @@ namespace NUCFix.Core
         private string _lightbarMasterEffectAc = "";
         private string _lightbarMasterEffectDc = "";
         private bool _lightbarMasterBreathing;
+
+        // Lightbar idle cut. The vendor profile is really extinguished while a cut is held, so
+        // the pre-cut side is remembered here: the projections report it to the UI, every
+        // read-modify-write starts from it, and it survives a restart through the memory section.
+        private int _lightbarLightSeq;
+        private bool _lightbarIdleCutApplied;
+        private bool _lightbarIdleCutAc;
+        private string _lightbarIdleCutColor = "";
+        private string _lightbarIdleCutEffect = "";
         private int _batteryCharge = -1;
         private string _batteryMode = "Unknown";
         private string _whisperMode = "Unknown";
@@ -926,6 +935,116 @@ namespace NUCFix.Core
             NotifyKeyboardChanged();
         }
 
+        // Bumped after any lightbar write that actually reaches the vendor; the vendor re-applies
+        // the profile on those writes, so the tray drops a cut it no longer owns. The idle cut and
+        // restore themselves and the idle-timer writes never bump it.
+        public void MarkLightbarApplied()
+        {
+            lock (_gate)
+            {
+                _lightbarLightSeq++;
+            }
+            NotifyKeyboardChanged();
+        }
+
+        public void SetLightbarIdleCut(bool ac, LightbarSetting captured)
+        {
+            lock (_gate)
+            {
+                _lightbarIdleCutApplied = true;
+                _lightbarIdleCutAc = ac;
+                _lightbarIdleCutColor = LightbarLighting.FormatLevels(captured);
+                _lightbarIdleCutEffect = LightbarLighting.FormatEffect(captured.Effect);
+            }
+        }
+
+        public void ClearLightbarIdleCut()
+        {
+            lock (_gate)
+            {
+                _lightbarIdleCutApplied = false;
+                _lightbarIdleCutColor = "";
+                _lightbarIdleCutEffect = "";
+            }
+        }
+
+        public bool HasLightbarIdleCut
+        {
+            get { lock (_gate) { return _lightbarIdleCutApplied; } }
+        }
+
+        public bool TryGetLightbarIdleCut(out bool ac, out LightbarSetting captured)
+        {
+            lock (_gate)
+            {
+                ac = _lightbarIdleCutAc;
+                captured = null;
+                if (!_lightbarIdleCutApplied) return false;
+                int r, g, b;
+                LightBarEffect effect;
+                if (!LightbarLighting.TryParseLevels(_lightbarIdleCutColor, out r, out g, out b)) return false;
+                if (!LightbarLighting.TryParseEffect(_lightbarIdleCutEffect, out effect)) return false;
+                captured = LightbarLighting.Create(effect, r, g, b);
+                return true;
+            }
+        }
+
+        // A read-modify-write must never carry the cut's black back into the profile: the other
+        // side's write would otherwise persist the black and the bar would never come back.
+        public LightbarProfile DeCutLightbar(LightbarProfile current)
+        {
+            if (current == null || current.AcSetting == null || current.DcSetting == null) return current;
+            lock (_gate)
+            {
+                if (!_lightbarIdleCutApplied) return current;
+                int r, g, b;
+                LightBarEffect effect;
+                if (!LightbarLighting.TryParseLevels(_lightbarIdleCutColor, out r, out g, out b)) return current;
+                if (!LightbarLighting.TryParseEffect(_lightbarIdleCutEffect, out effect)) return current;
+                LightbarSetting restored = LightbarLighting.Create(effect, r, g, b);
+                LightbarProfile profile = new LightbarProfile();
+                profile.AcSetting = _lightbarIdleCutAc ? restored : LightbarLighting.Copy(current.AcSetting);
+                profile.DcSetting = _lightbarIdleCutAc ? LightbarLighting.Copy(current.DcSetting) : restored;
+                profile.BreathingEnable = current.BreathingEnable;
+                return profile;
+            }
+        }
+
+        // The projection the UI and the tray may see: a cut side reports what the user set, not
+        // the temporary black. Both the snapshot and the watch frame go through this.
+        public bool TryGetMaskedLightbar(bool ac, out string color, out string effect)
+        {
+            lock (_gate)
+            {
+                color = ac ? _lightbarColorAc : _lightbarColorDc;
+                effect = ac ? _lightbarEffectAc : _lightbarEffectDc;
+                if (!_lightbarProfileKnown) return false;
+                if (_lightbarIdleCutApplied && _lightbarIdleCutAc == ac)
+                {
+                    color = _lightbarIdleCutColor;
+                    effect = _lightbarIdleCutEffect;
+                }
+                return true;
+            }
+        }
+
+        public bool LightbarSwitchOn
+        {
+            get
+            {
+                string acColor, acEffect, dcColor, dcEffect;
+                if (!TryGetMaskedLightbar(true, out acColor, out acEffect)) return false;
+                TryGetMaskedLightbar(false, out dcColor, out dcEffect);
+                return !Extinguished(acColor, acEffect) || !Extinguished(dcColor, dcEffect);
+            }
+        }
+
+        private static bool Extinguished(string color, string effect)
+        {
+            return string.Equals(effect, "Monocolor", StringComparison.Ordinal)
+                && LightbarLighting.IsColorZero(color);
+        }
+
         public void SetKeyboardIdleTimers(int ac, int dc)
         {
             lock (_gate)
@@ -1000,6 +1119,7 @@ namespace NUCFix.Core
                 _lightbarIdleTimerKnown = true;
                 MarkRead();
             }
+            NotifyKeyboardChanged();
         }
 
         public void CaptureLightbarMaster(LightbarProfile profile)
@@ -1058,6 +1178,12 @@ namespace NUCFix.Core
                     memory["lightbarMasterEffectAc"] = _lightbarMasterEffectAc;
                     memory["lightbarMasterEffectDc"] = _lightbarMasterEffectDc;
                     memory["lightbarMasterBreathing"] = _lightbarMasterBreathing ? "true" : "false";
+                }
+                if (_lightbarIdleCutApplied)
+                {
+                    memory["lightbarIdleCutSide"] = _lightbarIdleCutAc ? "ac" : "dc";
+                    memory["lightbarIdleCutColor"] = _lightbarIdleCutColor;
+                    memory["lightbarIdleCutEffect"] = _lightbarIdleCutEffect;
                 }
             }
             return memory;
@@ -1119,6 +1245,27 @@ namespace NUCFix.Core
                 else
                 {
                     _lightbarMasterKnown = false;
+                }
+
+                string cutSide = null, cutColor = null, cutEffect = null;
+                bool cutReady = memory.TryGetValue("lightbarIdleCutSide", out cutSide)
+                    && memory.TryGetValue("lightbarIdleCutColor", out cutColor)
+                    && memory.TryGetValue("lightbarIdleCutEffect", out cutEffect);
+                int cr = 0, cg = 0, cb = 0;
+                LightBarEffect ce = LightBarEffect.Monocolor;
+                if (cutReady)
+                {
+                    cutReady = (string.Equals(cutSide, "ac", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(cutSide, "dc", StringComparison.OrdinalIgnoreCase))
+                        && LightbarLighting.TryParseLevels(cutColor, out cr, out cg, out cb)
+                        && LightbarLighting.TryParseEffect(cutEffect, out ce);
+                }
+                if (cutReady)
+                {
+                    _lightbarIdleCutApplied = true;
+                    _lightbarIdleCutAc = string.Equals(cutSide, "ac", StringComparison.OrdinalIgnoreCase);
+                    _lightbarIdleCutColor = cutColor;
+                    _lightbarIdleCutEffect = LightbarLighting.FormatEffect(ce);
                 }
             }
         }
@@ -1253,10 +1400,13 @@ namespace NUCFix.Core
                 snap["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
                 snap["keyboardEffect"] = _keyboardEffect;
                 snap["keyboardEffectKnown"] = _keyboardEffectKnown;
-                snap["lightbarColorAc"] = _lightbarColorAc;
-                snap["lightbarColorDc"] = _lightbarColorDc;
-                snap["lightbarEffectAc"] = _lightbarEffectAc;
-                snap["lightbarEffectDc"] = _lightbarEffectDc;
+                string lightbarColorAc, lightbarColorDc, lightbarEffectAc, lightbarEffectDc;
+                TryGetMaskedLightbar(true, out lightbarColorAc, out lightbarEffectAc);
+                TryGetMaskedLightbar(false, out lightbarColorDc, out lightbarEffectDc);
+                snap["lightbarColorAc"] = lightbarColorAc;
+                snap["lightbarColorDc"] = lightbarColorDc;
+                snap["lightbarEffectAc"] = lightbarEffectAc;
+                snap["lightbarEffectDc"] = lightbarEffectDc;
                 snap["lightbarBreathing"] = _lightbarBreathing;
                 snap["lightbarProfileKnown"] = _lightbarProfileKnown;
                 snap["lightbarIdleTimerAc"] = _lightbarIdleTimerAc;

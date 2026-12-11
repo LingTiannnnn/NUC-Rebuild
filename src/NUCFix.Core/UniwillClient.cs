@@ -671,7 +671,18 @@ namespace NUCFix.Core
             LightbarProfile current = proxy.GetCurrentLightbarProfile();
             if (current == null || current.AcSetting == null || current.DcSetting == null)
                 throw new LightbarProfileNotFoundException();
-            return current;
+            // An idle cut leaves the vendor profile black; starting a read-modify-write from that
+            // black would persist it into the other side (or into the same side's effect write).
+            return _cache.DeCutLightbar(current);
+        }
+
+        // Every lightbar write replaces the whole profile. Once it reaches the vendor, an idle
+        // cut has been absorbed into that write, so the cut and its mask are dropped in the same
+        // step and the tray learns (through the sequence) that it no longer owns the light.
+        private void LightbarWriteLanded()
+        {
+            _cache.ClearLightbarIdleCut();
+            _cache.MarkLightbarApplied();
         }
 
         // SetLightbarProfile replaces the whole profile, so a single-item write reads the
@@ -690,6 +701,7 @@ namespace NUCFix.Core
                 : LightbarLighting.WithColor(current.DcSetting, r, g, b);
             profile.BreathingEnable = current.BreathingEnable;
             proxy.SetLightbarProfile(profile);
+            LightbarWriteLanded();
         }
 
         public void ApplyLightbarEffect(bool ac, LightBarEffect effect)
@@ -706,6 +718,38 @@ namespace NUCFix.Core
                 : LightbarLighting.WithEffect(current.DcSetting, effect);
             profile.BreathingEnable = current.BreathingEnable;
             proxy.SetLightbarProfile(profile);
+            LightbarWriteLanded();
+        }
+
+        public void ApplyLightbarIdleCut(bool ac)
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = proxy.GetCurrentLightbarProfile();
+            if (current == null || current.AcSetting == null || current.DcSetting == null)
+                throw new LightbarProfileNotFoundException();
+
+            LightbarProfile profile = new LightbarProfile();
+            // Only the active side is extinguished; the other side is copied from itself.
+            profile.AcSetting = ac
+                ? LightbarLighting.Monocolor(0, 0, 0)
+                : LightbarLighting.Copy(current.AcSetting);
+            profile.DcSetting = ac
+                ? LightbarLighting.Copy(current.DcSetting)
+                : LightbarLighting.Monocolor(0, 0, 0);
+            profile.BreathingEnable = current.BreathingEnable;
+            // Deliberately no LightbarWriteLanded: the cut is ours, it must not bump the sequence
+            // (that would make the tray drop the ownership it just took) or clear itself.
+            proxy.SetLightbarProfile(profile);
+        }
+
+        public void ApplyLightbarIdleRestore()
+        {
+            IUniwillService proxy = RequireProxy();
+            LightbarProfile current = proxy.GetCurrentLightbarProfile();
+            if (current == null || current.AcSetting == null || current.DcSetting == null)
+                throw new LightbarProfileNotFoundException();
+            // The de-cut base is the captured side plus the untouched other side.
+            proxy.SetLightbarProfile(_cache.DeCutLightbar(current));
         }
 
         public void ApplyLightbarEnabled(bool enabled)
@@ -714,7 +758,9 @@ namespace NUCFix.Core
             LightbarProfile current = ReadWritableLightbar(proxy);
             bool anyOn = !LightbarLighting.IsExtinguished(current.AcSetting)
                 || !LightbarLighting.IsExtinguished(current.DcSetting);
-            if (enabled && anyOn) return;
+            // While a cut is held the de-cut base already looks lit; skipping the write would
+            // leave the hardware black while the readback says on.
+            if (enabled && anyOn && !_cache.HasLightbarIdleCut) return;
             if (!enabled && !anyOn) return;
 
             LightbarProfile profile = new LightbarProfile();
@@ -742,6 +788,7 @@ namespace NUCFix.Core
                 profile.BreathingEnable = false;
             }
             proxy.SetLightbarProfile(profile);
+            LightbarWriteLanded();
         }
 
         public void ApplyLightbarReset(bool ac)
@@ -763,6 +810,7 @@ namespace NUCFix.Core
                 profile.BreathingEnable = current.BreathingEnable;
             }
             proxy.SetLightbarProfile(profile);
+            LightbarWriteLanded();
             if (ac) proxy.SetLightBarIdleTimerValue(LightbarLighting.DefaultIdleAcSeconds, true);
             else proxy.SetLightBarIdleTimerValue(LightbarLighting.DefaultIdleDcSeconds, false);
         }
@@ -770,15 +818,14 @@ namespace NUCFix.Core
         public void ApplyLightbarBreathing(bool breathing)
         {
             IUniwillService proxy = RequireProxy();
-            LightbarProfile current = proxy.GetCurrentLightbarProfile();
-            if (current == null || current.AcSetting == null || current.DcSetting == null)
-                throw new LightbarProfileNotFoundException();
+            LightbarProfile current = ReadWritableLightbar(proxy);
 
             LightbarProfile profile = new LightbarProfile();
             profile.AcSetting = LightbarLighting.Copy(current.AcSetting);
             profile.DcSetting = LightbarLighting.Copy(current.DcSetting);
             profile.BreathingEnable = breathing;
             proxy.SetLightbarProfile(profile);
+            LightbarWriteLanded();
         }
 
         public void SetLightbarIdleTimer(int seconds, bool ac)

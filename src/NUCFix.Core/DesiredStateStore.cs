@@ -229,6 +229,15 @@ namespace NUCFix.Core
             if (key == "lightbarMasterBreathing")
                 return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+            // The idle cut is transient, but it is a persistent hardware write: remembering it is
+            // what lets a restart put the captured side back instead of leaving the bar dark.
+            if (key == "lightbarIdleCutColor")
+                return LightbarLighting.TryParseLevels(value, out r, out g, out b);
+            if (key == "lightbarIdleCutEffect")
+                return LightbarLighting.TryParseEffect(value, out effect);
+            if (key == "lightbarIdleCutSide")
+                return string.Equals(value, "ac", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "dc", StringComparison.OrdinalIgnoreCase);
             return false;
         }
 
