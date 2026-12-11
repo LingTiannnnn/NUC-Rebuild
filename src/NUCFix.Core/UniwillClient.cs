@@ -584,6 +584,7 @@ namespace NUCFix.Core
         public void EnableKeyboardLeds(bool enabled)
         {
             RequireProxy().EnableKeyboardLeds(enabled);
+            _cache.MarkKeyboardLightApplied();
         }
 
         // Single-zone single-color control: keep the current AC/DC brightness (the vendor
@@ -604,11 +605,13 @@ namespace NUCFix.Core
             profile.Brightness_DC = current.Brightness_DC;
             profile.Direction = RGBKeyboardDirection.None;
             proxy.ApplyKeyboardLedProfile(profile);
+            _cache.MarkKeyboardLightApplied();
         }
 
         public void SetKeyboardBrightness(int level, bool ac)
         {
             RequireProxy().SetKeyboardBrightness(level, ac);
+            _cache.MarkKeyboardLightApplied();
         }
 
         public KeyboardLedProfile ReadKeyboardProfile()

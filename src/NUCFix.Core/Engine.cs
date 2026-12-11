@@ -32,6 +32,7 @@ namespace NUCFix.Core
         private volatile UniwillClient _client;
         private DateTime _nextConsoleReadUtc = DateTime.MinValue;
         private long _lastProfileOsdSeq;
+        private long _lastKeyboardPowerOsdSeq;
         private StartupGuard _guard;
 
         private readonly DesiredStateStore _store;
@@ -156,7 +157,8 @@ namespace NUCFix.Core
             // The tray reads this one; the console pipe stays single-client and UI-owned.
             if (StatusPipeServer.NameUsable(_statusPipeName, _pipeName, _osdPipeName))
             {
-                StatusPipeServer statusPipe = new StatusPipeServer(_statusPipeName, Status, _log);
+                StatusPipeServer statusPipe = new StatusPipeServer(_statusPipeName, Status, _cache, _log);
+                statusPipe.IdleIntent = delegate(bool off) { EnqueueKeyboardIdle(off); };
                 string statusError;
                 if (statusPipe.Start(out statusError))
                 {
@@ -532,6 +534,7 @@ namespace NUCFix.Core
             if (_running) TickReplay(connected);
             if (connected) TickVendorConsole();
             if (connected) TickPerformanceProfile();
+            if (connected) TickKeyboardPower();
             if (connected) TickSysMonWatchdog();
 
             WorkItem item = _queue.Take(250);
@@ -651,6 +654,105 @@ namespace NUCFix.Core
         internal static bool ShouldExitBenchmark(string osdType, bool benchmarkOn)
         {
             return osdType == "PerformanceMode" && benchmarkOn;
+        }
+
+        // The Fn brightness key cycles the vendor's brightness even while the whole-keyboard
+        // power switch is off, so the keypress otherwise looks dead. Only a new brightness event
+        // with a known, off switch is a restore signal; a repeated frame or an unknown read is not.
+        internal static bool ShouldRestoreKeyboardPower(string osdType, long osdSeq, long lastSeq,
+            bool powerKnown, bool powerOn)
+        {
+            return osdType == "RGBKeyboardBrightness" && osdSeq != lastSeq && powerKnown && !powerOn;
+        }
+
+        // The tray owns user-session idle detection because Core runs in session 0. Its intent is
+        // transient: it dims through HID brightness and must never enter desired/replay or touch
+        // the keyboard power switch, otherwise an idle cut would look like a user setting.
+        private void EnqueueKeyboardIdle(bool off)
+        {
+            _queue.Enqueue(null, delegate
+            {
+                RunKeyboardIdle(off);
+                return null;
+            });
+        }
+
+        private void RunKeyboardIdle(bool off)
+        {
+            // A manual off must stay off: only dim/restore a switch that is known to be on.
+            bool enabled;
+            if (!KeyboardLighting.TryReadEnabled(out enabled) || !enabled)
+            {
+                _log.Write("idle keyboard brightness skipped: switch unknown or off");
+                return;
+            }
+
+            int ac;
+            int dc;
+            if (!_cache.TryGetKeyboardBrightness(out ac, out dc))
+            {
+                _log.Write("idle keyboard brightness skipped: brightness unknown");
+                return;
+            }
+
+            bool pluggedIn;
+            if (!PowerState.TryIsPluggedIn(out pluggedIn))
+            {
+                _log.Write("idle keyboard brightness skipped: power unknown");
+                return;
+            }
+
+            int level = KeyboardHidBrightness.ActiveLevel(ac, dc, pluggedIn);
+            if (level <= 0)
+            {
+                _log.Write("idle keyboard brightness skipped: level=" + level);
+                return;
+            }
+
+            byte target = off ? (byte)0 : (byte)level;
+            string error;
+            bool ok = KeyboardHidBrightness.TrySet(target, out error);
+            _log.Write("idle keyboard brightness off=" + off + " level=" + level
+                + " target=" + target + " confirmed=" + ok + " error=" + (error ?? ""));
+        }
+
+        // Runs on the worker thread, which owns every WCF call. Engine.Set would enqueue and
+        // wait for this same thread, so the write goes through WriteRunner directly.
+        private void TickKeyboardPower()
+        {
+            string type;
+            long seq;
+            _cache.OsdCursor(out type, out seq);
+
+            // Reading the registry every worker tick would be wasteful; the sequence check is
+            // the cheap gate, and the registry read only happens for a new brightness event.
+            if (type != "RGBKeyboardBrightness" || seq == _lastKeyboardPowerOsdSeq) return;
+
+            // Consume the event even when no restore is needed: keeping it pending would turn a
+            // later manual off into an unexpected restore on the next worker tick.
+            long previousSeq = _lastKeyboardPowerOsdSeq;
+            _lastKeyboardPowerOsdSeq = seq;
+
+            bool enabled;
+            bool known = KeyboardLighting.TryReadEnabled(out enabled);
+            if (!ShouldRestoreKeyboardPower(type, seq, previousSeq, known, enabled)) return;
+
+            UniwillClient client = _client;
+            if (client == null) return;
+
+            WriteResult write = WriteRunner.Run("keyboardLedsEnabled", "true",
+                delegate { PerformanceControls.Apply(client, "keyboardLedsEnabled", "true"); },
+                delegate { return PerformanceControls.Read(client, "keyboardLedsEnabled", "true"); },
+                ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs),
+                PerformanceControls.ApplyGapMs("keyboardLedsEnabled"), "keyboardLedsEnabled",
+                delegate(string requested, string observed)
+                {
+                    return PerformanceControls.MatchesReadback("keyboardLedsEnabled", requested, observed);
+                });
+            ApplyWriteOutcome(_cache, write);
+            if (write.Confirmed) PersistConfirmed("keyboardLedsEnabled", "true");
+            _log.Write("brightness hotkey restored keyboard power confirmed=" + write.Confirmed
+                + " error=" + (write.Error ?? ""));
         }
 
         private void TickPerformanceProfile()

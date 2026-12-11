@@ -164,6 +164,28 @@ namespace NUCFix.Core
                 && !Engine.ShouldExitBenchmark("PerformanceMode", false)
                 && !Engine.ShouldExitBenchmark("FnLock", true),
                 "engine: the first performance-key event under benchmark exits benchmark");
+            Check(Engine.ShouldRestoreKeyboardPower("RGBKeyboardBrightness", 1, 0, true, false),
+                "engine: a new brightness event with the keyboard off restores the power switch");
+            Check(!Engine.ShouldRestoreKeyboardPower("RGBKeyboardBrightness", 1, 1, true, false)
+                && !Engine.ShouldRestoreKeyboardPower("RGBKeyboardBrightness", 1, 0, true, true)
+                && !Engine.ShouldRestoreKeyboardPower("RGBKeyboardBrightness", 1, 0, false, false)
+                && !Engine.ShouldRestoreKeyboardPower("PerformanceMode", 1, 0, true, false),
+                "engine: repeated, already-on, unknown, or unrelated events do not restore power");
+
+            byte[] report = KeyboardHidBrightness.BuildReport(0);
+            Check(report.Length == 9 && report[0] == 0 && report[1] == 0x09
+                && report[2] == 0x02 && report[3] == 0
+                && report[4] == 0 && report[5] == 0 && report[6] == 0
+                && report[7] == 0 && report[8] == 0,
+                "idle: the HID brightness report mirrors the vendor 0x09 frame");
+            report = KeyboardHidBrightness.BuildReport(73);
+            Check(report[3] == 73, "idle: the HID report carries the requested level");
+
+            Check(KeyboardHidBrightness.ActiveLevel(100, 0, true) == 100
+                && KeyboardHidBrightness.ActiveLevel(100, 30, false) == 30
+                && KeyboardHidBrightness.ActiveLevel(150, 30, true) == 100
+                && KeyboardHidBrightness.ActiveLevel(-1, 30, true) == -1,
+                "idle: the active side and level follow the profile and power line");
         }
 
         private static void ConsoleComponentKnowledge()
@@ -2295,6 +2317,18 @@ namespace NUCFix.Core
                 "status frames: a throwing snapshot is contained");
             Check(StatusPipeServer.Respond("{\"id\":1}", snapshot).Contains("malformed request"),
                 "status frames: a missing op is rejected");
+
+            bool idleOff;
+            Check(StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\",\"off\":true}", out idleOff)
+                && idleOff,
+                "status frames: the idle cut intent is parsed");
+            Check(StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\",\"off\":\"false\"}", out idleOff)
+                && !idleOff,
+                "status frames: the idle restore intent accepts a string flag");
+            Check(!StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\"}", out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent("{\"op\":\"set\"}", out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent("{broken", out idleOff),
+                "status frames: only a well-formed idle intent is accepted");
         }
 
         private static void StatusPipeNameGuard()
@@ -2321,6 +2355,14 @@ namespace NUCFix.Core
                 };
             }, log);
 
+            bool idleValue = false;
+            int idleCount = 0;
+            server.IdleIntent = delegate(bool off)
+            {
+                idleValue = off;
+                idleCount++;
+            };
+
             string error;
             Check(server.Start(out error), "status pipe: listens on its own name");
 
@@ -2340,6 +2382,11 @@ namespace NUCFix.Core
                 Check(status != null && (bool)status["ok"] && snap != null
                     && (string)snap["profile"] == "Balanced" && (bool)snap["benchmarkMode"],
                     "status pipe: status returns the snapshot");
+
+                WritePipeLine(client, "{\"op\":\"idle\",\"off\":true}");
+                Dictionary<string, object> idleReply = ReadPipeFrame(client);
+                Check(idleReply != null && (bool)idleReply["ok"] && idleCount == 1 && idleValue,
+                    "status pipe: the idle intent reaches the handler");
 
                 WritePipeLine(client, "{\"op\":\"set\",\"item\":\"profile\",\"value\":\"Balanced\"}");
                 Dictionary<string, object> refused = ReadPipeFrame(client);

@@ -60,6 +60,7 @@ namespace NUCFix.Core
         private bool _keyboardIdleTimerKnown;
         private string _keyboardEffect = "Unknown";
         private bool _keyboardEffectKnown;
+        private int _keyboardLightSeq;
         private string _lightbarColorAc = "";
         private string _lightbarColorDc = "";
         private string _lightbarEffectAc = "Unknown";
@@ -430,6 +431,17 @@ namespace NUCFix.Core
         }
 
         public event Action OsdChanged;
+
+        // Fired when the keyboard switch or idle timers change (user set read-back, vendor
+        // callback, or refresh) and after every keyboard light write reaches the vendor. The
+        // status pipe's watch pushes a cheap config frame on this.
+        public event Action KeyboardChanged;
+
+        private void NotifyKeyboardChanged()
+        {
+            Action handler = KeyboardChanged;
+            if (handler != null) handler();
+        }
 
         public void SetOsdEnabled(bool enabled)
         {
@@ -813,6 +825,7 @@ namespace NUCFix.Core
                 _keyboardLedsEnabledKnown = true;
                 MarkRead();
             }
+            NotifyKeyboardChanged();
         }
 
         // A successful profile read is the authoritative source for effect, color and both
@@ -839,6 +852,7 @@ namespace NUCFix.Core
                 _keyboardBrightnessKnown = true;
                 MarkRead();
             }
+            NotifyKeyboardChanged();
         }
 
         public void SetKeyboardBrightness(int ac, int dc)
@@ -850,6 +864,30 @@ namespace NUCFix.Core
                 _keyboardBrightnessKnown = true;
                 MarkRead();
             }
+            NotifyKeyboardChanged();
+        }
+
+        public bool TryGetKeyboardBrightness(out int ac, out int dc)
+        {
+            lock (_gate)
+            {
+                ac = _keyboardBrightnessAc;
+                dc = _keyboardBrightnessDc;
+                return _keyboardBrightnessKnown;
+            }
+        }
+
+        // Bumped by the write path after a switch/color/effect/brightness write actually reaches
+        // the vendor. The vendor re-applies the profile on those writes, which re-lights a
+        // keyboard the tray had idle-dimmed; the watch frame carries this counter so the tray
+        // can drop a cut it no longer owns. Idle-timer writes and read-backs never bump it.
+        public void MarkKeyboardLightApplied()
+        {
+            lock (_gate)
+            {
+                _keyboardLightSeq++;
+            }
+            NotifyKeyboardChanged();
         }
 
         public void SetKeyboardIdleTimers(int ac, int dc)
@@ -860,6 +898,25 @@ namespace NUCFix.Core
                 _keyboardIdleTimerDc = dc;
                 _keyboardIdleTimerKnown = true;
                 MarkRead();
+            }
+            NotifyKeyboardChanged();
+        }
+
+        // The status pipe's watch pushes this cheap frame (keyboard switch, idle timers and the
+        // light-application counter, not a full snapshot) whenever a keyboard setter fires.
+        public Dictionary<string, object> KeyboardFrame()
+        {
+            lock (_gate)
+            {
+                Dictionary<string, object> frame = new Dictionary<string, object>();
+                frame["event"] = "config";
+                frame["keyboardLedsEnabled"] = _keyboardLedsEnabled;
+                frame["keyboardLedsEnabledKnown"] = _keyboardLedsEnabledKnown;
+                frame["keyboardIdleTimerAc"] = _keyboardIdleTimerAc;
+                frame["keyboardIdleTimerDc"] = _keyboardIdleTimerDc;
+                frame["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
+                frame["keyboardLightSeq"] = _keyboardLightSeq;
+                return frame;
             }
         }
 
