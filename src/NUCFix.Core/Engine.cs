@@ -595,12 +595,13 @@ namespace NUCFix.Core
             bool connected = IsConnected();
             if (!connected) _stableSinceUtc = DateTime.MinValue;
             if (_running) TickReplay(connected);
-            if (connected) TickVendorConsole();
+            TickVendorConsole();
             if (connected) TickPerformanceProfile();
             if (connected) TickKeyboardPower();
             if (connected) TickSysMonWatchdog();
             TickIdleOwner();
             TickIdleRestore();
+            _lightbarIdle.Tick(connected);
 
             WorkItem item = _queue.Take(250);
             if (item == null) return;
@@ -646,12 +647,22 @@ namespace NUCFix.Core
             DateTime now = DateTime.UtcNow;
             if (now < _nextConsoleReadUtc) return;
             _nextConsoleReadUtc = now.AddMilliseconds(5000);
-            UniwillClient client = _client;
-            if (client == null) return;
             try
             {
+                // The controlled pair is a rename-pair file check and needs no backend; keeping
+                // this off the connected gate lets the takeover decision stay current while the
+                // vendor endpoint is down. The running flag comes from the process table.
                 bool enabled;
-                client.TryReadVendorConsole(out enabled);
+                bool known = ConsoleComponent.TryReadEnabled(out enabled);
+                _cache.SetVendorConsole(enabled, known, VendorConsole.Running);
+
+                // A console that is back in place owns the idle clock; a cut we still hold would
+                // leave a dark light the vendor never asked for.
+                if (known && enabled && _idleCutApplied)
+                {
+                    _idleCutApplied = false;
+                    EnqueueKeyboardIdle(false);
+                }
             }
             catch (Exception ex)
             {
@@ -818,6 +829,43 @@ namespace NUCFix.Core
             long absentMs, int graceMs)
         {
             return cutApplied && !trayPresent && absentMs >= graceMs;
+        }
+
+        // The self-developed clock only runs while the vendor's idle actor is blocked: two actors
+        // would fight (the vendor wakes on any input and is gone the moment its binary is back).
+        internal static bool ShouldTakeOverIdle(bool consoleKnown, bool consoleEnabled)
+        {
+            return consoleKnown && !consoleEnabled;
+        }
+
+        private void LogIdleState(bool trayPresent)
+        {
+            bool consoleEnabled;
+            bool consoleKnown;
+            _cache.TryGetVendorConsole(out consoleEnabled, out consoleKnown);
+            bool takeover = ShouldTakeOverIdle(consoleKnown, consoleEnabled);
+
+            int keyboardAc;
+            int keyboardDc;
+            int lightbarAc;
+            int lightbarDc;
+            bool keyboardKnown = _cache.TryGetKeyboardIdleTimers(out keyboardAc, out keyboardDc);
+            bool lightbarKnown = _cache.TryGetLightbarIdleTimers(out lightbarAc, out lightbarDc);
+
+            string console = consoleKnown ? (consoleEnabled ? "enabled" : "blocked") : "unknown";
+            string line = "idle clock tray=" + (trayPresent ? "attached" : "detached")
+                + " takeover=" + (takeover ? "self" : "vendor")
+                + " vendorConsole=" + console
+                + " keyboardIdle=" + IdleTimerText(keyboardKnown, keyboardAc, keyboardDc)
+                + " lightbarIdle=" + IdleTimerText(lightbarKnown, lightbarAc, lightbarDc);
+            if (line == _idleStateLogged) return;
+            _idleStateLogged = line;
+            _log.Write(line);
+        }
+
+        private static string IdleTimerText(bool known, int ac, int dc)
+        {
+            return known ? ("ac=" + ac + ",dc=" + dc) : "unknown";
         }
 
         internal static bool ShouldRetryIdleRestore(bool pending, bool connected,

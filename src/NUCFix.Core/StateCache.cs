@@ -529,12 +529,48 @@ namespace NUCFix.Core
 
         public void SetVendorConsole(bool enabled, bool known, bool running)
         {
+            bool changed;
             lock (_gate)
             {
+                changed = _vendorConsoleKnown != known || _vendorConsoleEnabled != enabled;
                 _vendorConsoleEnabled = enabled;
                 _vendorConsoleKnown = known;
                 _vendorConsoleRunning = running;
-                MarkRead();
+                // Not a backend read: the rename-pair check runs even while disconnected, so it
+                // must not advance lastReadUtc and mask a stale backend in the UI.
+            }
+            // The running flag changes outside our writes; only the controlled pair moves the
+            // idle-takeover decision and warrants a frame.
+            if (changed) NotifyKeyboardChanged();
+        }
+
+        public bool TryGetVendorConsole(out bool enabled, out bool known)
+        {
+            lock (_gate)
+            {
+                enabled = _vendorConsoleEnabled;
+                known = _vendorConsoleKnown;
+                return known;
+            }
+        }
+
+        public bool TryGetKeyboardIdleTimers(out int ac, out int dc)
+        {
+            lock (_gate)
+            {
+                ac = _keyboardIdleTimerAc;
+                dc = _keyboardIdleTimerDc;
+                return _keyboardIdleTimerKnown;
+            }
+        }
+
+        public bool TryGetLightbarIdleTimers(out int ac, out int dc)
+        {
+            lock (_gate)
+            {
+                ac = _lightbarIdleTimerAc;
+                dc = _lightbarIdleTimerDc;
+                return _lightbarIdleTimerKnown;
             }
         }
 
