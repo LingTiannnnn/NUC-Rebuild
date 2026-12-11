@@ -37,6 +37,15 @@ namespace NUCFix.Core
         private Thread _accept;
         private volatile bool _running;
         private NamedPipeServerStream _active;
+        private bool _watchRefusedLogged;
+        private bool _idleRefusedLogged;
+
+        // The tray's session owns this pipe while it is connected. A diagnostic client of the
+        // same process could also connect, so this is an ownership hint, not an identity check.
+        public bool HasClient
+        {
+            get { return _active != null; }
+        }
 
         // The tray's idle monitor is a user-session component that cannot reach the main pipe
         // while the UI holds it. This narrow intent is the only write this side channel accepts;
@@ -209,8 +218,15 @@ namespace NUCFix.Core
 
                             state.FirstRequest = true;
 
-                            if (TryParseWatch(line))
+                            object watchId;
+                            if (TryParseWatch(line, out watchId))
                             {
+                                if (_cache == null)
+                                {
+                                    LogRefusal(ref _watchRefusedLogged, "watch");
+                                    if (!WriteGated(server, Json(Error("unsupported op: watch", watchId)))) return;
+                                    continue;
+                                }
                                 if (!WriteGated(server, "{\"ok\":true,\"event\":\"start\"}")) return;
                                 StartWatch(server, state);
                                 continue;
@@ -222,14 +238,22 @@ namespace NUCFix.Core
                             if (TryParseIdleIntent(line, out idleOff, out idleId))
                             {
                                 Action<bool> handler = IdleIntent;
-                                if (handler != null) handler(idleOff);
-                                reply = idleId != null
-                                    ? Json(new Dictionary<string, object>
-                                        {
-                                            { "ok", true },
-                                            { "id", idleId }
-                                        })
-                                    : "{\"ok\":true}";
+                                if (handler == null)
+                                {
+                                    LogRefusal(ref _idleRefusedLogged, "idle");
+                                    reply = Json(Error("unsupported op: idle", idleId));
+                                }
+                                else
+                                {
+                                    handler(idleOff);
+                                    reply = idleId != null
+                                        ? Json(new Dictionary<string, object>
+                                            {
+                                                { "ok", true },
+                                                { "id", idleId }
+                                            })
+                                        : "{\"ok\":true}";
+                                }
                             }
                             else
                             {
@@ -328,6 +352,12 @@ namespace NUCFix.Core
             catch (Exception ex)
             {
                 _log.Error("status pipe watch", ex);
+                // Otherwise the session is half dead: Watching stays true so the watchdog is
+                // exempt, the read loop never sees EOF, and the tray never reconnects. Close it
+                // the same way a failed frame write does.
+                token.Stop = true;
+                state.Closed = true;
+                try { server.Dispose(); } catch { }
             }
         }
 
@@ -411,8 +441,19 @@ namespace NUCFix.Core
             return true;
         }
 
-        private static bool TryParseWatch(string line)
+        // The diagnostic and tray pipes must not collide with each other either: both live in the
+        // same process, so a shared name would silently hand the tray session to the wrong role.
+        internal static bool NameUsable(string statusPipe, string mainPipe, string osdPipe,
+            string siblingPipe)
         {
+            if (!NameUsable(statusPipe, mainPipe, osdPipe)) return false;
+            if (string.IsNullOrEmpty(siblingPipe)) return false;
+            return !string.Equals(statusPipe, siblingPipe, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool TryParseWatch(string line, out object id)
+        {
+            id = null;
             if (string.IsNullOrEmpty(line)) return false;
             try
             {
@@ -421,7 +462,9 @@ namespace NUCFix.Core
                 if (request == null) return false;
                 object rawOp;
                 if (!request.TryGetValue("op", out rawOp) || !(rawOp is string)) return false;
-                return (string)rawOp == "watch";
+                if ((string)rawOp != "watch") return false;
+                request.TryGetValue("id", out id);
+                return true;
             }
             catch
             {
@@ -548,6 +591,15 @@ namespace NUCFix.Core
         private static long ElapsedMs(long fromTicks, long nowTicks)
         {
             return (nowTicks - fromTicks) * 1000 / Stopwatch.Frequency;
+        }
+
+        // A tray pointed at the wrong pipe reconnects about once a second, so log each refusal
+        // once per server instance instead of once per request.
+        private void LogRefusal(ref bool logged, string op)
+        {
+            if (logged) return;
+            logged = true;
+            _log.Write("status pipe " + _name + " refuses op=" + op);
         }
 
         private static void Close(NamedPipeServerStream server)

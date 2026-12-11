@@ -21,14 +21,24 @@ namespace NUCFix.Core
         private readonly string _pipeName;
         private readonly string _osdPipeName;
         private readonly string _statusPipeName;
+        private readonly string _trayPipeName;
         private readonly bool _autoStartService;
         private readonly bool _launchTray;
+
+        // Idle-cut ownership. The tray applies a cut through HID brightness and normally releases
+        // it itself; Core only takes over when the owner disappears (service stop, or the tray
+        // session gone past a short grace) so a dark keyboard cannot outlive its owner.
+        private volatile bool _idleCutApplied;
+        private DateTime _trayAbsentSinceUtc = DateTime.MinValue;
+        private bool _idleRestorePending;
+        private DateTime _idleRestorePendingUtc = DateTime.MinValue;
 
         private volatile bool _running;
         private Thread _worker;
         private PipeServer _pipe;
         private OsdPipeServer _osdPipe;
         private StatusPipeServer _statusPipe;
+        private StatusPipeServer _trayPipe;
         private volatile UniwillClient _client;
         private DateTime _nextConsoleReadUtc = DateTime.MinValue;
         private long _lastProfileOsdSeq;
@@ -57,6 +67,10 @@ namespace NUCFix.Core
         // vendor-wide switch, so any other client can stop the push for this one too.
         private const int SysMonSilenceMs = 15000;
         private const int SysMonRecoverMs = 15000;
+        // The tray client backs off 1s before its first reconnect, so a 2s grace absorbs a
+        // transient drop without re-lighting a keyboard the tray still owns.
+        private const int IdleOwnerGraceMs = 2000;
+        private const int IdleRestoreRetryMs = 1000;
 
         public Engine(string address, string pipeName, bool autoStartService, Logger log)
             : this(address, pipeName, autoStartService, log, null)
@@ -70,13 +84,15 @@ namespace NUCFix.Core
 
         public Engine(string address, string pipeName, bool autoStartService, Logger log,
             string statePath, string osdPipeName,
-            string statusPipeName = null, bool launchTray = true)
+            string statusPipeName = null, string trayPipeName = null, bool launchTray = true)
         {
             _address = address;
             _pipeName = pipeName;
             _osdPipeName = string.IsNullOrEmpty(osdPipeName) ? CoreConfig.OsdPipeName : osdPipeName;
             _statusPipeName = string.IsNullOrEmpty(statusPipeName)
                 ? CoreConfig.StatusPipeName : statusPipeName;
+            _trayPipeName = string.IsNullOrEmpty(trayPipeName)
+                ? CoreConfig.TrayPipeName : trayPipeName;
             _autoStartService = autoStartService;
             _launchTray = launchTray;
             _log = log;
@@ -154,11 +170,12 @@ namespace NUCFix.Core
             _worker.Name = "nucfix-core-worker";
             _worker.Start();
 
-            // The tray reads this one; the console pipe stays single-client and UI-owned.
-            if (StatusPipeServer.NameUsable(_statusPipeName, _pipeName, _osdPipeName))
+            // Two roles, two pipes: the diagnostic pipe is a read-only short-session channel for tools,
+            // while the tray keeps one long-lived watch session. Sharing a name would let the
+            // resident tray occupy the diagnostic channel's only client slot forever.
+            if (StatusPipeServer.NameUsable(_statusPipeName, _pipeName, _osdPipeName, _trayPipeName))
             {
-                StatusPipeServer statusPipe = new StatusPipeServer(_statusPipeName, Status, _cache, _log);
-                statusPipe.IdleIntent = delegate(bool off) { EnqueueKeyboardIdle(off); };
+                StatusPipeServer statusPipe = new StatusPipeServer(_statusPipeName, Status, _log);
                 string statusError;
                 if (statusPipe.Start(out statusError))
                 {
@@ -172,18 +189,41 @@ namespace NUCFix.Core
             else
             {
                 _log.Write("status pipe unavailable (" + _statusPipeName
-                    + "): name collides with the main or osd pipe");
+                    + "): name collides with the main, osd or tray pipe");
+            }
+
+            if (StatusPipeServer.NameUsable(_trayPipeName, _pipeName, _osdPipeName, _statusPipeName))
+            {
+                StatusPipeServer trayPipe = new StatusPipeServer(_trayPipeName, Status, _cache, _log);
+                trayPipe.IdleIntent = delegate(bool off) { EnqueueKeyboardIdle(off); };
+                string trayError;
+                if (trayPipe.Start(out trayError))
+                {
+                    _trayPipe = trayPipe;
+                }
+                else
+                {
+                    // Losing the tray channel only degrades idle dimming and the panel's device
+                    // rows; the diagnostic pipe and the console pipe stay up.
+                    _log.Write("tray pipe unavailable (" + _trayPipeName + "): " + trayError);
+                }
+            }
+            else
+            {
+                _log.Write("tray pipe unavailable (" + _trayPipeName
+                    + "): name collides with the main, osd or status pipe");
             }
 
             if (_launchTray)
             {
-                _tray = new TrayLauncher(_log, _statusPipe != null ? _statusPipeName : "");
+                _tray = new TrayLauncher(_log, _trayPipe != null ? _trayPipeName : "");
                 _tray.StartFromCurrentContext();
             }
 
             _log.Write("core started pipe=" + _pipeName + " osdPipe="
                 + (_osdPipe != null ? _osdPipeName : "unavailable") + " statusPipe="
-                + (_statusPipe != null ? _statusPipeName : "unavailable")
+                + (_statusPipe != null ? _statusPipeName : "unavailable") + " trayPipe="
+                + (_trayPipe != null ? _trayPipeName : "unavailable")
                 + " address=" + _address);
             return true;
         }
@@ -199,6 +239,11 @@ namespace NUCFix.Core
             {
                 _statusPipe.Stop();
                 _statusPipe = null;
+            }
+            if (_trayPipe != null)
+            {
+                _trayPipe.Stop();
+                _trayPipe = null;
             }
             if (_osdPipe != null)
             {
@@ -229,6 +274,15 @@ namespace NUCFix.Core
 
             _queue.Close(new ObjectDisposedException("NUCFix.Core"));
             _cache.SetConnected(false, 0);
+
+            // The tray is already gone (its Job died with the tray handle above) and cannot
+            // release a cut it owns; HID brightness is stateless so this runs off the worker.
+            if (_idleCutApplied)
+            {
+                _idleCutApplied = false;
+                _log.Write("idle owner lost at stop; restoring keyboard brightness");
+                RunKeyboardIdle(false);
+            }
 
             StartupGuard guard = _guard;
             _guard = null;
@@ -536,6 +590,8 @@ namespace NUCFix.Core
             if (connected) TickPerformanceProfile();
             if (connected) TickKeyboardPower();
             if (connected) TickSysMonWatchdog();
+            TickIdleOwner();
+            TickIdleRestore();
 
             WorkItem item = _queue.Take(250);
             if (item == null) return;
@@ -679,11 +735,19 @@ namespace NUCFix.Core
 
         private void RunKeyboardIdle(bool off)
         {
+            // A cut supersedes any restore that is still waiting for a prerequisite.
+            if (off) _idleRestorePending = false;
+
             // A manual off must stay off: only dim/restore a switch that is known to be on.
             bool enabled;
-            if (!KeyboardLighting.TryReadEnabled(out enabled) || !enabled)
+            if (!KeyboardLighting.TryReadEnabled(out enabled))
             {
-                _log.Write("idle keyboard brightness skipped: switch unknown or off");
+                SkipIdleRestore(off, "switch unknown", true);
+                return;
+            }
+            if (!enabled)
+            {
+                SkipIdleRestore(off, "switch off", false);
                 return;
             }
 
@@ -691,29 +755,96 @@ namespace NUCFix.Core
             int dc;
             if (!_cache.TryGetKeyboardBrightness(out ac, out dc))
             {
-                _log.Write("idle keyboard brightness skipped: brightness unknown");
+                SkipIdleRestore(off, "brightness unknown", true);
                 return;
             }
 
             bool pluggedIn;
             if (!PowerState.TryIsPluggedIn(out pluggedIn))
             {
-                _log.Write("idle keyboard brightness skipped: power unknown");
+                SkipIdleRestore(off, "power unknown", true);
                 return;
             }
 
             int level = KeyboardHidBrightness.ActiveLevel(ac, dc, pluggedIn);
             if (level <= 0)
             {
-                _log.Write("idle keyboard brightness skipped: level=" + level);
+                SkipIdleRestore(off, "level=" + level, false);
                 return;
             }
 
             byte target = off ? (byte)0 : (byte)level;
             string error;
             bool ok = KeyboardHidBrightness.TrySet(target, out error);
+            _idleRestorePending = false;
+            if (ok) _idleCutApplied = off;
             _log.Write("idle keyboard brightness off=" + off + " level=" + level
                 + " target=" + target + " confirmed=" + ok + " error=" + (error ?? ""));
+        }
+
+        // A restore skipped only because a prerequisite is not known yet is retried once the
+        // worker sees the cache filled in. A switch that is deliberately off, or a profile
+        // brightness of zero, is a settled skip and must not resurrect a light.
+        private void SkipIdleRestore(bool off, string reason, bool unknown)
+        {
+            _idleRestorePending = !off && unknown;
+            if (_idleRestorePending) _idleRestorePendingUtc = DateTime.UtcNow;
+            _log.Write("idle keyboard brightness skipped: " + reason);
+        }
+
+        // The tray owns the idle cut; Core only restores it once that owner is gone. A short
+        // grace absorbs the client's reconnect backoff so a transient drop is not seen as a loss.
+        internal static bool ShouldRestoreForLostOwner(bool cutApplied, bool trayPresent,
+            long absentMs, int graceMs)
+        {
+            return cutApplied && !trayPresent && absentMs >= graceMs;
+        }
+
+        internal static bool ShouldRetryIdleRestore(bool pending, bool connected,
+            long sinceMs, int retryMs)
+        {
+            return pending && connected && sinceMs >= retryMs;
+        }
+
+        private void TickIdleOwner()
+        {
+            if (!_idleCutApplied)
+            {
+                _trayAbsentSinceUtc = DateTime.MinValue;
+                return;
+            }
+
+            StatusPipeServer trayPipe = _trayPipe;
+            bool present = trayPipe != null && trayPipe.HasClient;
+            if (present)
+            {
+                _trayAbsentSinceUtc = DateTime.MinValue;
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if (_trayAbsentSinceUtc == DateTime.MinValue)
+            {
+                _trayAbsentSinceUtc = now;
+                return;
+            }
+
+            long absentMs = (long)(now - _trayAbsentSinceUtc).TotalMilliseconds;
+            if (!ShouldRestoreForLostOwner(_idleCutApplied, present, absentMs, IdleOwnerGraceMs)) return;
+
+            _trayAbsentSinceUtc = DateTime.MinValue;
+            _idleCutApplied = false;
+            _log.Write("idle owner lost; restoring keyboard brightness");
+            RunKeyboardIdle(false);
+        }
+
+        private void TickIdleRestore()
+        {
+            long sinceMs = (long)(DateTime.UtcNow - _idleRestorePendingUtc).TotalMilliseconds;
+            // Not connected means the brightness can never become known, so do not spin logging
+            // a skip once a second.
+            if (!ShouldRetryIdleRestore(_idleRestorePending, IsConnected(), sinceMs, IdleRestoreRetryMs)) return;
+            RunKeyboardIdle(false);
         }
 
         // Runs on the worker thread, which owns every WCF call. Engine.Set would enqueue and

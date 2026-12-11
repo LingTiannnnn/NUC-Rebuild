@@ -35,6 +35,15 @@ namespace NUCFix.Core
             }
         }
 
+        public static string TrayPipeName
+        {
+            get
+            {
+                string v = Environment.GetEnvironmentVariable("NUCFIX_TRAY_PIPE");
+                return string.IsNullOrEmpty(v) ? "NUCFix.Status.Watch.v1" : v;
+            }
+        }
+
         public static string Address
         {
             get
@@ -72,6 +81,9 @@ namespace NUCFix.Core
             string pipe = CoreConfig.PipeName;
             string osdPipe = CoreConfig.OsdPipeName;
             string statusPipe = CoreConfig.StatusPipeName;
+            string trayPipe = CoreConfig.TrayPipeName;
+            bool statusPipeGiven = false;
+            bool trayPipeGiven = false;
             string address = CoreConfig.Address;
             bool autoStart = CoreConfig.AutoStartService;
             int exitAfterMs = 0;
@@ -83,7 +95,8 @@ namespace NUCFix.Core
                 if (a == "--console") console = true;
                 else if (a == "--pipe" && i + 1 < args.Length) pipe = args[++i];
                 else if (a == "--osd-pipe" && i + 1 < args.Length) osdPipe = args[++i];
-                else if (a == "--status-pipe" && i + 1 < args.Length) statusPipe = args[++i];
+                else if (a == "--status-pipe" && i + 1 < args.Length) { statusPipe = args[++i]; statusPipeGiven = true; }
+                else if (a == "--tray-pipe" && i + 1 < args.Length) { trayPipe = args[++i]; trayPipeGiven = true; }
                 else if (a == "--address" && i + 1 < args.Length) address = args[++i];
                 else if (a == "--state" && i + 1 < args.Length) statePath = args[++i];
                 else if (a == "--no-service-start") autoStart = false;
@@ -94,9 +107,18 @@ namespace NUCFix.Core
                 }
                 else if (a == "--help")
                 {
-                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--osd-pipe <name>] [--status-pipe <name>] [--address <ws-url>] [--state <path>] [--no-service-start] [--exit-after-ms <ms>]");
+                    Console.WriteLine("NUCFix.Core [--console] [--pipe <name>] [--osd-pipe <name>] [--status-pipe <name>] [--tray-pipe <name>] [--address <ws-url>] [--state <path>] [--no-service-start] [--exit-after-ms <ms>]");
                     return 0;
                 }
+            }
+
+            // A caller that isolates the diagnostic pipe must also isolate the tray pipe: the
+            // default tray name would collide with a real service's resident tray and silently
+            // leave it without a subscription. Refuse instead of deriving a name.
+            if (statusPipeGiven && !trayPipeGiven)
+            {
+                Console.Error.WriteLine("NUCFix.Core: --status-pipe requires --tray-pipe");
+                return 2;
             }
 
             // Each service or console run gets a fresh core.log; --selftest and --help never
@@ -124,7 +146,7 @@ namespace NUCFix.Core
                 return 3;
             }
 
-            Engine engine = new Engine(address, pipe, autoStart, log, statePath, osdPipe, statusPipe);
+            Engine engine = new Engine(address, pipe, autoStart, log, statePath, osdPipe, statusPipe, trayPipe);
 
             ManualResetEvent stop = new ManualResetEvent(false);
             int presses = 0;

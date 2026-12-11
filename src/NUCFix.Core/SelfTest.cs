@@ -172,6 +172,17 @@ namespace NUCFix.Core
                 && !Engine.ShouldRestoreKeyboardPower("PerformanceMode", 1, 0, true, false),
                 "engine: repeated, already-on, unknown, or unrelated events do not restore power");
 
+            Check(Engine.ShouldRestoreForLostOwner(true, false, 2000, 2000)
+                && !Engine.ShouldRestoreForLostOwner(true, false, 1999, 2000)
+                && !Engine.ShouldRestoreForLostOwner(true, true, 60000, 2000)
+                && !Engine.ShouldRestoreForLostOwner(false, false, 60000, 2000),
+                "engine: a cut is restored only after the tray has been absent past the grace");
+            Check(Engine.ShouldRetryIdleRestore(true, true, 1000, 1000)
+                && !Engine.ShouldRetryIdleRestore(true, true, 999, 1000)
+                && !Engine.ShouldRetryIdleRestore(true, false, 60000, 1000)
+                && !Engine.ShouldRetryIdleRestore(false, true, 60000, 1000),
+                "engine: a deferred restore retries only while connected and past the interval");
+
             byte[] report = KeyboardHidBrightness.BuildReport(0);
             Check(report.Length == 9 && report[0] == 0 && report[1] == 0x09
                 && report[2] == 0x02 && report[3] == 0
@@ -2340,6 +2351,16 @@ namespace NUCFix.Core
                 "status name: the osd pipe name is refused");
             Check(StatusPipeServer.NameUsable("status", "main", "osd"),
                 "status name: a distinct name is accepted");
+
+            Check(!StatusPipeServer.NameUsable("tray", "main", "osd", "tray"),
+                "status name: a duplicate sibling is refused");
+            Check(!StatusPipeServer.NameUsable("status", "main", "osd", "status"),
+                "status name: the diagnostic name cannot be reused as the tray pipe");
+            Check(!StatusPipeServer.NameUsable("tray", "main", "osd", ""),
+                "status name: an empty sibling is refused");
+            Check(StatusPipeServer.NameUsable("status", "main", "osd", "tray")
+                && StatusPipeServer.NameUsable("tray", "main", "osd", "status"),
+                "status name: the diagnostic and tray names accept each other when distinct");
         }
 
         private static void StatusPushPipe()
@@ -2394,6 +2415,13 @@ namespace NUCFix.Core
                     && ((string)refused["error"]).StartsWith("unsupported op: set", StringComparison.Ordinal),
                     "status pipe: writes are not part of the contract");
 
+                WritePipeLine(client, "{\"op\":\"watch\",\"id\":9}");
+                Dictionary<string, object> noWatch = ReadPipeFrame(client);
+                Check(noWatch != null && !(bool)noWatch["ok"]
+                    && ((string)noWatch["error"]).StartsWith("unsupported op: watch", StringComparison.Ordinal)
+                    && Convert.ToInt32(noWatch["id"]) == 9,
+                    "status pipe: the diagnostic role (no cache) refuses watch");
+
                 bool busy = false;
                 try
                 {
@@ -2432,15 +2460,15 @@ namespace NUCFix.Core
 
         private static void TrayCommandLine()
         {
-            string args = TrayLauncher.BuildArguments("NUCFix.Status.v1");
-            Check(args == "--status-pipe \"NUCFix.Status.v1\"",
-                "tray args: the status pipe name is quoted");
-            Check(TrayLauncher.BuildArguments("").Contains("--status-pipe \"\""),
-                "tray args: an unavailable status pipe travels as an empty value");
+            string args = TrayLauncher.BuildArguments("NUCFix.Status.Watch.v1");
+            Check(args == "--tray-pipe \"NUCFix.Status.Watch.v1\"",
+                "tray args: the tray pipe name is quoted");
+            Check(TrayLauncher.BuildArguments("").Contains("--tray-pipe \"\""),
+                "tray args: an unavailable tray pipe travels as an empty value");
             string line = TrayLauncher.BuildCommandLine(
-                @"C:\Program Files\NUCFix\NUCFix.Tray.exe", "NUCFix.Status.v1");
+                @"C:\Program Files\NUCFix\NUCFix.Tray.exe", "NUCFix.Status.Watch.v1");
             Check(line.StartsWith("\"C:\\Program Files\\NUCFix\\NUCFix.Tray.exe\" ", StringComparison.Ordinal)
-                && line.Contains("--status-pipe \"NUCFix.Status.v1\""),
+                && line.Contains("--tray-pipe \"NUCFix.Status.Watch.v1\""),
                 "tray command line: the exe path stays one quoted token");
         }
 
@@ -2516,7 +2544,8 @@ namespace NUCFix.Core
             string directory = NewTempDirectory("guard");
             Logger log = new Logger(false);
             Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
-                Path.Combine(directory, "desired.json"), pipe + ".Osd", pipe + ".Status", false);
+                Path.Combine(directory, "desired.json"), pipe + ".Osd", pipe + ".Status",
+                pipe + ".Tray", launchTray: false);
 
             int code;
             Check(engine.Start(out code), "worker guard: engine starts on a private pipe");
@@ -2551,13 +2580,13 @@ namespace NUCFix.Core
             string statePath = Path.Combine(directory, "desired.json");
             Logger log = new Logger(false);
             Engine engine = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
-                statePath, osdPipe, statusPipe, false);
+                statePath, osdPipe, statusPipe, statusPipe + ".Tray", launchTray: false);
 
             int code;
             Check(engine.Start(out code), "engine: starts on a private pipe");
 
             Engine second = new Engine("ws://127.0.0.1:59999/UniwillService", pipe, false, log,
-                statePath, osdPipe, statusPipe, false);
+                statePath, osdPipe, statusPipe, statusPipe + ".Tray", launchTray: false);
             int secondCode;
             bool secondStarted = second.Start(out secondCode);
             Check(!secondStarted && secondCode == 4, "engine: same pipe refuses a second instance");
