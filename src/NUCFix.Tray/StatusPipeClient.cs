@@ -92,7 +92,9 @@ namespace NUCFix.Tray
                     _connected = false;
                     if (client != null) { try { client.Dispose(); } catch { } }
                     _client = null;
-                    FailPending();
+                    // This is the reader thread's last statement: an escape here is unhandled on
+                    // a background thread and terminates the whole tray, so it must never throw.
+                    try { FailPending(); } catch { }
                 }
 
                 if (!_running) break;
@@ -126,6 +128,18 @@ namespace NUCFix.Tray
                 return;
             }
 
+            // A refused subscription (e.g. the diagnostic-only pipe answering "unsupported op:
+            // watch") must not leave the client on a dead session: drop it so the reconnect loop
+            // retries instead of waiting forever for a config frame that will never come.
+            object rawOk;
+            if (obj.TryGetValue("ok", out rawOk) && rawOk is bool && !(bool)rawOk
+                && !obj.ContainsKey("id"))
+            {
+                NamedPipeClientStream refused = _client;
+                if (refused != null) { try { refused.Dispose(); } catch { } }
+                return;
+            }
+
             object rawId;
             if (!obj.TryGetValue("id", out rawId) || !(rawId is int)) return;
             Pending pending;
@@ -133,9 +147,9 @@ namespace NUCFix.Tray
             {
                 if (!_pending.TryGetValue((int)rawId, out pending)) return;
                 _pending.Remove((int)rawId);
+                pending.Line = line;
+                pending.Done.Set();
             }
-            pending.Line = line;
-            pending.Done.Set();
         }
 
         private bool WriteRaw(string line)
@@ -188,23 +202,27 @@ namespace NUCFix.Tray
             }
             finally
             {
-                lock (_gate) { _pending.Remove(id); }
-                pending.Done.Close();
+                // Set and Close share _gate: once the entry is removed neither Dispatch nor
+                // FailPending can reach this event, so the close cannot race a late set (which
+                // used to escape the reader thread's catch and terminate the tray process).
+                lock (_gate)
+                {
+                    _pending.Remove(id);
+                    pending.Done.Close();
+                }
             }
         }
 
         private void FailPending()
         {
-            List<Pending> all = new List<Pending>();
             lock (_gate)
             {
-                foreach (Pending pending in _pending.Values) all.Add(pending);
+                foreach (Pending pending in _pending.Values)
+                {
+                    pending.Line = null;
+                    pending.Done.Set();
+                }
                 _pending.Clear();
-            }
-            foreach (Pending pending in all)
-            {
-                pending.Line = null;
-                pending.Done.Set();
             }
         }
 
