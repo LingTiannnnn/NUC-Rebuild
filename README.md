@@ -61,8 +61,11 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 **紧急抢修**
 
 > 理论上卸载即还原
+
 > 如果快照发生丢失，运行 `.\NUCFix.Patcher restore --degraded` 将单独还原对Uniwill Service进行的反编译修改
+
 > 其余内容如注册表、服务配置和原生控制台自启链将不会被恢复
+
 > 安装日志在 `%ProgramData%\NUCFix\logs` 如有必要请手工阅读日志并尝试还原修改
 
 
