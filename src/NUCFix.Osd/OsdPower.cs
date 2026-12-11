@@ -25,12 +25,26 @@ namespace NUCFix.Osd
             return null;
         }
 
+        // Windows raises PBT_APMPOWERSTATUSCHANGE for battery flag and percentage changes too.
+        // Toasting the current AC state on every broadcast repeats "电源已连接" while a full
+        // battery tops up and stops. Only a real AC transition is worth a toast; the first
+        // known reading arms the state silently.
+        public static string Decide(byte previous, byte current, out byte next)
+        {
+            next = current == UnknownAcLine ? previous : current;
+            if (current == UnknownAcLine || previous == UnknownAcLine || previous == current)
+                return null;
+            return Describe(current);
+        }
+
+        public const byte UnknownAcLine = 255;
+
         public static bool TryRead(out byte acLine)
         {
             SystemPowerStatus status = new SystemPowerStatus();
             if (!GetSystemPowerStatus(out status))
             {
-                acLine = 255;
+                acLine = UnknownAcLine;
                 return false;
             }
             acLine = status.ACLineStatus;

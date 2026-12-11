@@ -81,6 +81,17 @@ namespace NUCFix.Osd
                 && OsdPower.Describe(0) == "电源已断开"
                 && OsdPower.Describe(255) == null,
                 "osd power: adapter toast text follows the AC line status");
+            byte nextAc;
+            Check(OsdPower.Decide(OsdPower.UnknownAcLine, 1, out nextAc) == null && nextAc == 1,
+                "osd power: the first AC reading arms silently");
+            Check(OsdPower.Decide(1, 1, out nextAc) == null && nextAc == 1,
+                "osd power: an unchanged AC line does not toast");
+            Check(OsdPower.Decide(1, 0, out nextAc) == "电源已断开" && nextAc == 0,
+                "osd power: unplug toasts once");
+            Check(OsdPower.Decide(0, 1, out nextAc) == "电源已连接" && nextAc == 1,
+                "osd power: plug toasts once");
+            Check(OsdPower.Decide(1, OsdPower.UnknownAcLine, out nextAc) == null && nextAc == 1,
+                "osd power: unknown status keeps the last known AC line");
             Check(OsdCodes.DescribeCoreLost() == "控制服务已断开",
                 "osd codes: a hotkey intent that never reached core has a wording");
             Check(OsdCodes.Describe("RGBKeyboardBrightness", 0) == "键盘亮度 0%"

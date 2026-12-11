@@ -24,6 +24,7 @@ namespace NUCFix.Osd
         private readonly TextBlock _label;
         private readonly DispatcherTimer _hide;
         private bool _shown;
+        private byte _lastAcLine = OsdPower.UnknownAcLine;
 
         public OsdOverlay()
         {
@@ -79,7 +80,9 @@ namespace NUCFix.Osd
                 byte acLine;
                 if (OsdPower.TryRead(out acLine))
                 {
-                    string text = OsdPower.Describe(acLine);
+                    byte next;
+                    string text = OsdPower.Decide(_lastAcLine, acLine, out next);
+                    _lastAcLine = next;
                     if (text != null)
                     {
                         Action<string> handler = PowerToast;
