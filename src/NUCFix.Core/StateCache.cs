@@ -904,7 +904,7 @@ namespace NUCFix.Core
 
         // The status pipe's watch pushes this cheap frame (keyboard switch, idle timers and the
         // light-application counter, not a full snapshot) whenever a keyboard setter fires.
-        public Dictionary<string, object> KeyboardFrame()
+        public Dictionary<string, object> IdleConfigFrame()
         {
             lock (_gate)
             {
@@ -916,6 +916,14 @@ namespace NUCFix.Core
                 frame["keyboardIdleTimerDc"] = _keyboardIdleTimerDc;
                 frame["keyboardIdleTimerKnown"] = _keyboardIdleTimerKnown;
                 frame["keyboardLightSeq"] = _keyboardLightSeq;
+                frame["lightbarSwitchEnabled"] = LightbarSwitchOn;
+                frame["lightbarProfileKnown"] = _lightbarProfileKnown;
+                frame["lightbarIdleTimerAc"] = _lightbarIdleTimerAc;
+                frame["lightbarIdleTimerDc"] = _lightbarIdleTimerDc;
+                frame["lightbarIdleTimerKnown"] = _lightbarIdleTimerKnown;
+                frame["lightbarLightSeq"] = _lightbarLightSeq;
+                frame["vendorConsoleEnabled"] = _vendorConsoleEnabled;
+                frame["vendorConsoleKnown"] = _vendorConsoleKnown;
                 return frame;
             }
         }

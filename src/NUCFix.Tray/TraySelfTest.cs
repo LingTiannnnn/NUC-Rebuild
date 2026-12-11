@@ -234,23 +234,40 @@ namespace NUCFix.Tray
                 "{\"ok\":true,\"event\":\"config\",\"keyboardLedsEnabled\":true,"
                 + "\"keyboardLedsEnabledKnown\":true,\"keyboardIdleTimerKnown\":true,"
                 + "\"keyboardIdleTimerAc\":0,\"keyboardIdleTimerDc\":30,\"keyboardLightSeq\":7}";
-            TrayKeyboardConfig keyboardConfig = StatusSnapshot.ParseConfig(config);
-            ok = keyboardConfig != null && keyboardConfig.KeyboardKnown && keyboardConfig.KeyboardOn
-                && keyboardConfig.TimersKnown && keyboardConfig.IdleAc == 0 && keyboardConfig.IdleDc == 30
-                && keyboardConfig.LightSeq == 7;
+            TrayIdleConfig idleConfig = StatusSnapshot.ParseConfig(config);
+            ok = idleConfig != null && idleConfig.Keyboard.Known && idleConfig.Keyboard.On
+                && idleConfig.Keyboard.TimersKnown && idleConfig.Keyboard.IdleAc == 0
+                && idleConfig.Keyboard.IdleDc == 30 && idleConfig.Keyboard.LightSeq == 7;
             Record(lines, ref failures, ok, "config: the watch push carries the switch, both timers and the light counter");
 
-            keyboardConfig = StatusSnapshot.ParseConfig(
+            idleConfig = StatusSnapshot.ParseConfig(
                 "{\"ok\":true,\"event\":\"config\",\"keyboardLedsEnabled\":true,"
                 + "\"keyboardLedsEnabledKnown\":true,\"keyboardIdleTimerKnown\":false}");
-            ok = keyboardConfig != null && keyboardConfig.KeyboardKnown && keyboardConfig.KeyboardOn
-                && !keyboardConfig.TimersKnown && keyboardConfig.IdleAc == -1 && keyboardConfig.IdleDc == -1
-                && keyboardConfig.LightSeq == -1;
-            Record(lines, ref failures, ok, "config: unknown timers stay unread instead of a guess");
+            ok = idleConfig != null && idleConfig.Keyboard.Known && idleConfig.Keyboard.On
+                && !idleConfig.Keyboard.TimersKnown && idleConfig.Keyboard.IdleAc == -1
+                && idleConfig.Keyboard.IdleDc == -1 && idleConfig.Keyboard.LightSeq == -1
+                && !idleConfig.Lightbar.Known && !idleConfig.Lightbar.TimersKnown
+                && idleConfig.Lightbar.IdleAc == -1 && !idleConfig.TakeoverKnown;
+            Record(lines, ref failures, ok, "config: unknown fields stay unread instead of a guess");
 
             ok = StatusSnapshot.ParseConfig("{broken") == null
                 && StatusSnapshot.ParseConfig("") == null;
             Record(lines, ref failures, ok, "config: broken frames are rejected");
+
+            TrayIdleConfig both = StatusSnapshot.ParseConfig(
+                "{\"ok\":true,\"event\":\"config\",\"keyboardLedsEnabled\":true,"
+                + "\"keyboardLedsEnabledKnown\":true,\"keyboardIdleTimerKnown\":true,"
+                + "\"keyboardIdleTimerAc\":0,\"keyboardIdleTimerDc\":30,\"keyboardLightSeq\":7,"
+                + "\"lightbarSwitchEnabled\":true,\"lightbarProfileKnown\":true,"
+                + "\"lightbarIdleTimerKnown\":true,\"lightbarIdleTimerAc\":5,"
+                + "\"lightbarIdleTimerDc\":30,\"lightbarLightSeq\":9,"
+                + "\"vendorConsoleEnabled\":false,\"vendorConsoleKnown\":true}");
+            ok = both != null && both.Lightbar.Known && both.Lightbar.On
+                && both.Lightbar.TimersKnown && both.Lightbar.IdleAc == 5
+                && both.Lightbar.IdleDc == 30 && both.Lightbar.LightSeq == 9
+                && both.TakeoverKnown && both.Takeover;
+            Record(lines, ref failures, ok,
+                "config: the lightbar channel and the takeover decision are parsed");
         }
 
         private static void CheckIdle(List<string> lines, ref int failures)
@@ -271,6 +288,11 @@ namespace NUCFix.Tray
                 && !IdleMonitor.ShouldArmTimer(true, false, 5)
                 && !IdleMonitor.ShouldArmTimer(true, true, 0);
             Record(lines, ref failures, ok, "idle: only a known, on, positive timer arms");
+
+            ok = IdleMonitor.ShouldTakeOver(true, false) && !IdleMonitor.ShouldTakeOver(true, true)
+                && !IdleMonitor.ShouldTakeOver(false, false) && !IdleMonitor.ShouldTakeOver(false, true);
+            Record(lines, ref failures, ok,
+                "idle: the self clock takes over only when the vendor console is known blocked");
 
             ok = IdleMonitor.ShouldDim(true, true, 5, false)
                 && !IdleMonitor.ShouldDim(true, true, 5, true)

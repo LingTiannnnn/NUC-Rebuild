@@ -2329,17 +2329,23 @@ namespace NUCFix.Core
             Check(StatusPipeServer.Respond("{\"id\":1}", snapshot).Contains("malformed request"),
                 "status frames: a missing op is rejected");
 
+            string idleTarget;
             bool idleOff;
-            Check(StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\",\"off\":true}", out idleOff)
-                && idleOff,
+            Check(StatusPipeServer.TryParseIdleIntent(
+                    "{\"op\":\"idle\",\"target\":\"keyboard\",\"off\":true}", out idleTarget, out idleOff)
+                && idleOff && idleTarget == "keyboard",
                 "status frames: the idle cut intent is parsed");
-            Check(StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\",\"off\":\"false\"}", out idleOff)
-                && !idleOff,
+            Check(StatusPipeServer.TryParseIdleIntent(
+                    "{\"op\":\"idle\",\"target\":\"lightbar\",\"off\":\"false\"}", out idleTarget, out idleOff)
+                && !idleOff && idleTarget == "lightbar",
                 "status frames: the idle restore intent accepts a string flag");
-            Check(!StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\"}", out idleOff)
-                && !StatusPipeServer.TryParseIdleIntent("{\"op\":\"set\"}", out idleOff)
-                && !StatusPipeServer.TryParseIdleIntent("{broken", out idleOff),
-                "status frames: only a well-formed idle intent is accepted");
+            Check(!StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\",\"off\":true}", out idleTarget, out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent(
+                    "{\"op\":\"idle\",\"target\":\"mouse\",\"off\":true}", out idleTarget, out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent("{\"op\":\"idle\"}", out idleTarget, out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent("{\"op\":\"set\"}", out idleTarget, out idleOff)
+                && !StatusPipeServer.TryParseIdleIntent("{broken", out idleTarget, out idleOff),
+                "status frames: only a well-formed targeted idle intent is accepted");
         }
 
         private static void StatusPipeNameGuard()
@@ -2378,8 +2384,10 @@ namespace NUCFix.Core
 
             bool idleValue = false;
             int idleCount = 0;
-            server.IdleIntent = delegate(bool off)
+            string idleTargetSeen = "";
+            server.IdleIntent = delegate(string target, bool off)
             {
+                idleTargetSeen = target;
                 idleValue = off;
                 idleCount++;
             };
@@ -2404,10 +2412,11 @@ namespace NUCFix.Core
                     && (string)snap["profile"] == "Balanced" && (bool)snap["benchmarkMode"],
                     "status pipe: status returns the snapshot");
 
-                WritePipeLine(client, "{\"op\":\"idle\",\"off\":true}");
+                WritePipeLine(client, "{\"op\":\"idle\",\"target\":\"lightbar\",\"off\":true}");
                 Dictionary<string, object> idleReply = ReadPipeFrame(client);
-                Check(idleReply != null && (bool)idleReply["ok"] && idleCount == 1 && idleValue,
-                    "status pipe: the idle intent reaches the handler");
+                Check(idleReply != null && (bool)idleReply["ok"] && idleCount == 1 && idleValue
+                    && idleTargetSeen == "lightbar",
+                    "status pipe: the idle intent reaches the handler with its target");
 
                 WritePipeLine(client, "{\"op\":\"set\",\"item\":\"profile\",\"value\":\"Balanced\"}");
                 Dictionary<string, object> refused = ReadPipeFrame(client);

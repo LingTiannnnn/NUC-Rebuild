@@ -57,6 +57,11 @@ namespace NUCFix.Core
         private DateTime _sysMonChangedUtc = DateTime.MinValue;
         private DateTime _sysMonResubscribedUtc = DateTime.MinValue;
         private TrayLauncher _tray;
+        private LightbarIdle _lightbarIdle;
+
+        // One line whenever the idle-clock situation changes: who owns it (tray attached or not),
+        // whether the self-developed clock takes over, and the thresholds it is arming against.
+        private string _idleStateLogged = "";
 
         internal const int SetWaitMs = 5000;
         private const int SetBodyBudgetMs = 4500;
@@ -195,7 +200,11 @@ namespace NUCFix.Core
             if (StatusPipeServer.NameUsable(_trayPipeName, _pipeName, _osdPipeName, _statusPipeName))
             {
                 StatusPipeServer trayPipe = new StatusPipeServer(_trayPipeName, Status, _cache, _log);
-                trayPipe.IdleIntent = delegate(bool off) { EnqueueKeyboardIdle(off); };
+                trayPipe.IdleIntent = delegate(string target, bool off)
+            {
+                if (target == "lightbar") EnqueueLightbarIdle(off);
+                else EnqueueKeyboardIdle(off);
+            };
                 string trayError;
                 if (trayPipe.Start(out trayError))
                 {
@@ -729,6 +738,17 @@ namespace NUCFix.Core
             _queue.Enqueue(null, delegate
             {
                 RunKeyboardIdle(off);
+                return null;
+            });
+        }
+
+        private void EnqueueLightbarIdle(bool off)
+        {
+            _queue.Enqueue(null, delegate
+            {
+                if (!_lightbarIdle.Run(off)) return null;
+                ReplayController replay = _replay;
+                if (replay != null) SaveDesiredState(replay, replay.ValuesState());
                 return null;
             });
         }

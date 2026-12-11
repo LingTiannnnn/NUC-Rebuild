@@ -18,7 +18,7 @@ namespace NUCFix.Tray
         private static readonly int[] BackoffMs = { 1000, 2000, 4000, 8000, 10000 };
 
         private readonly string _pipeName;
-        private readonly Action<TrayKeyboardConfig> _onConfig;
+        private readonly Action<TrayIdleConfig> _onConfig;
         private readonly object _gate = new object();
         private readonly object _writeGate = new object();
         private readonly Dictionary<int, Pending> _pending = new Dictionary<int, Pending>();
@@ -39,7 +39,7 @@ namespace NUCFix.Tray
             public string Line;
         }
 
-        public StatusPipeClient(string pipeName, Action<TrayKeyboardConfig> onConfig)
+        public StatusPipeClient(string pipeName, Action<TrayIdleConfig> onConfig)
         {
             _pipeName = pipeName;
             _onConfig = onConfig;
@@ -123,7 +123,7 @@ namespace NUCFix.Tray
             object rawEvent;
             if (obj.TryGetValue("event", out rawEvent) && rawEvent is string && (string)rawEvent == "config")
             {
-                TrayKeyboardConfig config = StatusSnapshot.ParseConfig(line);
+                TrayIdleConfig config = StatusSnapshot.ParseConfig(line);
                 if (config != null && _onConfig != null) _onConfig(config);
                 return;
             }
@@ -181,9 +181,10 @@ namespace NUCFix.Tray
             return state != null && state.Answered ? state : null;
         }
 
-        public bool SendIdle(bool off, int timeoutMs)
+        public bool SendIdle(string target, bool off, int timeoutMs)
         {
-            string line = Exchange("{\"op\":\"idle\",\"off\":" + (off ? "true" : "false"), timeoutMs);
+            string line = Exchange("{\"op\":\"idle\",\"target\":\"" + target + "\",\"off\":"
+                + (off ? "true" : "false"), timeoutMs);
             return line != null && line.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0;
         }
 

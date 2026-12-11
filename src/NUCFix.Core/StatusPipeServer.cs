@@ -49,8 +49,8 @@ namespace NUCFix.Core
 
         // The tray's idle monitor is a user-session component that cannot reach the main pipe
         // while the UI holds it. This narrow intent is the only write this side channel accepts;
-        // it dims keyboard brightness and never refreshes or persists desired state.
-        public Action<bool> IdleIntent;
+        // the target is "keyboard" or "lightbar". It never refreshes or persists desired state.
+        public Action<string, bool> IdleIntent;
 
         public StatusPipeServer(string name, Func<Dictionary<string, object>> snapshot, Logger log)
             : this(name, snapshot, null, log)
@@ -232,12 +232,13 @@ namespace NUCFix.Core
                                 continue;
                             }
 
+                            string idleTarget;
                             bool idleOff;
                             object idleId;
                             string reply;
-                            if (TryParseIdleIntent(line, out idleOff, out idleId))
+                            if (TryParseIdleIntent(line, out idleTarget, out idleOff, out idleId))
                             {
-                                Action<bool> handler = IdleIntent;
+                                Action<string, bool> handler = IdleIntent;
                                 if (handler == null)
                                 {
                                     LogRefusal(ref _idleRefusedLogged, "idle");
@@ -245,7 +246,7 @@ namespace NUCFix.Core
                                 }
                                 else
                                 {
-                                    handler(idleOff);
+                                    handler(idleTarget, idleOff);
                                     reply = idleId != null
                                         ? Json(new Dictionary<string, object>
                                             {
@@ -305,30 +306,16 @@ namespace NUCFix.Core
             try
             {
                 bool first = true;
-                bool lastOn = false;
-                bool lastOnKnown = false;
-                bool lastTimersKnown = false;
-                int lastAc = int.MinValue;
-                int lastDc = int.MinValue;
-                int lastLightSeq = int.MinValue;
+                string lastFrame = "";
 
                 while (_running && !token.Stop && server.IsConnected)
                 {
-                    Dictionary<string, object> frame = _cache.KeyboardFrame();
-                    bool on = frame["keyboardLedsEnabled"] is bool && (bool)frame["keyboardLedsEnabled"];
-                    bool onKnown = frame["keyboardLedsEnabledKnown"] is bool
-                        && (bool)frame["keyboardLedsEnabledKnown"];
-                    int ac = frame["keyboardIdleTimerAc"] is int ? (int)frame["keyboardIdleTimerAc"] : int.MinValue;
-                    int dc = frame["keyboardIdleTimerDc"] is int ? (int)frame["keyboardIdleTimerDc"] : int.MinValue;
-                    bool timersKnown = frame["keyboardIdleTimerKnown"] is bool
-                        && (bool)frame["keyboardIdleTimerKnown"];
-                    int lightSeq = frame["keyboardLightSeq"] is int ? (int)frame["keyboardLightSeq"] : int.MinValue;
+                    Dictionary<string, object> frame = _cache.IdleConfigFrame();
+                    string payload = Json(frame);
 
-                    if (first || on != lastOn || onKnown != lastOnKnown
-                        || ac != lastAc || dc != lastDc || timersKnown != lastTimersKnown
-                        || lightSeq != lastLightSeq)
+                    if (first || payload != lastFrame)
                     {
-                        if (!WriteGated(server, Json(frame)))
+                        if (!WriteGated(server, payload))
                         {
                             // A client that stopped reading: close the whole session so the
                             // read loop unblocks instead of leaving a zombie watcher.
@@ -337,12 +324,7 @@ namespace NUCFix.Core
                             try { server.Dispose(); } catch { }
                             return;
                         }
-                        lastOn = on;
-                        lastOnKnown = onKnown;
-                        lastAc = ac;
-                        lastDc = dc;
-                        lastTimersKnown = timersKnown;
-                        lastLightSeq = lightSeq;
+                        lastFrame = payload;
                         first = false;
                     }
 
@@ -475,14 +457,15 @@ namespace NUCFix.Core
         // The tray's idle monitor asks for a transient keyboard brightness cut; it must never be
         // mistaken for a normal set, so it is parsed before Respond and kept out of the
         // snapshot contract.
-        internal static bool TryParseIdleIntent(string line, out bool off)
+        internal static bool TryParseIdleIntent(string line, out string target, out bool off)
         {
             object id;
-            return TryParseIdleIntent(line, out off, out id);
+            return TryParseIdleIntent(line, out target, out off, out id);
         }
 
-        internal static bool TryParseIdleIntent(string line, out bool off, out object id)
+        internal static bool TryParseIdleIntent(string line, out string target, out bool off, out object id)
         {
+            target = "";
             off = false;
             id = null;
             if (string.IsNullOrEmpty(line)) return false;
@@ -495,6 +478,13 @@ namespace NUCFix.Core
                 object rawOp;
                 if (!request.TryGetValue("op", out rawOp) || !(rawOp is string) || (string)rawOp != "idle")
                     return false;
+
+                // Both targets ship together, so an untargeted intent is a mistake, not an old
+                // client: refusing it keeps a stray write from landing on the wrong device.
+                object rawTarget;
+                if (!request.TryGetValue("target", out rawTarget) || !(rawTarget is string)) return false;
+                target = (string)rawTarget;
+                if (target != "keyboard" && target != "lightbar") return false;
 
                 request.TryGetValue("id", out id);
 

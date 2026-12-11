@@ -35,17 +35,27 @@ namespace NUCFix.Tray
         }
     }
 
-    // Keyboard config pushed by Core's status-pipe watch (switch + idle timers only).
-    internal sealed class TrayKeyboardConfig
+    // Config pushed by Core's status-pipe watch: one target's switch, idle timers and write counter.
+    internal sealed class TrayIdleTarget
     {
-        public bool KeyboardKnown;
-        public bool KeyboardOn;
+        public bool Known;
+        public bool On;
         public bool TimersKnown;
         public int IdleAc = -1;
         public int IdleDc = -1;
-        // Incremented by Core after every switch/color/effect/brightness write that reaches the
-        // vendor. -1 means the frame predates the field or the value is unusable.
+        // Incremented by Core after every write to this target that reaches the vendor. -1 means
+        // the frame predates the field or the value is unusable.
         public int LightSeq = -1;
+    }
+
+    // The full watch frame: both idle targets plus the takeover decision. An old frame parses as
+    // "everything unknown", which never arms a clock.
+    internal sealed class TrayIdleConfig
+    {
+        public TrayIdleTarget Keyboard = new TrayIdleTarget();
+        public TrayIdleTarget Lightbar = new TrayIdleTarget();
+        public bool TakeoverKnown;
+        public bool Takeover;
     }
 
     internal static class StatusSnapshot
@@ -64,25 +74,41 @@ namespace NUCFix.Tray
             }
         }
 
-        // The watch's config frame: switch + idle timers only, no full snapshot. Missing or
-        // mistyped fields stay unknown so the idle monitor never arms on a partial frame.
-        public static TrayKeyboardConfig ParseConfig(string json)
+        // The watch's config frame: switches, idle timers and the takeover decision, no full snapshot.
+        // Missing or mistyped fields stay unknown so the idle monitor never arms on a partial frame.
+        public static TrayIdleConfig ParseConfig(string json)
         {
             try
             {
                 Dictionary<string, object> frame =
                     new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
                 if (frame == null) return null;
-                TrayKeyboardConfig config = new TrayKeyboardConfig();
-                config.KeyboardKnown = Bool(frame, "keyboardLedsEnabledKnown") == true;
-                config.KeyboardOn = Bool(frame, "keyboardLedsEnabled") == true;
-                config.TimersKnown = Bool(frame, "keyboardIdleTimerKnown") == true;
-                if (config.TimersKnown)
+                TrayIdleConfig config = new TrayIdleConfig();
+
+                config.Keyboard.Known = Bool(frame, "keyboardLedsEnabledKnown") == true;
+                config.Keyboard.On = Bool(frame, "keyboardLedsEnabled") == true;
+                config.Keyboard.TimersKnown = Bool(frame, "keyboardIdleTimerKnown") == true;
+                if (config.Keyboard.TimersKnown)
                 {
-                    config.IdleAc = Int(frame, "keyboardIdleTimerAc", -1);
-                    config.IdleDc = Int(frame, "keyboardIdleTimerDc", -1);
+                    config.Keyboard.IdleAc = Int(frame, "keyboardIdleTimerAc", -1);
+                    config.Keyboard.IdleDc = Int(frame, "keyboardIdleTimerDc", -1);
                 }
-                config.LightSeq = Int(frame, "keyboardLightSeq", -1);
+                config.Keyboard.LightSeq = Int(frame, "keyboardLightSeq", -1);
+
+                config.Lightbar.Known = Bool(frame, "lightbarProfileKnown") == true;
+                config.Lightbar.On = Bool(frame, "lightbarSwitchEnabled") == true;
+                config.Lightbar.TimersKnown = Bool(frame, "lightbarIdleTimerKnown") == true;
+                if (config.Lightbar.TimersKnown)
+                {
+                    config.Lightbar.IdleAc = Int(frame, "lightbarIdleTimerAc", -1);
+                    config.Lightbar.IdleDc = Int(frame, "lightbarIdleTimerDc", -1);
+                }
+                config.Lightbar.LightSeq = Int(frame, "lightbarLightSeq", -1);
+
+                bool consoleKnown = Bool(frame, "vendorConsoleKnown") == true;
+                bool consoleEnabled = Bool(frame, "vendorConsoleEnabled") == true;
+                config.TakeoverKnown = consoleKnown;
+                config.Takeover = consoleKnown && !consoleEnabled;
                 return config;
             }
             catch

@@ -8,18 +8,54 @@ namespace NUCFix.Tray
 {
     // The vendor's idle actor (UniwillConsole.exe) is intentionally blocked and Core runs in
     // session 0 where it cannot see user input, so the resident user-session tray owns the idle
-    // clock. It watches keyboard raw input on a message-only window and sends a transient
-    // brightness intent to Core; the keyboard power switch itself is never touched.
+    // clock. It watches keyboard raw input on a message-only window and sends transient intents
+    // to Core; the keyboard power switch itself is never touched.
     //
     // Fully event-driven, no polling:
     //  - activity: keyboard raw input, built-in keyboard only (deliberate deviation from the
     //    vendor, which wakes on any keyboard or mouse);
     //  - power side: SystemEvents.PowerModeChanged (framework-managed, no window in our code),
     //    mirroring the OSD process's AC/DC detection;
-    //  - config (switch + idle timers): pushed by Core over the status pipe's `watch`.
+    //  - config (switches + idle timers) and the takeover decision: pushed by Core over the
+    //    status pipe's `watch`.
+    //
+    // One clock, two independent channels. Keyboard and lightbar share the activity clock, power
+    // side, raw-input window, pipe session and send drainer, but each channel has its own config,
+    // ownership and deadline timer; a failure or restore on one never touches the other.
     //
     // A one-shot deadline timer dims at the threshold; a built-in keypress restores an owned
     // cut immediately. All pipe I/O runs on background threads, never on the UI thread.
+    internal enum IdleTarget
+    {
+        Keyboard,
+        Lightbar
+    }
+
+    internal sealed class IdleChannel
+    {
+        public readonly IdleTarget Target;
+        public readonly string Name;
+
+        public bool StatusKnown;
+        public bool ConfigKnown;
+        public bool On;
+        public int IdleAc = -1;
+        public int IdleDc = -1;
+        // Incremented by Core after every write to this target that reaches the vendor; -1 means
+        // the frame predates the field or the value is unusable.
+        public int LightSeq = -1;
+
+        public bool Cut;
+        public long DeadlineTicks = long.MaxValue;
+        public Timer Deadline;
+
+        public IdleChannel(IdleTarget target, string name)
+        {
+            Target = target;
+            Name = name;
+        }
+    }
+
     internal sealed class IdleMonitor : IDisposable
     {
         private const int OffRetryMs = 2000;
@@ -33,28 +69,29 @@ namespace NUCFix.Tray
 
         private readonly string _pipeName;
         private readonly object _gate = new object();
+        private readonly IdleChannel _keyboard = new IdleChannel(IdleTarget.Keyboard, "keyboard");
+        private readonly IdleChannel _lightbar = new IdleChannel(IdleTarget.Lightbar, "lightbar");
 
         // State guarded by _gate.
         private bool _disposed;
-        private bool _statusKnown;
-        private bool _configKnown;
         private bool _powerKnown;
-        private bool _powerOn;
         private bool _pluggedIn;
-        private int _idleAc = -1;
-        private int _idleDc = -1;
-        private int _lightSeq = -1;
+        private bool _takeoverKnown;
+        private bool _takeover;
         private bool _startupRestore = true;
-        private bool _cut;
         private long _lastActivityTicks;
-        private long _deadlineTicks = long.MaxValue;
-        private readonly Queue<bool> _sends = new Queue<bool>();
+        private readonly Queue<IdleSend> _sends = new Queue<IdleSend>();
         private bool _draining;
+
+        private struct IdleSend
+        {
+            public IdleChannel Channel;
+            public bool Off;
+        }
 
         // Created/torn down on the UI thread.
         private volatile bool _activityAvailable = true;
         private KeyboardActivityWindow _window;
-        private Timer _deadlineTimer;
         private StatusPipeClient _client;
 
         public IdleMonitor(string pipeName)
@@ -72,7 +109,7 @@ namespace NUCFix.Tray
                 _lastActivityTicks = Stopwatch.GetTimestamp();
                 _powerKnown = powerKnown;
                 if (powerKnown) _pluggedIn = pluggedIn;
-                _statusKnown = _configKnown && _powerKnown;
+                RefreshStatus();
             }
 
             // The status client backs the config subscription and the panel query; start it even
@@ -90,7 +127,9 @@ namespace NUCFix.Tray
                 _activityAvailable = false;
             }
 
-            _deadlineTimer = new Timer(OnDeadline, null, Timeout.Infinite, Timeout.Infinite);
+            IdleChannel[] channels = { _keyboard, _lightbar };
+            foreach (IdleChannel channel in channels)
+                channel.Deadline = new Timer(OnDeadline, channel, Timeout.Infinite, Timeout.Infinite);
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
             StatusPipeClient client = new StatusPipeClient(_pipeName, ApplyConfig);
@@ -125,16 +164,21 @@ namespace NUCFix.Tray
             {
                 _disposed = true;
                 _sends.Clear();
-                _deadlineTicks = long.MaxValue;
+                _keyboard.DeadlineTicks = long.MaxValue;
+                _lightbar.DeadlineTicks = long.MaxValue;
                 client = _client;
                 _client = null;
             }
 
             if (client != null) client.Dispose();
 
-            Timer deadline = _deadlineTimer;
-            _deadlineTimer = null;
-            if (deadline != null) deadline.Dispose();
+            IdleChannel[] channels = { _keyboard, _lightbar };
+            foreach (IdleChannel channel in channels)
+            {
+                Timer deadline = channel.Deadline;
+                channel.Deadline = null;
+                if (deadline != null) deadline.Dispose();
+            }
 
             KeyboardActivityWindow window = _window;
             _window = null;
@@ -164,17 +208,25 @@ namespace NUCFix.Tray
             return cut;
         }
 
+        // The self-developed clock must stand down while the vendor console is in place: its
+        // actor wakes on any input and the two clocks would fight. An unknown pair never guesses
+        // "blocked", exactly like Core's rename check.
+        internal static bool ShouldTakeOver(bool consoleKnown, bool consoleEnabled)
+        {
+            return consoleKnown && !consoleEnabled;
+        }
+
         // A config update can invalidate a cut we own: the setting became "no timeout" (threshold
-        // 0) or the threshold was raised past the elapsed idle. Then the keyboard should be lit,
-        // so the owned cut is released and restored without waiting for a keypress.
+        // 0) or the threshold was raised past the elapsed idle. Then the light should be lit, so
+        // the owned cut is released and restored without waiting for a keypress.
         internal static bool ShouldRestoreOnConfig(bool statusKnown, bool powerOn,
             int thresholdSeconds, long remainingMs)
         {
             return statusKnown && powerOn && (thresholdSeconds <= 0 || remainingMs > 0);
         }
 
-        // Compare two light-application counters within one status-pipe session. The first
-        // frame of a session (previous < 0) only establishes the baseline, never a change.
+        // Compare two light-application counters within one status-pipe session. The first frame
+        // of a session (previous < 0) only establishes the baseline, never a change.
         internal static bool LightApplied(int previousSeq, int newSeq)
         {
             return previousSeq >= 0 && newSeq >= 0 && previousSeq != newSeq;
@@ -215,6 +267,18 @@ namespace NUCFix.Tray
 
         // ---- Event flow ----
 
+        // Called under _gate.
+        private void RefreshStatus()
+        {
+            _keyboard.StatusKnown = _keyboard.ConfigKnown && _powerKnown;
+            _lightbar.StatusKnown = _lightbar.ConfigKnown && _powerKnown;
+        }
+
+        private IdleChannel[] Channels()
+        {
+            return new[] { _keyboard, _lightbar };
+        }
+
         // UI thread, from WndProc. Restore an owned cut immediately, then re-arm or disarm.
         private void OnActivity()
         {
@@ -224,91 +288,117 @@ namespace NUCFix.Tray
                 if (_disposed) return;
                 _lastActivityTicks = now;
 
-                if (ShouldRestore(_cut))
+                foreach (IdleChannel channel in Channels())
                 {
-                    _cut = false;
-                    EnqueueSend(false);
-                }
+                    if (ShouldRestore(channel.Cut))
+                    {
+                        channel.Cut = false;
+                        EnqueueSend(channel, false);
+                    }
 
-                int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                if (_activityAvailable && ShouldArmTimer(_statusKnown, _powerOn, threshold))
-                    ArmDeadlineMs(now, (long)threshold * 1000);
-                else
-                    DisarmDeadline();
+                    int threshold = ActiveThresholdSeconds(_pluggedIn, channel.IdleAc, channel.IdleDc);
+                    if (CanArm(channel, threshold))
+                        ArmDeadlineMs(channel, now, (long)threshold * 1000);
+                    else
+                        DisarmDeadline(channel);
+                }
             }
         }
 
-        // Reader thread, on every status-pipe (re)connect before the first frame: the light counter
-        // restarts with Core, so the session's first frame only establishes the baseline.
+        // Reader thread, on every status-pipe (re)connect before the first frame: the light
+        // counters restart with Core, so the session's first frame only establishes the baseline.
         private void OnSessionStarted()
         {
             lock (_gate)
             {
-                _lightSeq = -1;
+                _keyboard.LightSeq = -1;
+                _lightbar.LightSeq = -1;
                 if (_startupRestore)
                 {
                     _startupRestore = false;
-                    // A previous owner may have died leaving brightness at 0 while this fresh
-                    // process believes it holds no cut. Release ownership once; if Core cannot
-                    // apply it yet the failed-restore path keeps ownership so the next built-in
-                    // keypress retries.
-                    EnqueueSend(false);
+                    // A previous owner may have died leaving a light dimmed while this fresh
+                    // process believes it holds no cut. Release ownership once per target; the
+                    // lightbar restore is a no-op unless Core recorded a cut.
+                    EnqueueSend(_keyboard, false);
+                    EnqueueSend(_lightbar, false);
                 }
             }
         }
 
-        // Reader thread, from the status-pipe config push. Applies switch/idle timers, then
-        // re-evaluates: a config change can invalidate an owned cut (issue 1) and always
-        // re-arms against the (possibly new) threshold and power side.
-        private void ApplyConfig(TrayKeyboardConfig c)
+        // Reader thread, from the status-pipe config push. Applies switch/idle timers and the
+        // takeover decision, then re-evaluates: a config change can invalidate an owned cut and
+        // always re-arms against the (possibly new) threshold and power side.
+        private void ApplyConfig(TrayIdleConfig c)
         {
             if (c == null) return;
             long now = Stopwatch.GetTimestamp();
             lock (_gate)
             {
                 if (_disposed) return;
-                _powerOn = c.KeyboardOn;
-                _configKnown = c.KeyboardKnown && c.TimersKnown && c.IdleAc >= 0 && c.IdleDc >= 0;
-                if (c.TimersKnown)
-                {
-                    _idleAc = c.IdleAc;
-                    _idleDc = c.IdleDc;
-                }
-                _statusKnown = _configKnown && _powerKnown;
 
-                // A switch/color/effect/brightness write makes the vendor re-apply the profile,
-                // which re-lights a keyboard this monitor had dimmed. The owned cut no longer
-                // holds: release it and restart the clock from the apply. The restore is not
-                // redundant: a cut queued behind that write would otherwise land last and leave
-                // the keyboard dark while this monitor believes it is lit.
-                bool lightApplied = LightApplied(_lightSeq, c.LightSeq);
-                if (c.LightSeq >= 0) _lightSeq = c.LightSeq;
-                if (_cut && lightApplied)
-                {
-                    _cut = false;
-                    _lastActivityTicks = now;
-                    EnqueueSend(false);
-                }
+                bool hadTakeover = _takeover;
+                _takeoverKnown = c.TakeoverKnown;
+                _takeover = c.Takeover;
 
-                int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                if (_cut && _configKnown && _powerOn
-                    && ShouldRestoreOnConfig(_statusKnown, _powerOn, threshold,
-                        RemainingMs(_lastActivityTicks, now, threshold)))
-                {
-                    _cut = false;
-                    EnqueueSend(false);
-                }
+                ApplyTarget(_keyboard, c.Keyboard, now);
+                ApplyTarget(_lightbar, c.Lightbar, now);
 
-                threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                if (_activityAvailable && !_cut && ShouldArmTimer(_statusKnown, _powerOn, threshold))
-                    ArmDeadlineMs(now, RemainingMs(_lastActivityTicks, now, threshold));
-                else
-                    DisarmDeadline();
+                // Handing the clock back to the vendor must not leave a light we dimmed.
+                if (hadTakeover && !_takeover)
+                {
+                    foreach (IdleChannel channel in Channels())
+                    {
+                        if (!channel.Cut) continue;
+                        channel.Cut = false;
+                        EnqueueSend(channel, false);
+                    }
+                }
             }
         }
 
+        // Called under _gate.
+        private void ApplyTarget(IdleChannel channel, TrayIdleTarget target, long now)
+        {
+            channel.On = target.On;
+            channel.ConfigKnown = target.Known && target.TimersKnown
+                && target.IdleAc >= 0 && target.IdleDc >= 0;
+            if (target.TimersKnown)
+            {
+                channel.IdleAc = target.IdleAc;
+                channel.IdleDc = target.IdleDc;
+            }
+            channel.StatusKnown = channel.ConfigKnown && _powerKnown;
+
+            // A switch/color/effect/brightness write makes the vendor re-apply the profile,
+            // which re-lights whatever this monitor had dimmed. The owned cut no longer holds:
+            // release it and restart the clock from the apply.
+            bool lightApplied = LightApplied(channel.LightSeq, target.LightSeq);
+            if (target.LightSeq >= 0) channel.LightSeq = target.LightSeq;
+            if (channel.Cut && lightApplied)
+            {
+                channel.Cut = false;
+                _lastActivityTicks = now;
+                EnqueueSend(channel, false);
+            }
+
+            int threshold = ActiveThresholdSeconds(_pluggedIn, channel.IdleAc, channel.IdleDc);
+            if (channel.Cut && channel.ConfigKnown && channel.On
+                && ShouldRestoreOnConfig(channel.StatusKnown, channel.On, threshold,
+                    RemainingMs(_lastActivityTicks, now, threshold)))
+            {
+                channel.Cut = false;
+                EnqueueSend(channel, false);
+            }
+
+            threshold = ActiveThresholdSeconds(_pluggedIn, channel.IdleAc, channel.IdleDc);
+            if (!channel.Cut && CanArm(channel, threshold))
+                ArmDeadlineMs(channel, now, RemainingMs(_lastActivityTicks, now, threshold));
+            else
+                DisarmDeadline(channel);
+        }
+
         // SystemEvents thread. Re-reads the AC line; a real side change invalidates an owned cut
-        // (the vendor re-lit the keyboard), so release ownership and restart the clock.
+        // (the vendor re-lit the lights), so release ownership and restart the clock.
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode != PowerModes.StatusChange && e.Mode != PowerModes.Resume) return;
@@ -327,46 +417,58 @@ namespace NUCFix.Tray
                 bool oldPlugged = _pluggedIn;
                 _powerKnown = known;
                 if (known) _pluggedIn = pluggedIn;
-                _statusKnown = _configKnown && _powerKnown;
+                RefreshStatus();
 
-                if (_cut && PowerSideChanged(hadPower, _powerKnown, oldPlugged, _pluggedIn))
+                foreach (IdleChannel channel in Channels())
                 {
-                    _cut = false;
-                    _lastActivityTicks = now;
-                    EnqueueSend(false);
-                }
+                    if (channel.Cut && PowerSideChanged(hadPower, _powerKnown, oldPlugged, _pluggedIn))
+                    {
+                        channel.Cut = false;
+                        _lastActivityTicks = now;
+                        EnqueueSend(channel, false);
+                    }
 
-                int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                if (_activityAvailable && !_cut && ShouldArmTimer(_statusKnown, _powerOn, threshold))
-                    ArmDeadlineMs(now, RemainingMs(_lastActivityTicks, now, threshold));
-                else
-                    DisarmDeadline();
+                    int threshold = ActiveThresholdSeconds(_pluggedIn, channel.IdleAc, channel.IdleDc);
+                    if (!channel.Cut && CanArm(channel, threshold))
+                        ArmDeadlineMs(channel, now, RemainingMs(_lastActivityTicks, now, threshold));
+                    else
+                        DisarmDeadline(channel);
+                }
             }
         }
 
-        // Threadpool, one-shot. A stale callback (after a re-arm/disarm) is neutralised by the
-        // _deadlineTicks timestamp, so no generation counter is needed.
+        // Called under _gate.
+        private bool CanArm(IdleChannel channel, int threshold)
+        {
+            return _takeover && _activityAvailable && ShouldArmTimer(channel.StatusKnown, channel.On, threshold);
+        }
+
+        // Threadpool, one-shot per channel. A stale callback (after a re-arm/disarm) is
+        // neutralised by the channel's deadline timestamp, so no generation counter is needed.
         private void OnDeadline(object state)
         {
+            IdleChannel channel = state as IdleChannel;
+            if (channel == null) return;
             long now = Stopwatch.GetTimestamp();
             lock (_gate)
             {
                 if (_disposed) return;
-                if (!DeadlineReached(now, _deadlineTicks)) return;
-                int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                if (!ShouldDim(_statusKnown, _powerOn, threshold, _cut)) return;
-                _cut = true;
-                _deadlineTicks = long.MaxValue;
-                EnqueueSend(true);
+                if (!DeadlineReached(now, channel.DeadlineTicks)) return;
+                int threshold = ActiveThresholdSeconds(_pluggedIn, channel.IdleAc, channel.IdleDc);
+                if (!_takeover) return;
+                if (!ShouldDim(channel.StatusKnown, channel.On, threshold, channel.Cut)) return;
+                channel.Cut = true;
+                channel.DeadlineTicks = long.MaxValue;
+                EnqueueSend(channel, true);
             }
         }
 
         // ---- Serialized send drainer: one worker keeps off/on ordering, I/O outside the lock ----
 
         // Called under _gate.
-        private void EnqueueSend(bool off)
+        private void EnqueueSend(IdleChannel channel, bool off)
         {
-            _sends.Enqueue(off);
+            _sends.Enqueue(new IdleSend { Channel = channel, Off = off });
             if (!_draining)
             {
                 _draining = true;
@@ -378,7 +480,7 @@ namespace NUCFix.Tray
         {
             while (true)
             {
-                bool off;
+                IdleSend send;
                 StatusPipeClient client;
                 lock (_gate)
                 {
@@ -387,11 +489,11 @@ namespace NUCFix.Tray
                         _draining = false;
                         return;
                     }
-                    off = _sends.Dequeue();
+                    send = _sends.Dequeue();
                     client = _client;
                 }
 
-                bool ok = client != null && client.SendIdle(off, IdleSendMs);
+                bool ok = client != null && client.SendIdle(send.Channel.Name, send.Off, IdleSendMs);
 
                 lock (_gate)
                 {
@@ -399,20 +501,20 @@ namespace NUCFix.Tray
                     if (ok) continue;
 
                     long now = Stopwatch.GetTimestamp();
-                    if (off)
+                    if (send.Off)
                     {
                         // Failed cut: release ownership and retry once after OffRetryMs (no spam).
-                        _cut = false;
-                        int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
-                        if (_activityAvailable && ShouldArmTimer(_statusKnown, _powerOn, threshold))
-                            ArmDeadlineMs(now, OffRetryMs);
+                        send.Channel.Cut = false;
+                        int threshold = ActiveThresholdSeconds(_pluggedIn, send.Channel.IdleAc, send.Channel.IdleDc);
+                        if (CanArm(send.Channel, threshold))
+                            ArmDeadlineMs(send.Channel, now, OffRetryMs);
                         else
-                            DisarmDeadline();
+                            DisarmDeadline(send.Channel);
                     }
                     else
                     {
                         // Failed restore: keep ownership so the next built-in key retries.
-                        _cut = true;
+                        send.Channel.Cut = true;
                     }
                 }
             }
@@ -420,18 +522,18 @@ namespace NUCFix.Tray
 
         // ---- Deadline arming (called under _gate) ----
 
-        private void ArmDeadlineMs(long nowTicks, long dueMs)
+        private void ArmDeadlineMs(IdleChannel channel, long nowTicks, long dueMs)
         {
-            _deadlineTicks = nowTicks + dueMs * Stopwatch.Frequency / 1000;
-            Timer t = _deadlineTimer;
+            channel.DeadlineTicks = nowTicks + dueMs * Stopwatch.Frequency / 1000;
+            Timer t = channel.Deadline;
             if (t == null) return;
             try { t.Change(dueMs, Timeout.Infinite); } catch (ObjectDisposedException) { }
         }
 
-        private void DisarmDeadline()
+        private void DisarmDeadline(IdleChannel channel)
         {
-            _deadlineTicks = long.MaxValue;
-            Timer t = _deadlineTimer;
+            channel.DeadlineTicks = long.MaxValue;
+            Timer t = channel.Deadline;
             if (t == null) return;
             try { t.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) { }
         }
