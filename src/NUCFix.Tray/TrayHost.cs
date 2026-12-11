@@ -47,7 +47,7 @@ namespace NUCFix.Tray
 
         public void Show()
         {
-            _idleMonitor = new IdleMonitor(_options.StatusPipeName);
+            _idleMonitor = new IdleMonitor(_options.TrayPipeName);
             _idleMonitor.Start();
             _notify.Visible = true;
         }

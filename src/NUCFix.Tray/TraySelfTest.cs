@@ -94,15 +94,19 @@ namespace NUCFix.Tray
 
         private static void CheckOptions(List<string> lines, ref int failures)
         {
-            TrayOptions parsed = TrayOptions.Parse(new[] { "--status-pipe", "Custom.Name-1" });
-            bool ok = parsed.StatusPipeName == "Custom.Name-1";
-            parsed = TrayOptions.Parse(new[] { "--status-pipe", "bad name" });
-            ok = ok && parsed.StatusPipeName == "";
-            ok = ok && TrayOptions.IsSafePipeName("NUCFix.Status.v1");
+            TrayOptions parsed = TrayOptions.Parse(new[] { "--tray-pipe", "Custom.Name-1" });
+            bool ok = parsed.TrayPipeName == "Custom.Name-1";
+            parsed = TrayOptions.Parse(new[] { "--tray-pipe", "bad name" });
+            ok = ok && parsed.TrayPipeName == "";
+            parsed = TrayOptions.Parse(new string[0]);
+            ok = ok && parsed.TrayPipeName == "NUCFix.Status.Watch.v1";
+            parsed = TrayOptions.Parse(new[] { "--status-pipe", "Old.Name" });
+            ok = ok && parsed.TrayPipeName == "NUCFix.Status.Watch.v1";
+            ok = ok && TrayOptions.IsSafePipeName("NUCFix.Status.Watch.v1");
             ok = ok && !TrayOptions.IsSafePipeName("");
             ok = ok && !TrayOptions.IsSafePipeName("a\"b");
             ok = ok && !TrayOptions.IsSafePipeName(new string('a', 201));
-            Record(lines, ref failures, ok, "options: status pipe names are validated before use");
+            Record(lines, ref failures, ok, "options: tray pipe names are validated before use");
         }
 
         private static void CheckPalette(List<string> lines, ref int failures)

@@ -4,18 +4,18 @@ namespace NUCFix.Tray
 {
     internal sealed class TrayOptions
     {
-        public const string DefaultStatusPipe = "NUCFix.Status.v1";
+        public const string DefaultTrayPipe = "NUCFix.Status.Watch.v1";
 
-        public string StatusPipeName = DefaultStatusPipe;
+        public string TrayPipeName = DefaultTrayPipe;
 
         public static TrayOptions Parse(string[] args)
         {
             TrayOptions options = new TrayOptions();
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] != "--status-pipe" || i + 1 >= args.Length) continue;
+                if (args[i] != "--tray-pipe" || i + 1 >= args.Length) continue;
                 string name = args[++i];
-                options.StatusPipeName = IsSafePipeName(name) ? name : "";
+                options.TrayPipeName = IsSafePipeName(name) ? name : "";
             }
             return options;
         }
