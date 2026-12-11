@@ -2550,6 +2550,176 @@ try {
         }
         Pass 'master off covers rainbow over zero levels; readback and restore agree'
 
+        # ---- Idle cut: the tray clock drives the lightbar and the vendor profile is the truth ----
+        # Injected keys carry no raw-input device and are ignored by the filter, so the test
+        # re-arms by writing the threshold and lets the clock fire on its own.
+        function Wait-LbCut([string]$suffix, [int]$seconds) {
+            $deadline = (Get-Date).AddSeconds($seconds)
+            while ((Get-Date) -lt $deadline) {
+                $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Uniwill\RGBLightbar'
+                if ([int]$reg.("R_$suffix") -eq 0 -and [int]$reg.("G_$suffix") -eq 0 -and
+                    [int]$reg.("B_$suffix") -eq 0 -and [int]$reg.("Effect_$suffix") -eq 0) {
+                    return $true
+                }
+                Start-Sleep -Milliseconds 500
+            }
+            return $false
+        }
+
+        $idleSnap = (Get-Snap).snapshot
+        if (-not ([bool]$idleSnap.vendorConsoleKnown -and -not [bool]$idleSnap.vendorConsoleEnabled)) {
+            Write-Host 'skip: the vendor console is not blocked; the self clock stands down by design'
+        } else {
+            $onAc = [bool]$idleSnap.powerPluggedIn
+            $suffix = $(if ($onAc) { 'AC' } else { 'DC' })
+            $otherSuffix = $(if ($onAc) { 'DC' } else { 'AC' })
+            $itemSuffix = $(if ($onAc) { 'Ac' } else { 'Dc' })
+            $otherItemSuffix = $(if ($onAc) { 'Dc' } else { 'Ac' })
+            $sideColorItem = 'lightbarColor' + $itemSuffix
+            $sideEffectItem = 'lightbarEffect' + $itemSuffix
+            $otherColorItem = 'lightbarColor' + $otherItemSuffix
+            $sideIdleItem = 'lightbarIdleTimer' + $itemSuffix
+
+            $null = Invoke-PerfSet $sideColorItem '100|0|0'
+            $null = Invoke-PerfSet $sideEffectItem 'Monocolor'
+            $cutColor = '100|0|0'
+            $otherEffectItem = 'lightbarEffect' + $otherItemSuffix
+            $otherSnapBefore = (Get-Snap).snapshot
+            $otherColorBefore = Get-LiveValue $otherSnapBefore $otherColorItem
+            $otherEffectBefore = [string]$otherSnapBefore.$otherEffectItem
+            $lbItemsBefore = ''
+            $lbLastWriteBefore = $null
+            $null = Invoke-PerfSet keyboardIdleTimerAc '0'
+            $null = Invoke-PerfSet keyboardIdleTimerDc '0'
+
+            $cutSeen = $false
+            for ($attempt = 0; $attempt -lt 2 -and -not $cutSeen; $attempt++) {
+                $null = Invoke-PerfSet $sideIdleItem '5'
+                if ($attempt -eq 0) {
+                    # The threshold write itself lands in desired and lastWrite; the cut must
+                    # not add anything beyond it.
+                    $lbItemsBefore = ((Get-Content $stateMain -Raw | ConvertFrom-Json).items |
+                        ConvertTo-Json -Compress)
+                    $lbLastWriteBefore = (Get-Snap).snapshot.lastWrite
+                }
+                $cutSeen = Wait-LbCut $suffix 20
+                if (-not $cutSeen) {
+                    $null = Invoke-PerfSet $sideIdleItem '0'
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+            if (-not $cutSeen) {
+                throw 'the lightbar idle cut did not land on the vendor profile within the window'
+            }
+            Pass ('idle lightbar: the vendor profile side=' + $suffix + ' is Monocolor 0|0|0')
+
+            $cutSnap = (Get-Snap).snapshot
+            $otherColorAfter = Get-LiveValue $cutSnap $otherColorItem
+            $otherEffectAfter = [string]$cutSnap.$otherEffectItem
+            if ($otherColorAfter -ne $otherColorBefore -or $otherEffectAfter -ne $otherEffectBefore) {
+                throw ('the idle cut touched the other power side: before ' + $otherColorBefore + '/' +
+                    $otherEffectBefore + ' after ' + $otherColorAfter + '/' + $otherEffectAfter)
+            }
+            Pass 'idle lightbar: the other power side is untouched'
+
+            if ((Get-LiveValue $cutSnap $sideColorItem) -ne $cutColor -or
+                [string]$cutSnap.$sideEffectItem -ne 'Monocolor') {
+                throw ('the idle cut leaked into the snapshot: ' +
+                    (Get-LiveValue $cutSnap $sideColorItem) + '/' + [string]$cutSnap.$sideEffectItem)
+            }
+            $lastColorName = 'lightbarLastColor' + $itemSuffix
+            if ([string]$cutSnap.$lastColorName -ne $cutColor) {
+                throw ('the idle cut cleared the switch memory: ' + [string]$cutSnap.$lastColorName)
+            }
+            Pass 'idle lightbar: the snapshot keeps reporting the pre-cut color (UI does not jump)'
+
+            $lbDesiredAfter = Get-Content $stateMain -Raw | ConvertFrom-Json
+            if (($lbDesiredAfter.items | ConvertTo-Json -Compress) -ne $lbItemsBefore) {
+                throw 'the idle cut entered the desired items'
+            }
+            if ([string]$cutSnap.lastWrite.item -ne [string]$lbLastWriteBefore.item -or
+                [string]$cutSnap.lastWrite.requested -ne [string]$lbLastWriteBefore.requested) {
+                throw 'the idle cut was recorded as a user write'
+            }
+            Pass 'idle lightbar: desired items and lastWrite stay untouched'
+
+            $null = Invoke-PerfSet $sideIdleItem '0'
+            $restored = $false
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline) {
+                $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Uniwill\RGBLightbar'
+                if ([int]$reg.('R_' + $suffix) -eq 100 -and [int]$reg.('G_' + $suffix) -eq 0 -and
+                    [int]$reg.('B_' + $suffix) -eq 0) {
+                    $restored = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $restored) { throw 'resetting the threshold did not restore the captured side' }
+            if ((Get-LiveValue (Get-Snap).snapshot $sideColorItem) -ne $cutColor) {
+                throw 'the snapshot did not follow the restore'
+            }
+            Pass 'idle lightbar: a zero threshold restores the captured side and the snapshot agrees'
+
+            # A user write that touches only the other side must still carry the captured side
+            # back (the read-modify-write base is de-cut), not persist black.
+            $null = Invoke-PerfSet $sideIdleItem '5'
+            if (-not (Wait-LbCut $suffix 20)) { throw 'the second idle cut did not land' }
+            $null = Invoke-PerfSet $otherColorItem '0|0|100'
+            $recutRestored = $false
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline) {
+                $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Uniwill\RGBLightbar'
+                if ([int]$reg.('R_' + $suffix) -eq 100 -and [int]$reg.('G_' + $suffix) -eq 0 -and
+                    [int]$reg.('B_' + $suffix) -eq 0) {
+                    $recutRestored = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $recutRestored) {
+                throw 'a write to the other side carried the cut black into the captured side'
+            }
+            $null = Invoke-PerfSet $otherColorItem $otherColorBefore
+            Pass 'idle lightbar: an other-side write restores the captured side instead of persisting black'
+
+            if ($coreLog -and (Test-Path $coreLog)) {
+                $cutLines = @(Select-String -Path $coreLog -SimpleMatch 'idle lightbar cut off=True' -ErrorAction SilentlyContinue).Count
+                $restoreLines = @(Select-String -Path $coreLog -SimpleMatch 'idle lightbar cut off=False' -ErrorAction SilentlyContinue).Count
+                if ($cutLines -ne 1 -or $restoreLines -ne 1) {
+                    throw ('idle lightbar log is not one line per direction: cut=' + $cutLines + ' restore=' + $restoreLines)
+                }
+                Pass 'idle lightbar: the log keeps one successful cut and one successful restore'
+            }
+
+            # Takeover: with the vendor console back in place the self clock must stand down.
+            $null = Invoke-PerfSet $sideIdleItem '0'
+            try {
+                $console = Invoke-PerfSet vendorConsole 'true'
+                if ([string]$console.observed -ne 'true') { throw 'the vendor console did not come back' }
+                Start-Sleep -Seconds 8
+                $consoleSnap = (Get-Snap).snapshot
+                if ([bool]$consoleSnap.vendorConsoleRunning) {
+                    Write-Host 'skip: the vendor console process is running; the stand-down cut check is skipped'
+                } else {
+                    $null = Invoke-PerfSet $sideIdleItem '5'
+                    if (Wait-LbCut $suffix 12) {
+                        throw 'the self clock cut while the vendor console was in place'
+                    }
+                    Pass 'takeover: the self clock stands down while the vendor console is in place'
+                }
+                if ($coreLog -and (Test-Path $coreLog)) {
+                    if (@(Select-String -Path $coreLog -SimpleMatch 'takeover=vendor' -ErrorAction SilentlyContinue).Count -lt 1) {
+                        throw 'the idle clock did not report takeover=vendor'
+                    }
+                    Pass 'takeover: the state line reports the hand-back to the vendor'
+                }
+            } finally {
+                $null = Invoke-PerfSet vendorConsole 'false'
+                $null = Invoke-PerfSet $sideIdleItem '0'
+            }
+        }
+
         $null = Invoke-PerfSet lightbarEffectAc $lbEffectAcOriginal
         $null = Invoke-PerfSet lightbarEffectDc $lbEffectDcOriginal
         $null = Invoke-PerfSet lightbarColorAc $lbAcOriginal

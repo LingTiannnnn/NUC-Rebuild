@@ -586,6 +586,63 @@ function Test-Tray([string]$executable, [string]$statusPipe) {
             Fail ('diagnostic status pipe blocked by the resident tray: ' + $resident)
             $ok = $false
         }
+
+        # 互斥证据在 Core 日志的 idle clock 行：屏蔽态 self、放行态 vendor。安装态走同一条
+        # 判据（改名对），翻一次再翻回来，确认时钟交接和收回都落地。
+        $coreLog = Join-Path $env:ProgramData 'NUCFix\logs\core.log'
+        if (-not (Test-Path -LiteralPath $coreLog)) {
+            Write-Host 'note: core.log is not readable; skipping the takeover assertion'
+        } elseif ($resident -notmatch '"vendorConsoleEnabled":false') {
+            Write-Host 'note: the vendor console is not blocked; skipping the takeover assertion'
+        } else {
+            $selfBefore = @(Select-String -LiteralPath $coreLog -SimpleMatch 'takeover=self' -ErrorAction SilentlyContinue).Count
+            if ($selfBefore -eq 0) {
+                $deadline = (Get-Date).AddSeconds(20)
+                while ((Get-Date) -lt $deadline -and $selfBefore -eq 0) {
+                    Start-Sleep -Milliseconds 500
+                    $selfBefore = @(Select-String -LiteralPath $coreLog -SimpleMatch 'takeover=self' -ErrorAction SilentlyContinue).Count
+                }
+            }
+            if ($selfBefore -gt 0) {
+                Pass 'takeover: the installed idle clock serves while the vendor console is blocked'
+            } else {
+                Fail 'the installed idle clock never reported takeover=self'
+                $ok = $false
+            }
+
+            $enable = (@(& $coreCli set vendorConsole true) -join '')
+            if ($enable -match '"confirmed":true') {
+                $seen = $false
+                $deadline = (Get-Date).AddSeconds(20)
+                while ((Get-Date) -lt $deadline) {
+                    if (@(Select-String -LiteralPath $coreLog -SimpleMatch 'takeover=vendor' -ErrorAction SilentlyContinue).Count -gt 0) { $seen = $true; break }
+                    Start-Sleep -Milliseconds 500
+                }
+                if ($seen) {
+                    Pass 'takeover: the installed idle clock hands back to the vendor console'
+                } else {
+                    Fail 'the installed idle clock did not hand back to the vendor'
+                    $ok = $false
+                }
+            } else {
+                Fail ('could not enable the vendor console for the takeover assertion: ' + $enable)
+                $ok = $false
+            }
+
+            $restore = (@(& $coreCli set vendorConsole false) -join '')
+            $seen = $false
+            $deadline = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $deadline) {
+                if (@(Select-String -LiteralPath $coreLog -SimpleMatch 'takeover=self' -ErrorAction SilentlyContinue).Count -gt $selfBefore) { $seen = $true; break }
+                Start-Sleep -Milliseconds 500
+            }
+            if ($restore -match '"confirmed":true' -and $seen) {
+                Pass 'takeover: blocking the component again returns the idle clock to this project'
+            } else {
+                Fail ('the idle clock did not return after re-blocking: ' + $restore)
+                $ok = $false
+            }
+        }
     }
     return $ok
 }
