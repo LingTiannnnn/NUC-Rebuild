@@ -22,6 +22,7 @@ namespace NUCFix.Tray
         private readonly int _sessionId;
 
         private StatusPanel _panel;
+        private IdleMonitor _idleMonitor;
         private int _lastLeftTicks;
         private int _suppressTicks;
         private bool _disposed;
@@ -46,6 +47,8 @@ namespace NUCFix.Tray
 
         public void Show()
         {
+            _idleMonitor = new IdleMonitor(_options.StatusPipeName);
+            _idleMonitor.Start();
             _notify.Visible = true;
         }
 
@@ -106,23 +109,28 @@ namespace NUCFix.Tray
             panel.PlaceNearCursor();
             panel.Show();
 
-            string pipe = _options.StatusPipeName;
-            Thread worker = new Thread(delegate() { Probe(panel, pipe); });
+            Thread worker = new Thread(delegate() { Probe(panel); });
             worker.IsBackground = true;
             worker.Name = "nucfix-tray-probe";
             worker.Start();
         }
 
-        private static void Probe(StatusPanel panel, string pipelineName)
+        // The panel asks through the idle monitor's persistent status session, so opening it
+        // reuses the watch connection instead of dialling the single-client pipe again.
+        private void Probe(StatusPanel panel)
         {
+            IdleMonitor monitor = _idleMonitor;
             TrayDeviceState device = null;
-            try
+            if (monitor != null)
             {
-                device = StatusPipeProbe.Query(pipelineName);
-            }
-            catch
-            {
-                device = null;
+                try
+                {
+                    device = monitor.RequestStatus(2500);
+                }
+                catch
+                {
+                    device = null;
+                }
             }
             panel.PostDevice(device != null ? device : TrayDeviceState.Unknown);
 
@@ -163,6 +171,7 @@ namespace NUCFix.Tray
         public void Dispose()
         {
             _disposed = true;
+            if (_idleMonitor != null) { _idleMonitor.Dispose(); _idleMonitor = null; }
             ClosePanel();
             _notify.Visible = false;
             _notify.Dispose();

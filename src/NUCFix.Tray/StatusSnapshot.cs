@@ -13,6 +13,14 @@ namespace NUCFix.Tray
         public TrayRow Passive;
         public TrayRow Charge;
 
+        // Keyboard idle monitor inputs; -1 means the timer was not read.
+        public bool KeyboardKnown;
+        public bool KeyboardOn;
+        public bool PowerKnown;
+        public bool PluggedIn;
+        public int IdleAc = -1;
+        public int IdleDc = -1;
+
         public static TrayDeviceState Unknown
         {
             get
@@ -25,6 +33,19 @@ namespace NUCFix.Tray
                 return state;
             }
         }
+    }
+
+    // Keyboard config pushed by Core's status-pipe watch (switch + idle timers only).
+    internal sealed class TrayKeyboardConfig
+    {
+        public bool KeyboardKnown;
+        public bool KeyboardOn;
+        public bool TimersKnown;
+        public int IdleAc = -1;
+        public int IdleDc = -1;
+        // Incremented by Core after every switch/color/effect/brightness write that reaches the
+        // vendor. -1 means the frame predates the field or the value is unusable.
+        public int LightSeq = -1;
     }
 
     internal static class StatusSnapshot
@@ -40,6 +61,33 @@ namespace NUCFix.Tray
             catch
             {
                 return TrayDeviceState.Unknown;
+            }
+        }
+
+        // The watch's config frame: switch + idle timers only, no full snapshot. Missing or
+        // mistyped fields stay unknown so the idle monitor never arms on a partial frame.
+        public static TrayKeyboardConfig ParseConfig(string json)
+        {
+            try
+            {
+                Dictionary<string, object> frame =
+                    new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                if (frame == null) return null;
+                TrayKeyboardConfig config = new TrayKeyboardConfig();
+                config.KeyboardKnown = Bool(frame, "keyboardLedsEnabledKnown") == true;
+                config.KeyboardOn = Bool(frame, "keyboardLedsEnabled") == true;
+                config.TimersKnown = Bool(frame, "keyboardIdleTimerKnown") == true;
+                if (config.TimersKnown)
+                {
+                    config.IdleAc = Int(frame, "keyboardIdleTimerAc", -1);
+                    config.IdleDc = Int(frame, "keyboardIdleTimerDc", -1);
+                }
+                config.LightSeq = Int(frame, "keyboardLightSeq", -1);
+                return config;
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -85,6 +133,16 @@ namespace NUCFix.Tray
             state.Fan = TrayStatusText.Fan(benchmark, benchmarkKnown, powerKnown, fanMode);
             state.Passive = TrayStatusText.Passive(passiveKnown, passive);
             state.Charge = TrayStatusText.Charge(batteryMode, charge);
+
+            state.PowerKnown = powerKnown;
+            state.PluggedIn = pluggedIn;
+            state.KeyboardKnown = Bool(snapshot, "keyboardLedsEnabledKnown") == true;
+            state.KeyboardOn = Bool(snapshot, "keyboardLedsEnabled") == true;
+            if (Bool(snapshot, "keyboardIdleTimerKnown") == true)
+            {
+                state.IdleAc = Int(snapshot, "keyboardIdleTimerAc", -1);
+                state.IdleDc = Int(snapshot, "keyboardIdleTimerDc", -1);
+            }
             return state;
         }
 

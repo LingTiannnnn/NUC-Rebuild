@@ -23,6 +23,7 @@ namespace NUCFix.Tray
             CheckPalette(lines, ref failures);
             CheckTextMapping(lines, ref failures);
             CheckSnapshot(lines, ref failures);
+            CheckIdle(lines, ref failures);
             CheckPathResolution(lines, ref failures);
 
             bool light = TrayTheme.SystemUsesLight();
@@ -213,6 +214,129 @@ namespace NUCFix.Tray
             state = StatusSnapshot.Parse("{broken");
             ok = !state.Answered && state.Profile.Text == "—";
             Record(lines, ref failures, ok, "snapshot: broken json yields no device rows");
+
+            const string keyboard =
+                "{\"ok\":true,\"snapshot\":{\"connected\":true,\"everConnected\":true,"
+                + "\"powerKnown\":true,\"powerPluggedIn\":true,"
+                + "\"keyboardLedsEnabled\":false,\"keyboardLedsEnabledKnown\":true,"
+                + "\"keyboardIdleTimerKnown\":true,\"keyboardIdleTimerAc\":5,\"keyboardIdleTimerDc\":30}}";
+            state = StatusSnapshot.Parse(keyboard);
+            ok = state.Answered && state.PowerKnown && state.PluggedIn
+                && state.KeyboardKnown && !state.KeyboardOn
+                && state.IdleAc == 5 && state.IdleDc == 30;
+            Record(lines, ref failures, ok, "snapshot: keyboard idle inputs are parsed");
+
+            const string config =
+                "{\"ok\":true,\"event\":\"config\",\"keyboardLedsEnabled\":true,"
+                + "\"keyboardLedsEnabledKnown\":true,\"keyboardIdleTimerKnown\":true,"
+                + "\"keyboardIdleTimerAc\":0,\"keyboardIdleTimerDc\":30,\"keyboardLightSeq\":7}";
+            TrayKeyboardConfig keyboardConfig = StatusSnapshot.ParseConfig(config);
+            ok = keyboardConfig != null && keyboardConfig.KeyboardKnown && keyboardConfig.KeyboardOn
+                && keyboardConfig.TimersKnown && keyboardConfig.IdleAc == 0 && keyboardConfig.IdleDc == 30
+                && keyboardConfig.LightSeq == 7;
+            Record(lines, ref failures, ok, "config: the watch push carries the switch, both timers and the light counter");
+
+            keyboardConfig = StatusSnapshot.ParseConfig(
+                "{\"ok\":true,\"event\":\"config\",\"keyboardLedsEnabled\":true,"
+                + "\"keyboardLedsEnabledKnown\":true,\"keyboardIdleTimerKnown\":false}");
+            ok = keyboardConfig != null && keyboardConfig.KeyboardKnown && keyboardConfig.KeyboardOn
+                && !keyboardConfig.TimersKnown && keyboardConfig.IdleAc == -1 && keyboardConfig.IdleDc == -1
+                && keyboardConfig.LightSeq == -1;
+            Record(lines, ref failures, ok, "config: unknown timers stay unread instead of a guess");
+
+            ok = StatusSnapshot.ParseConfig("{broken") == null
+                && StatusSnapshot.ParseConfig("") == null;
+            Record(lines, ref failures, ok, "config: broken frames are rejected");
+        }
+
+        private static void CheckIdle(List<string> lines, ref int failures)
+        {
+            long freq = System.Diagnostics.Stopwatch.Frequency;
+            long now = freq * 100;
+
+            bool ok = IdleMonitor.ActiveThresholdSeconds(true, 5, 30) == 5
+                && IdleMonitor.ActiveThresholdSeconds(false, 5, 30) == 30;
+            Record(lines, ref failures, ok, "idle: the active side picks the AC or DC timer");
+
+            ok = IdleMonitor.ActiveThresholdSeconds(true, -1, 30) == -1
+                && IdleMonitor.ActiveThresholdSeconds(false, 5, -1) == -1;
+            Record(lines, ref failures, ok, "idle: an unread timer on either side stays unknown");
+
+            ok = IdleMonitor.ShouldArmTimer(true, true, 5)
+                && !IdleMonitor.ShouldArmTimer(false, true, 5)
+                && !IdleMonitor.ShouldArmTimer(true, false, 5)
+                && !IdleMonitor.ShouldArmTimer(true, true, 0);
+            Record(lines, ref failures, ok, "idle: only a known, on, positive timer arms");
+
+            ok = IdleMonitor.ShouldDim(true, true, 5, false)
+                && !IdleMonitor.ShouldDim(true, true, 5, true)
+                && !IdleMonitor.ShouldDim(true, false, 5, false)
+                && !IdleMonitor.ShouldDim(false, true, 5, false)
+                && !IdleMonitor.ShouldDim(true, true, 0, false);
+            Record(lines, ref failures, ok,
+                "idle: dim once at the threshold, never twice or when off/unknown/no-timeout");
+
+            ok = IdleMonitor.ShouldRestore(true) && !IdleMonitor.ShouldRestore(false);
+            Record(lines, ref failures, ok, "idle: only a cut the monitor owns is restored");
+
+            ok = IdleMonitor.DeadlineReached(now, now)
+                && IdleMonitor.DeadlineReached(now + 1, now)
+                && !IdleMonitor.DeadlineReached(now - 1, now)
+                && !IdleMonitor.DeadlineReached(now, long.MaxValue);
+            Record(lines, ref failures, ok,
+                "idle: the deadline fires at or after its timestamp, never when disarmed");
+
+            ok = IdleMonitor.RemainingMs(now - 4 * freq, now, 5) == 1000
+                && IdleMonitor.RemainingMs(now - 5 * freq, now, 5) == 0
+                && IdleMonitor.RemainingMs(now - 6 * freq, now, 5) == 0
+                && IdleMonitor.RemainingMs(now, now, 5) == 5000;
+            Record(lines, ref failures, ok,
+                "idle: remaining time counts down and clamps at zero when overdue");
+
+            string[] patterns = IdleMonitor.BuiltInKeyboardPatterns;
+            ok = IdleMonitor.IsBuiltInKeyboard(
+                    @"\\?\ACPI#MSFT0001#4&1513ce6c&0#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}", patterns)
+                && !IdleMonitor.IsBuiltInKeyboard(
+                    @"\\?\HID#VID_EB33&PID_0001&MI_02&Col04#8&c8f6314&0&0003#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}", patterns)
+                && !IdleMonitor.IsBuiltInKeyboard(
+                    @"\\?\HID#VID_249A&PID_5C2F&MI_00#8&ea88a07&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}", patterns);
+            Record(lines, ref failures, ok,
+                "idle: the built-in keyboard matches, the external keyboard and mouse do not");
+
+            ok = !IdleMonitor.IsBuiltInKeyboard(null, patterns)
+                && !IdleMonitor.IsBuiltInKeyboard("", patterns)
+                && !IdleMonitor.IsBuiltInKeyboard("MSFT0001", new string[0])
+                && !IdleMonitor.IsBuiltInKeyboard("MSFT0001", null);
+            Record(lines, ref failures, ok, "idle: empty names or patterns never match");
+
+            ok = IdleMonitor.IsBuiltInKeyboard("msft0001", patterns);
+            Record(lines, ref failures, ok, "idle: the device match is case-insensitive");
+
+            ok = IdleMonitor.PowerSideChanged(true, true, false, true)
+                && IdleMonitor.PowerSideChanged(true, true, true, false)
+                && !IdleMonitor.PowerSideChanged(true, true, true, true)
+                && !IdleMonitor.PowerSideChanged(true, true, false, false)
+                && !IdleMonitor.PowerSideChanged(false, true, false, true)
+                && !IdleMonitor.PowerSideChanged(true, false, false, true);
+            Record(lines, ref failures, ok,
+                "idle: an AC/DC switch is detected only between two known states");
+
+            ok = IdleMonitor.ShouldRestoreOnConfig(true, true, 0, 5000)
+                && IdleMonitor.ShouldRestoreOnConfig(true, true, 0, 0)
+                && IdleMonitor.ShouldRestoreOnConfig(true, true, 30, 5000)
+                && !IdleMonitor.ShouldRestoreOnConfig(true, true, 30, 0)
+                && !IdleMonitor.ShouldRestoreOnConfig(false, true, 0, 5000)
+                && !IdleMonitor.ShouldRestoreOnConfig(true, false, 0, 5000);
+            Record(lines, ref failures, ok,
+                "idle: a config push releases an owned cut when the timer is gone or now exceeds the idle");
+
+            ok = !IdleMonitor.LightApplied(-1, 4)
+                && !IdleMonitor.LightApplied(0, -1)
+                && !IdleMonitor.LightApplied(4, 4)
+                && IdleMonitor.LightApplied(4, 5)
+                && IdleMonitor.LightApplied(5, 4);
+            Record(lines, ref failures, ok,
+                "idle: only a changed, previously known light counter invalidates an owned cut");
         }
 
         private static void CheckPathResolution(List<string> lines, ref int failures)
