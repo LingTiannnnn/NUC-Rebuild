@@ -85,32 +85,41 @@ namespace NUCFix.Tray
             try { processes = Process.GetProcessesByName(processName); }
             catch { return false; }
 
+            int current;
+            using (Process self = Process.GetCurrentProcess()) current = self.SessionId;
+
             bool nameOnly = false;
-            foreach (Process process in processes)
+            try
             {
-                try
+                foreach (Process process in processes)
                 {
-                    if (process.SessionId != Process.GetCurrentProcess().SessionId) continue;
                     try
                     {
-                        string path = process.MainModule.FileName;
-                        if (string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase))
-                            return true;
+                        if (process.SessionId != current) continue;
+                        try
+                        {
+                            string path = process.MainModule.FileName;
+                            if (string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
+                        catch
+                        {
+                            // Another account's process hides its image path; fall back to the name
+                            // in this session rather than reporting a false red line.
+                            nameOnly = true;
+                        }
                     }
                     catch
                     {
-                        // Another account's process hides its image path; fall back to the name
-                        // in this session rather than reporting a false red line.
                         nameOnly = true;
                     }
                 }
-                catch
+            }
+            finally
+            {
+                foreach (Process process in processes)
                 {
-                    nameOnly = true;
-                }
-                finally
-                {
-                    process.Dispose();
+                    if (process != null) process.Dispose();
                 }
             }
             return nameOnly;

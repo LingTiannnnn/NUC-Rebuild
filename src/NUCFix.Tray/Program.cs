@@ -31,9 +31,6 @@ namespace NUCFix.Tray
 
                 try
                 {
-                    // A resident icon must survive an unexpected fault instead of vanishing.
-                    AppDomain.CurrentDomain.UnhandledException += delegate { };
-
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
 
