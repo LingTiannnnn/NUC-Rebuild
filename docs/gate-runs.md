@@ -6,7 +6,7 @@
 
 | 阶段 | 门 | 提交 | 结论 | PASS | FAIL | 失败项 | 命令 |
 |---|---|---|---|---|---|---|---|
-| P14 | p2 | 354e544 | RESULT: PASS | 51 | 0 | - | tools/gate/launch.ps1 -Phase P14 -Gate p2 |
-| P16 | p3 | 9d0993e | RESULT: PASS | 206 | 0 | - | tools/gate/launch.ps1 -Phase P16 -Gate p3 |
-| P14 | p4 | 354e544 | RESULT: PASS | 127 | 0 | - | tools/gate/launch.ps1 -Phase P14 -Gate p4 |
+| P17 | p2 | 511e507 | RESULT: PASS | 51 | 0 | - | tools/gate/launch.ps1 -Phase P17 -Gate p2 |
+| P17 | p3 | 511e507 | RESULT: PASS | 206 | 0 | - | tools/gate/launch.ps1 -Phase P17 -Gate p3 |
+| P17 | p4 | 511e507 | RESULT: PASS | 129 | 0 | - | tools/gate/launch.ps1 -Phase P17 -Gate p4 |
 | P11 | e2e | 68dd4db | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P11 -Gate e2e |

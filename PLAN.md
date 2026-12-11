@@ -5,8 +5,10 @@
 ```
 NUCFix.Ui   ──管道────┐
 NUCFix.Osd  ──管道────┤
-NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ──WCF── 修补后的 UniwillService ── 驱动/ACPI
+NUCFix.Tray ─托盘管道──┴─ NUCFix.Core (Windows Service) ──WCF── 修补后的 UniwillService ── 驱动/ACPI
 ```
+
+状态侧有两条管道：诊断管道 `NUCFix.Status.v1`（只读 `ping`/`status`，工具与验收用）和托盘管道 `NUCFix.Status.Watch.v1`（托盘常驻 `watch`、`status`、`idle`）。
 
 范围外：重写 `UniwillService`、替换 Intel NUC Performance Driver / Watchdog Timer Driver、修改 WindowsApps 包内文件、原地写驱动存储。
 
@@ -50,7 +52,7 @@ build.cmd               csc 分段构建入口，产物落 src/<项目>/bin 与 
 
 ## 当前状态
 
-- 门：p2/p3/p4/e2e 最近一轮均 PASS（p3 为 P15 206 项），明细与项数以 `docs/gate-runs.md` 为准。UI 的 Tab/Alt 焦点键行为尚未经门。
+- 门：p2/p3/p4/e2e 最近一轮均 PASS（P17：p2 51、p3 206、p4 129 项），明细与项数以 `docs/gate-runs.md` 为准。UI 的 Tab/Alt 焦点键行为尚未经门。
 - 已接管：CPU/GPU 功耗墙、风扇曲线、键盘与光条灯光、托盘、显示设置与快捷开关；能力目录 23 项、20 项已接管。未接管项与收口方向见 `docs/review-deferred.md`。
 - 固化口径：Core 37 写项与 44 个回放键；四类补丁 29/8/19/3，各自幂等；安装器九阶段事务回滚与三层备份；`restore` 正常/`--degraded`/`--prune` 三条路径可用。细节见 `docs/core.md` 与 `docs/installer.md`。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
@@ -83,8 +85,10 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 | P11 | 光条补齐：每侧彩虹、整体开关、分侧恢复默认、记忆 | `tools/p3`、`tools/p2`、`tools/e2e` |
 | P12 | 深色模式、页头与日志面板、重连与快捷开关 | `tools/p3` |
 | P13 | 托盘宿主：用户会话、Job、图标、载荷与卸载清理 | `tools/p4`、`tools/p2` |
-| P14 | 托盘交互：状态管道、唤起 UI、状态面板、自检 | `tools/p2`、`tools/p4`，视觉项人工确认 |
+| P14 | 托盘交互：诊断状态管道、唤起 UI、状态面板、自检 | `tools/p2`、`tools/p4`，视觉项人工确认 |
 | P15 | 复核修复：托盘防抖回绕、光条熄灭判据、彩虹零色整灯关闭边界 | `tools/p3`、托盘自检 |
+| P16 | 事件驱动空闲监控、托盘常驻 watch 会话、OSD 电源真切换判据 | `tools/p3` |
+| P17 | 复核修复：空闲熄灭所有权对账、OSD 启动电源基线、状态客户端可靠性、状态管道拆分为诊断/托盘两条 | `tools/p2`、`tools/p3`、`tools/p4` |
 | e2e | 补丁 → 订阅压测 → 还原 | `tools/e2e` |
 
 门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`，并保持每道门最新一轮。
