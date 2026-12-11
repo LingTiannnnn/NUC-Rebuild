@@ -576,6 +576,16 @@ function Test-Tray([string]$executable, [string]$statusPipe) {
             Where-Object { $_.SessionId -ne 0 }).Count
         if ($count -eq 1) { Pass 'exactly one tray host per session' }
         else { Fail ('tray host count: ' + $count); $ok = $false }
+
+        # The tray now owns a dedicated watch pipe, so the diagnostic pipe must stay readable for
+        # tools while the tray is resident.
+        $resident = (@(& $coreCli status $statusPipe) -join "`n")
+        if ($resident -match '"ok":true' -and $resident -match '"profile"') {
+            Pass 'diagnostic status pipe stays readable while the tray is resident'
+        } else {
+            Fail ('diagnostic status pipe blocked by the resident tray: ' + $resident)
+            $ok = $false
+        }
     }
     return $ok
 }

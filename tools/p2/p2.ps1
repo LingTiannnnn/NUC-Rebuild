@@ -108,7 +108,7 @@ try {
     Pass ("patched binary installed, service pid=" + (Get-Process -Name 'UniwillService').Id)
 
     Step 'start console core'
-    $consoleCore = Start-Process -FilePath $core -ArgumentList ('--console --status-pipe ' + $statusPipe) -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
+    $consoleCore = Start-Process -FilePath $core -ArgumentList ('--console --status-pipe ' + $statusPipe + ' --tray-pipe ' + $statusPipe + '.watch') -RedirectStandardOutput $coreLog -WindowStyle Hidden -PassThru
     $snap = Wait-Connected $null 30
     if ($snap -eq $null) { throw 'core did not connect to UniwillService' }
     Pass ("core connected pid=" + $snap.servicePid + " profile=" + $snap.profile + " metrics=" + (($snap.metrics.PSObject.Properties | Measure-Object).Count))
@@ -270,7 +270,7 @@ try {
     Start-Sleep -Seconds 1
     $statusTakenOut = Join-Path $staging 'p2-status-taken.out'
     if (Test-Path $statusTakenOut) { Remove-Item $statusTakenOut -Force }
-    $statusTakenCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $statusSquat + '.main --status-pipe ' + $statusSquat + ' --address ws://127.0.0.1:59999 --no-service-start --exit-after-ms 5000') -RedirectStandardOutput $statusTakenOut -WindowStyle Hidden -PassThru
+    $statusTakenCore = Start-Process -FilePath $core -ArgumentList ('--console --pipe ' + $statusSquat + '.main --status-pipe ' + $statusSquat + ' --tray-pipe ' + $statusSquat + '.watch --address ws://127.0.0.1:59999 --no-service-start --exit-after-ms 5000') -RedirectStandardOutput $statusTakenOut -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 2
     $statusMain = (& $cli status ($statusSquat + '.main')) -join "`n"
     if ($statusMain -match '"ok":true') { Pass 'core still starts when only the status pipe name is taken' }
