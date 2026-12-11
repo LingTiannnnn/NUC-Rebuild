@@ -588,7 +588,7 @@ namespace NUCFix.Ui
             _rowsPanel.Children.Clear();
             _rows.Clear();
 
-            BuildSectionHeader("键盘灯");
+            BuildSectionHeader("键盘背光", "键盘灯");
             _rows.Add(BuildEnabledRow());
             _rows.Add(BuildColorRow());
             _rows.Add(BuildBrightnessRow("keyboardBrightnessAc", "外接电源亮度", true));
@@ -596,20 +596,20 @@ namespace NUCFix.Ui
             _rows.Add(BuildIdleTimerRow("keyboardIdleTimerAc", "外接电源空闲熄灭", true, false));
             _rows.Add(BuildIdleTimerRow("keyboardIdleTimerDc", "电池空闲熄灭", false, false));
 
-            BuildSectionHeader("光条");
-            _rows.Add(BuildLightbarToggleRow("lightbarEnabledAc", "外接电源光条", _lightbarAcButtons,
+            BuildSectionHeader("灯条", "光条");
+            _rows.Add(BuildLightbarToggleRow("lightbarEnabledAc", "外接电源灯条", _lightbarAcButtons,
                 delegate(string value) { SelectLightbarEnabled(true, value); }));
             _rows.Add(BuildLightbarColorRow(true));
-            _rows.Add(BuildLightbarToggleRow("lightbarEnabledDc", "电池光条", _lightbarDcButtons,
+            _rows.Add(BuildLightbarToggleRow("lightbarEnabledDc", "电池灯条", _lightbarDcButtons,
                 delegate(string value) { SelectLightbarEnabled(false, value); }));
             _rows.Add(BuildLightbarColorRow(false));
-            _rows.Add(BuildLightbarToggleRow("lightbarBreathing", "呼吸效果", _lightbarBreathingButtons,
+            _rows.Add(BuildLightbarToggleRow("lightbarBreathing", "睡眠时应用呼吸效果", _lightbarBreathingButtons,
                 delegate(string value) { SelectLightbarBreathing(value); }));
-            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerAc", "光条外接电源空闲熄灭", true, true));
-            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerDc", "光条电池空闲熄灭", false, true));
+            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerAc", "灯条外接电源空闲熄灭", true, true));
+            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerDc", "灯条电池空闲熄灭", false, true));
         }
 
-        private void BuildSectionHeader(string text)
+        private void BuildSectionHeader(string text, string id)
         {
             TextBlock header = new TextBlock();
             header.Text = text;
@@ -617,7 +617,7 @@ namespace NUCFix.Ui
             header.FontWeight = FontWeights.Bold;
             header.Foreground = Theme.Muted;
             header.Margin = new Thickness(0, 10, 0, 8);
-            AutomationProperties.SetAutomationId(header, "Lighting.Section." + text);
+            AutomationProperties.SetAutomationId(header, "Lighting.Section." + id);
             _rowsPanel.Children.Add(header);
         }
 
@@ -765,7 +765,7 @@ namespace NUCFix.Ui
 
         private RowView BuildEnabledRow()
         {
-            RowView row = NewRow("keyboardLedsEnabled", "键盘灯");
+            RowView row = NewRow("keyboardLedsEnabled", "键盘背光");
             Grid rowGrid = NewRowGrid(row);
 
             WrapPanel options = new WrapPanel();
@@ -1262,7 +1262,7 @@ namespace NUCFix.Ui
                 }
                 else if (!row.Supported)
                 {
-                    row.Note.Text = "本机不支持键盘灯控制";
+                    row.Note.Text = "本机不支持键盘背光控制";
                 }
                 else if (!row.Known)
                 {
@@ -1282,7 +1282,7 @@ namespace NUCFix.Ui
                 }
                 else if (lightSetting && _enabledKnown && _liveEnabled == "false")
                 {
-                    row.Note.Text = "键盘灯已关闭";
+                    row.Note.Text = "键盘背光已关闭";
                 }
                 else if ((row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc")
                     && row.Live.Length > 0 && !IsPresetIdleTimer(row.Live))
@@ -1368,7 +1368,7 @@ namespace NUCFix.Ui
             }
             else if (!row.Supported)
             {
-                row.Note.Text = "本机不支持光条控制";
+                row.Note.Text = "本机不支持灯条控制";
             }
             else if (!row.Known)
             {

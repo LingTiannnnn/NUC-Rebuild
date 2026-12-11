@@ -302,14 +302,14 @@ namespace NUCFix.Ui
                 UiState.FanModeText(2) == "标准" && UiState.FanModeText(3) == "静音" &&
                 UiState.PowerModeText(1) == "性能" && UiState.PowerModeText(2) == "平衡",
                 "names: profile power and fan modes are localized");
-            Check(report, ref failures, UiState.ItemText("keyboardLedsEnabled") == "键盘灯" &&
+            Check(report, ref failures, UiState.ItemText("keyboardLedsEnabled") == "键盘背光" &&
                 UiState.ItemText("keyboardColor") == "单区颜色" &&
                 UiState.ItemText("keyboardBrightnessAc") == "外接电源亮度" &&
                 UiState.ItemText("keyboardBrightnessDc") == "电池亮度" &&
                 UiState.ItemValueText("keyboardLedsEnabled", "true") == "开" &&
                 UiState.ItemValueText("keyboardColor", "00FF00") == "#00FF00" &&
                 UiState.ItemValueText("keyboardBrightnessAc", "40") == "40%" &&
-                UiState.WriteErrorText("KeyboardLightingNotFoundException") == "设备未提供键盘灯状态",
+                UiState.WriteErrorText("KeyboardLightingNotFoundException") == "设备未提供键盘背光状态",
                 "names: keyboard lighting items are localized");
             Check(report, ref failures, UiState.ProfileText("Unknown") == "—",
                 "names: unknown stays blank");
@@ -2304,10 +2304,10 @@ namespace NUCFix.Ui
             page.Show(snapshot, true, true, true);
 
             Check(report, ref failures, page.RowCount == 13 &&
-                page.RowLabel(6) == "外接电源光条" && page.RowLabel(7) == "外接电源颜色" &&
-                page.RowLabel(8) == "电池光条" && page.RowLabel(9) == "电池颜色" &&
-                page.RowLabel(10) == "呼吸效果" && page.RowLabel(11) == "光条外接电源空闲熄灭" &&
-                page.RowLabel(12) == "光条电池空闲熄灭" &&
+                page.RowLabel(6) == "外接电源灯条" && page.RowLabel(7) == "外接电源颜色" &&
+                page.RowLabel(8) == "电池灯条" && page.RowLabel(9) == "电池颜色" &&
+                page.RowLabel(10) == "睡眠时应用呼吸效果" && page.RowLabel(11) == "灯条外接电源空闲熄灭" &&
+                page.RowLabel(12) == "灯条电池空闲熄灭" &&
                 page.RowState(6) == "ready" && page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
                 page.RowState(10) == "ready" && page.RowState(11) == "ready" && page.RowState(12) == "ready",
                 "lightbar: seven detail rows render after the keyboard rows");
@@ -2474,7 +2474,7 @@ namespace NUCFix.Ui
             page.Show(snapshot, true, true, true);
 
             Check(report, ref failures, page.RowCount == 13 &&
-                page.RowLabel(0) == "键盘灯" && page.RowLabel(1) == "单区颜色" &&
+                page.RowLabel(0) == "键盘背光" && page.RowLabel(1) == "单区颜色" &&
                 page.RowLabel(2) == "外接电源亮度" && page.RowLabel(3) == "电池亮度" &&
                 page.RowLabel(4) == "外接电源空闲熄灭" && page.RowLabel(5) == "电池空闲熄灭" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" &&
