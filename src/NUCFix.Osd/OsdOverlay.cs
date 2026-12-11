@@ -65,8 +65,10 @@ namespace NUCFix.Osd
             SourceInitialized += delegate
             {
                 ApplyNonActivatingStyles();
-                System.Windows.Interop.HwndSource source =
-                    System.Windows.PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+                // EnsureHandle raises this before the visual tree is attached to the source, so
+                // PresentationSource.FromVisual is still null here; look the source up by handle.
+                System.Windows.Interop.HwndSource source = System.Windows.Interop.HwndSource.FromHwnd(
+                    new System.Windows.Interop.WindowInteropHelper(this).Handle);
                 if (source != null) source.AddHook(WndProc);
             };
         }
@@ -75,14 +77,17 @@ namespace NUCFix.Osd
         {
             const int WmPowerBroadcast = 0x0218;
             const int PbtApmPowerStatusChange = 0x000A;
-            if (msg == WmPowerBroadcast && wParam.ToInt32() == PbtApmPowerStatusChange)
+            const int PbtApmResumeAutomatic = 0x0012;
+            int code = wParam.ToInt32();
+            // A resume does not always come with a status change, so both are read the same way:
+            // an AC side that moved during sleep toasts, an unchanged one does not.
+            if (msg == WmPowerBroadcast
+                && (code == PbtApmPowerStatusChange || code == PbtApmResumeAutomatic))
             {
                 byte acLine;
                 if (OsdPower.TryRead(out acLine))
                 {
-                    byte next;
-                    string text = OsdPower.Decide(_lastAcLine, acLine, out next);
-                    _lastAcLine = next;
+                    string text = EvaluatePower(acLine);
                     if (text != null)
                     {
                         Action<string> handler = PowerToast;
@@ -91,6 +96,27 @@ namespace NUCFix.Osd
                 }
             }
             return IntPtr.Zero;
+        }
+
+        // The first known reading only arms the baseline; later calls return a toast for a real
+        // AC transition and null for a repeat, an unknown read, or no change.
+        internal string EvaluatePower(byte acLine)
+        {
+            byte next;
+            string text = OsdPower.Decide(_lastAcLine, acLine, out next);
+            _lastAcLine = next;
+            return text;
+        }
+
+        // Without an early baseline the first broadcast after login would be swallowed arming
+        // the state, losing a real transition (the common case right after a login).
+        public void ArmPowerBaseline()
+        {
+            byte acLine;
+            if (!OsdPower.TryRead(out acLine)) return;
+            byte next;
+            OsdPower.Decide(_lastAcLine, acLine, out next);
+            _lastAcLine = next;
         }
 
         // Read the runs that are actually on screen: TextBlock.Text is a dependency property

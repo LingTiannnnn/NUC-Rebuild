@@ -61,6 +61,7 @@ namespace NUCFix.Osd
             }
 
             OsdOverlay overlay = new OsdOverlay();
+            ArmOverlay(overlay);
             OsdClient client = new OsdClient(pipe);
             HotkeyHost hotkeys = new HotkeyHost();
             // Turning toasts off must silence the renderer, including the hotkey feedback below.
@@ -119,7 +120,11 @@ namespace NUCFix.Osd
 
             overlay.PowerToast += delegate(string text)
             {
-                app.Dispatcher.BeginInvoke((Action)delegate { PresentIfAllowed(overlay, text); });
+                app.Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (!renderEnabled) return;
+                    PresentIfAllowed(overlay, text);
+                });
             };
 
             client.Exhausted += delegate
@@ -138,6 +143,16 @@ namespace NUCFix.Osd
             client.Stop();
             overlay.HidePanel();
             app.Shutdown();
+        }
+
+        // The toast window is only created on the first Present, so a session that never toasts
+        // would have no HWND and miss every WM_POWERBROADCAST. EnsureHandle creates the same
+        // window hidden and raises SourceInitialized, which installs the extended styles and the
+        // WndProc hook; the first Show then reuses that handle.
+        internal static void ArmOverlay(OsdOverlay overlay)
+        {
+            new System.Windows.Interop.WindowInteropHelper(overlay).EnsureHandle();
+            overlay.ArmPowerBaseline();
         }
 
         private static void PresentIfAllowed(OsdOverlay overlay, string text)

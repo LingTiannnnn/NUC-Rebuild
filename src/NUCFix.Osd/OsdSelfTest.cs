@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -29,6 +30,7 @@ namespace NUCFix.Osd
             TextSegments();
             FullscreenGeometry();
             OverlayBehaviour();
+            PowerBaseline();
             PipeRead();
 
             Console.WriteLine(_failures == 0 ? "osd selftest: PASS" : "osd selftest: FAIL (" + _failures + ")");
@@ -414,6 +416,92 @@ namespace NUCFix.Osd
             Check(error == null, "osd overlay: window checks run without a window handle"
                 + (error == null ? "" : " (" + error.GetType().Name + ")"));
         }
+
+        // The overlay must own its window before a power broadcast can reach it. This drives the
+        // same startup arming the renderer uses, then proves the first real AC transition after
+        // that baseline toasts once and the same side again does not.
+        private static void PowerBaseline()
+        {
+            bool handleCreated = false;
+            bool panelHidden = true;
+            bool windowHidden = false;
+            bool transition = true;
+            bool hookToasts = true;
+            bool stylesKept = false;
+            Exception error = null;
+
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    OsdOverlay overlay = new OsdOverlay();
+                    Program.ArmOverlay(overlay);
+
+                    IntPtr handle = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+                    handleCreated = handle != IntPtr.Zero;
+                    panelHidden = !overlay.PanelVisible;
+                    windowHidden = handleCreated && !IsWindowVisible(handle);
+
+                    byte acLine;
+                    // A machine that reports no AC line (255) cannot express a transition, so the
+                    // transition check only runs on a settled plug/battery reading.
+                    if (OsdPower.TryRead(out acLine) && (acLine == 0 || acLine == 1))
+                    {
+                        byte opposite = (byte)(acLine == 1 ? 0 : 1);
+                        string first = overlay.EvaluatePower(opposite);
+                        string second = overlay.EvaluatePower(opposite);
+                        transition = first == OsdPower.Describe(opposite) && second == null;
+                    }
+
+                    // Prove the broadcast hook is really installed: park the baseline on the
+                    // opposite side, deliver a real power-status broadcast to the HWND, and
+                    // require the toast to come back through PowerToast (not by calling
+                    // EvaluatePower directly, which would pass even with no hook at all).
+                    if (handleCreated && OsdPower.TryRead(out acLine) && (acLine == 0 || acLine == 1))
+                    {
+                        overlay.EvaluatePower((byte)(acLine == 1 ? 0 : 1));
+                        string broadcast = null;
+                        overlay.PowerToast += delegate(string text) { broadcast = text; };
+                        SendMessage(handle, WmPowerBroadcast, (IntPtr)PbtApmPowerStatusChange, IntPtr.Zero);
+                        hookToasts = broadcast == OsdPower.Describe(acLine);
+                    }
+
+                    overlay.Present("电源已连接");
+                    IntPtr shown = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+                    stylesKept = shown != IntPtr.Zero
+                        && (GetWindowLong(shown, GwlExStyle) & OsdOverlay.NonActivatingExStyles)
+                            == OsdOverlay.NonActivatingExStyles;
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            });
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            Check(worker.Join(15000), "osd power: baseline checks complete");
+            Check(error == null, "osd power: baseline checks run without a window handle"
+                + (error == null ? "" : " (" + error.GetType().Name + ")"));
+            Check(handleCreated, "osd power: startup arming creates the hidden window");
+            Check(panelHidden, "osd power: startup arming leaves the panel hidden");
+            Check(windowHidden, "osd power: the armed window is not natively visible");
+            Check(transition, "osd power: the first real AC transition after startup toasts once");
+            Check(hookToasts, "osd power: a real power broadcast reaches the hook and toasts");
+            Check(stylesKept, "osd power: presenting keeps the non-activating extended styles");
+        }
+
+        private const int GwlExStyle = -20;
+        private const int WmPowerBroadcast = 0x0218;
+        private const int PbtApmPowerStatusChange = 0x000A;
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         private static void PipeRead()
         {
