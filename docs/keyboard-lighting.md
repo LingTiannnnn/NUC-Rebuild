@@ -10,6 +10,7 @@
 ## 产品现状
 
 - 接管范围：整灯开关、单色、AC/DC 亮度、AC/DC 空闲熄灭；写入与回放口径见 `docs/core.md` 与 `docs/ui.md`。
+- 空闲熄灭/唤醒由用户会话托盘驱动，全事件驱动、无轮询：活动只认内置键盘的 Raw Input（设备名子串 `MSFT0001`），鼠标/外接忽略；电源侧走 `SystemEvents.PowerModeChanged`；开关与阈值经状态管道 `watch` 推送；把空闲改为不超时或调大阈值会立即恢复亮度；UI 应用开关/颜色/效果/亮度后厂商重亮键盘，托盘据 watch 帧的灯光计数放弃熄灭所有权并重启计时，超时继续生效。检测模型与原厂偏离见 `docs/recon.md`。
 - 颜色写入固定为 `Effect=Monocolor`、`ColorLength=1`、`Color[0]=目标色`、清空 `KeyColor`、`Speed=0`、`Direction=None`；效果模式、速度、方向、逐键颜色不接管。
 - 键盘开关没有 WCF getter，回读 `HKLM\SOFTWARE\Uniwill\RGBKeyboard\Power`。
 - 档案里的 `Brightness_AC/DC` 为 0 时，厂商应用后键盘会熄灭；做视觉验证要把亮度显式写成非 0（例如 100），并在结束时还原。
@@ -79,6 +80,8 @@
 ## 复现
 
 探针源码在 `staging/KeyboardEffectProbe.cs`，编译脚本 `staging/build-keyboardeffectprobe.cmd`；`staging` 是未跟踪工作区，协议细节以上文为准，探针丢失时可按本文重建。
+
+内置键盘设备名用 `staging/RawInputProbe.cs`（编译脚本 `staging/build-rawinputprobe.cmd`，只引用 `System.dll`/`System.Windows.Forms.dll`，纯观察、不碰 HID/服务/开关）复现：运行 `staging\RawInputProbe.exe 90`，依次用内置键盘敲字、外接键盘敲字、移动鼠标、按内置 Fn/热键；日志 `staging/rawinput-probe.log` 按 `hDevice`/设备名区分各来源。`staging` 未跟踪，探针丢失时可按本文与 `docs/recon.md` 的设备名事实重建。
 
 常用命令（在仓库根目录执行）：
 

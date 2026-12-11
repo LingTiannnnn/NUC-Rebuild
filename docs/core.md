@@ -28,7 +28,7 @@
 | `DesiredStateStore` | 版本化状态文件的加载、校验与原子保存 |
 | `ReplayController` | 回放稳定窗口、顺序、重试与状态机 |
 | `PipeServer` | 主管道监听，单客户端准入 |
-| `StatusPipeServer` | 状态管道：只读 `ping`/`status`，单客户端回缓存快照 |
+| `StatusPipeServer` | 状态管道：`ping`/`status` 读缓存快照，`watch` 推键盘配置帧，另收托盘空闲监控的瞬态 `idle` 意图 |
 | `OsdPipeServer` | OSD 事件只推管道，单客户端准入 |
 | `CoreService` | SCM 宿主，服务名 `NUCFixCore` |
 | `TrayLauncher` | 托盘拉起：console 直接启动，服务经 WTS 进入活动用户会话；Job 绑定生命周期 |
@@ -40,7 +40,7 @@
 - 托盘命令行由 `TrayLauncher.BuildArguments` 单点生成，两条启动路径同源：`--status-pipe "<状态管道名>"`；状态管道未绑定时传空串，托盘据此跳过设备探测。
 - 托盘交互：
   - 左键单击 5 秒防抖；按进程名 `NUCFix.Ui` 在本会话找主窗口，找到即 `ShowWindow` + `SetForegroundWindow`（失败用 `AttachThreadInput` 兜底），没有才经 `explorer.exe` 拉起 UI——托盘在 Core 的 Job 内，直接 `Process.Start` 的子进程会随 Core 被杀。UI 本身无单实例锁，从开始菜单重复双击仍可能产生第二个实例（由 Core 主管道的 `busy` 拒绝）。
-  - 右键单击弹出无边框、TopMost、不进任务栏/Alt+Tab 的状态面板，`Deactivate`、Esc、点面板外部均关闭，点面板内部不关；面板开着再右键只关闭。每次弹出只探测一次：设备四行经状态管道 `status` 取缓存快照（不 refresh），后端四行本地探测 SCM、厂商 console 改名对、OSD 进程与 `Run\NUCFixOsd`。
+  - 右键单击弹出无边框、TopMost、不进任务栏/Alt+Tab 的状态面板，`Deactivate`、Esc、点面板外部均关闭，点面板内部不关；面板开着再右键只关闭。每次弹出只探测一次：设备四行经托盘的常驻状态连接发 `status` 取缓存快照（不 refresh；与 `watch`/`idle` 复用同一会话，按 `id` 关联应答），后端四行本地探测 SCM、厂商 console 改名对、OSD 进程与 `Run\NUCFixOsd`。
   - 面板随托盘启动时测得的任务栏深浅取浅/深两套配色：运行中=UI 绿、出错=UI 超时红 `#E74856`、已屏蔽/未启用/充电百分比=UI 次要字灰；性能/风扇四色深色用 OSD 原值（`#6AC7E5`/白/`#00B260`/`#E74856`），浅色用压暗同色系。已知态缺失一律显示 `—`。
 
 - 工作线程独占所有 WCF 调用；硬件写命令也走该线程，因此不存在并发写。
@@ -230,6 +230,7 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 - 颜色读改写：保留两侧亮度，`Effect=Monocolor`、`ColorLength=1`、`Color[0]` 目标色、清空 `KeyColor`、`Speed=0`、`Direction=None`。
 - 暖色：厂商 `R>230` 且 `B<20` 时把绿色乘 0.7 并写回；Core 不逆缩放，回读接受请求色或投影色，live 已满足时跳过 setter。
 - 开关/颜色/亮度写入不会打开键盘；空闲定时器用秒，`IdleTimerNotification` 同步；AC/DC 用 `ACLineStatus==1`，其余含未知为电池。
+- 厂商服务只保存空闲定时器，不写硬件；原版 `UniwillConsole.TimerCloseLed` 在到点后经 console 端点把 HID 0x09 亮度写 0、输入时写回当前侧 profile 亮度，不碰 `Power`/开关。该执行者被屏蔽后，由用户会话托盘用一个 message-only 窗口注册键盘 Raw Input（`RIDEV_INPUTSINK`，UsagePage/Usage=1/6）检测活动：只有内置键盘（设备名子串 `MSFT0001`，探针确认）算活动，鼠标与外接键盘忽略——这是对原厂 any-input 唤醒的刻意偏离。一次性 deadline 计时器到当前电源侧阈值发一次 `idle off=true`；内置按键即时恢复 owned cut（`off=false`）并重武装。托盘三路输入全为事件驱动、无轮询：活动来自 Raw Input；电源侧来自 `SystemEvents.PowerModeChanged`（框架托管的隐藏窗口；状态变化/恢复时重读 `GetSystemPowerStatus`，与 OSD 同源）；开关与空闲阈值来自状态管道 `watch` 推送，Core 在键盘开关/空闲定时器确认变化时推 config 帧，重连即重推当前值。手动关、开关/亮度/电源未知、定时 0 都不熄灭。配置推送把空闲改为不超时、或把阈值抬到剩余时间大于 0 时，托盘释放 owned cut 并发一次 `off=false`，不按键也立即重亮。UI 应用新的开关/颜色/效果/亮度时，厂商在写入中重应用档案、键盘重新亮起；watch 帧的 `keyboardLightSeq` 变化让托盘直接放弃 owned cut 并重启空闲时钟，超时随即继续生效。AC/DC 切换时厂商重新应用 profile 亮度，托盘在电源侧变化时释放 owned cut 并重启空闲时钟，新侧超时随即重新生效（无需先按键）。该写不进 `desired`/回放，也不改 `keyboardLedsEnabled`。
 
 ### 光条
 
@@ -239,7 +240,7 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 | `lightbarEffectAc` / `lightbarEffectDc` | `Monocolor`/`Rainbow` | 每侧效果；读改写只替换该侧 Effect，发整 profile |
 | `lightbarEnabled` | `true`/`false` | 整体开关；回读为「任一侧不是 `Monocolor`+`0|0|0` 即 true」；关只在任一侧未熄灭时写：捕获完整 profile 到记忆 → 两侧 `0|0|0`/`Monocolor`、呼吸 false；开只在两侧都已熄灭时恢复记忆，无记忆用默认（AC Rainbow `100|100|100`、DC Monocolor `0|0|0`、呼吸 false）；瞬时项，不进回放 |
 | `lightbarResetAc` / `lightbarResetDc` | `true` | 分侧恢复默认；AC 回 Rainbow `100|100|100`、呼吸 false、AC 定时 0；DC 回 Monocolor `0|0|0`、DC 定时 30、呼吸不动；瞬时项，不进回放 |
-| `lightbarBreathing` | `true`/`false` | 全局呼吸；写入不动两侧颜色与效果 |
+| `lightbarBreathing` | `true`/`false` | 睡眠时应用呼吸效果；写入不动两侧颜色与效果 |
 | `lightbarIdleTimerAc` / `lightbarIdleTimerDc` | `0`–`18000` 秒 | 上限是厂商 NSS 的 `IDLE_MAX_INT`＝5 小时；UI 提供与键盘相同的六档 |
 
 ```text
@@ -260,6 +261,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - Whisper 硬件覆盖解除不到：厂商性能键内部调用双参 `SetWhisperModeType(0,false)`，克隆契约只有单参；对齐需给厂商二进制加 IL。
 - `benchmarkToggle`：取狂暴反值；开启沿用 `benchmarkMode=true` 的前置检查。
 - 两项确认写都合成屏显帧；`SetBenchmark` 只在值变化时推，写路径再比 `osdSeq`，没推过强制补一帧。
+- 物理亮度键事件：`RGBKeyboardBrightness` 序号变化且注册表 `Power=0` 时，worker 直接写 `keyboardLedsEnabled=true` 并保存 `desired`；开关已知为开或未知时不写。事件受 `keyOsd` 门控，屏显关闭时不触发。
 
 ## 写执行
 
@@ -309,7 +311,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 顺序（前）：四档 `cpuPower` → 四档 `gpuPower` → 六档 `fanCurve` → 三档 `profileConfig` → `profile` → `passiveCooling` → `whisperMode` → `whisperFps` → `keyWinLock` → `keyFnLock` → `keyOsd` → `displayMode` → `displayModeManagement` → 五个 `displayModeConfig.<模式>`。
 - `cpuPower`、`gpuPower` 与 `fanCurve` 必须排在 `profileConfig` 之前：`profileConfig` 命中活动档位时会重套 profile，补丁后的服务在那次写入里读三个 blob，覆盖值要先就位。
 - 顺序（后）：`keyboardLedsEnabled` → `keyboardColor` → 键盘 AC/DC 亮度 → 键盘 AC/DC 空闲 → 光条 AC/DC 颜色 → 光条 AC/DC 效果 → 光条呼吸 → 光条 AC/DC 空闲。颜色先于效果，保证旧存档或关闭前的颜色记忆不在效果切换时丢失。
-- 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲不受开关门控；光条七项排在键盘之后，熄灭态以 `Monocolor` + `0|0|0` 回放，无关闭态跳过。
+- 跳过：`whisperFps` 在存档 Whisper 为 `Off`/缺失时跳过；键盘颜色与亮度只在 `keyboardLedsEnabled=true` 时回放，否则三项标 `skipped` 且不碰硬件；键盘空闲设置不受开关门控（到点熄灭只在开关已知为开时执行）；光条七项排在键盘之后，熄灭态以 `Monocolor` + `0|0|0` 回放，无关闭态跳过。
 - 每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。
 - 失败按 1 秒、3 秒退避最多 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续；已完成项重连后不重复。
 - 回放通过单写者队列执行，与 UI 写入串行。
@@ -337,7 +339,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - `displayModes` 每项 `{ index, type, brightnessAc, brightnessDc, contrast, colorTemp, red, green, blue }`；`displayMode` 是最近 `Current=true` 回调或 refresh 的类型名。
 - `keyboardColor` 是 profile `Color[0]` 的大写 `RRGGBB`（无颜色为空）；`keyboardEffect` 是效果名；`keyboardLedsEnabled` 是注册表 `Power`；`keyboardBrightnessAc/Dc` 是 profile 两侧亮度。
 - `lightbarColorAc/Dc` 是 `R|G|B` 档位串（0–100，未知为空串）；`lightbarEffectAc/Dc` 是 `Monocolor`/`Rainbow`，未知 `Unknown`。
-- `lightbarBreathing` 是全局呼吸；`lightbarProfileKnown` 表示整次 profile 读取是否成功（覆盖颜色、效果、呼吸）。
+- `lightbarBreathing` 是睡眠时应用呼吸效果；`lightbarProfileKnown` 表示整次 profile 读取是否成功（覆盖颜色、效果、呼吸）。
 - `lightbarIdleTimerAc/Dc` 是两侧秒数（未知 -1）；`lightbarIdleTimerKnown` 表示是否读到。
 - `lightbarLastColorAc/Dc` 与 `lightbarLastEffectAc/Dc` 是开关行记忆，更新与持久化规则见「光条」；整体开关的 master 记忆只供命令内部使用，不进快照。
 - `powerPluggedIn` 为 `ACLineStatus==1`；`powerKnown` 表示值不是 255；每次构建快照重读，不推进 `lastReadUtc`。
@@ -384,18 +386,22 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 状态管道
 
-`\\.\pipe\NUCFix.Status.v1`，行分隔 JSON（UTF-8），单客户端、单实例；只读，答案全部来自缓存快照，不排队刷新、不写硬件。
+`\\.\pipe\NUCFix.Status.v1`，行分隔 JSON（UTF-8），单客户端、单实例；读取答案全部来自缓存快照，不排队刷新；写意图只有托盘的瞬态 `idle`；另有 `watch` 订阅，由 Core 推键盘配置帧。
 
 | op | 响应 |
 |---|---|
 | `ping` | `{"ok":true,"pong":true,"id":<回显>}` |
 | `status` | `{"ok":true,"snapshot":{...},"id":...}`，同主管道 `status` 的快照 |
-| 其它（含 `refresh`/`set`/`watch`） | `{"ok":false,"error":"unsupported op: <op>"}` |
+| `watch` | 先回 `{"ok":true,"event":"start"}`，随即推一帧当前配置，之后只在键盘开关/空闲定时器/灯光计数变化时推 `{"event":"config","keyboardLedsEnabled":…,"keyboardLedsEnabledKnown":…,"keyboardIdleTimerAc":…,"keyboardIdleTimerDc":…,"keyboardIdleTimerKnown":…,"keyboardLightSeq":…}`；连接断开即结束订阅 |
+| `idle` | `{"op":"idle","off":true\|false}` → `{"ok":true}`（请求带 `id` 时原样回显）；转成瞬态 HID 亮度写，不写 `desired` |
+| 其它（含 `refresh`/`set`） | `{"ok":false,"error":"unsupported op: <op>"}` |
 
-- 为什么需要：主管道单客户端且被 UI 的 `watch(seconds=0)` 长期占用；狂暴是瞬时 bool、风扇模式只存在于 `profiles` 缓存，托盘不能直读注册表或厂商服务。
+- 为什么需要：主管道单客户端且被 UI 的 `watch(seconds=0)` 长期占用；狂暴是瞬时 bool、风扇模式只存在于 `profiles` 缓存，托盘不能直读注册表或厂商服务；键盘空闲检测在用户会话托盘（session 0 读不到输入），HID 亮度写由 Core 执行。托盘用一个常驻连接同时完成 `watch` 订阅、面板 `status` 查询与 `idle` 意图，请求与应答按 `id` 关联。
+- `watch`：每会话一个订阅，重复请求只再回一帧 `start`；推送由 `StateCache.KeyboardChanged`（键盘开关、配置档、亮度、空闲定时器确认写入；以及每次真正到达厂商的开关/颜色/效果/亮度写）唤醒，另以 1 秒兜底只检查不写；帧按六个字段去重。`keyboardLightSeq` 每发生一次到达厂商的键盘灯光写自增（空闲定时器写与回读不自增），托盘据此在厂商重亮键盘后放弃自己持有的熄灭。订阅会话豁免握手/空闲死线（长连接），连接断开或写等待超 1.5 秒即结束会话。
+- `idle` 只接受布尔 `off`；解析在 `Respond` 之前完成，不改变快照语义。Core 收到后由 worker 按当前电源侧取 profile 亮度，发 HID 0x09（`off` 时亮度 0，恢复时当前亮度），不进入 `desired`、不参与回放，也不改 `keyboardLedsEnabled`。
 - 非法 JSON 回 `malformed request`，空行不回帧，快照委托异常回 `snapshot unavailable`，异常不逃出连接线程。
-- 预算：连上 5 秒不发请求释放名额；发过请求后空闲 10 秒释放；写等待 1.5 秒；accept 失败退避 500 ms；缓冲 64 KB（快照含 catalog 与曲线表）。`Stop()` 主动 Dispose 活动连接，等待上限 1 秒。
-- ACL 与主管道一致（创建者与 `LocalSystem` 全权、`BuiltinUsers` 读写）；不新增暴露面。
+- 预算：连上 5 秒不发请求释放名额；发过请求后空闲 10 秒释放（`watch` 订阅会话两者都不适用）；写等待 1.5 秒；accept 失败退避 500 ms；缓冲 64 KB（快照含 catalog 与曲线表）。`Stop()` 主动 Dispose 活动连接，等待上限 1 秒。
+- ACL 与主管道一致（创建者与 `LocalSystem` 全权、`BuiltinUsers` 读写）；`idle` 只发 HID 亮度 0/当前亮度，不改 `desired`、`Power` 或键盘开关。
 - 启动日志：`core started pipe=… osdPipe=… statusPipe=… address=…`；绑定失败写 `status pipe unavailable (<name>): …`，不影响主管道、退出码与托盘拉起。
 
 ## 契约层
@@ -412,7 +418,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 |---|---|
 | `build.cmd` | 全仓唯一构建入口：生成 Contracts、Patcher、Core、Tray、Ui、Osd、Installer 与 CoreCli、Inspector、ReproClient；Core 输出目录另含 `NUCFix.Tray.exe` 与 `NUCFix.Contracts.dll` 副本 |
 | `NUCFix.Core.exe --selftest` | 队列合并、停机清理、快照形状、写目录、回读确认、状态存储与回放状态机；状态管道帧、单客户端、名字守卫与托盘命令行 |
-| `NUCFix.Tray.exe --selftest` | 图标尺寸、5 秒防抖、浅/深调色板、设备/后端文案与未知兜底、快照解析、UI 路径解析 |
+| `NUCFix.Tray.exe --selftest` | 图标尺寸、5 秒防抖、浅/深调色板、设备/后端文案与未知兜底、快照解析、键盘配置帧解析与「不超时/阈值增大重亮」判据、UI 路径解析 |
 | `NUCFix.Core.exe --console` | 控制台模式 |
 | `CoreCli.exe status` / `watch` / `watchcancel` / `stall` / `busy` | 读快照、订阅、同连接取消、卡死写不占名额、第二客户端被拒 |
 | `CoreCli.exe set <item> <value> NUCFix.Core.v1` | 写入并回读确认，退出 0 表示 confirmed |
