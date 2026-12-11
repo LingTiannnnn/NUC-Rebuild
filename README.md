@@ -1,20 +1,21 @@
 <p align="left"><img src="LOGO/exports/nuc-console-flat-256.png" width="120" height="120" alt="NUC控制台LOGO"></p>
 
-# NUC Rebuild
+# NUC Rebuild Project
 
 Intel NUC X15 Laptop Kit 性能控制台（仅适用于搭载11代Intel处理器的产品）
 
 修补已停止维护的 Uniwill Service 并替代 NucSoftwareStudio
 
-**安装前请确保您的<u> 官方控制台与驱动 </u>处于“正常使用”状态**
-**本套件基于官方驱动进行扩展，如果您正在使用机械革命的控制台，请<u> 卸载并回到官方驱动包 </u>**
+安装前请确保您的**官方控制台与驱动**处于“正常使用”状态
+
+本套件基于官方驱动进行扩展，如果您正在使用机械革命的控制台，请**卸载并回到官方驱动包**
 
 ##### 架构预览：
 
 ```
-NUCFix.Ui   ──管道────┐
-NUCFix.Osd  ──管道────┤
-NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ── WCF ── 修补后的 UniwillService ── 驱动/ACPI
+NUCFix.Ui   ──管道───┐
+NUCFix.Osd  ──管道───┤
+NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF ── 修补后的 UniwillService ── 驱动/ACPI
 ```
 
 旨在接管并扩展原厂能力，提供近似于 NucSoftwareStudio 的基础体验，并提供下列功能：
@@ -40,16 +41,21 @@ NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ── WCF
   
 
 **当前仅在设备 LAPKC71F (i7-11800H RTX3070Laptop) 上进行了有限测试**
+
 *测试系统 Windows 10 IoT Enterprise LTSC 2021（22H2，19045.6456），Uniwill Service 版本 1.0.3.11*
+
 *推荐先安装 PowerShell7 并将其设为您设备的默认终端*
 
 
 
 **安装 / 卸载**
 
-> 安装：运行 `.\NUCFix.Installer.exe install`，非管理员时会自动弹出 UAC 请求提权
-> （**原厂 NucSoftwareStudio 还在运行时，为避免冲突会拒绝安装，<u> 请先手动退出它 </u>**）
-> 卸载：运行 `.\NUCFix.Installer.exe uninstall`
+> 安装：运行Release中打包的`install.bat` 或 `.\NUCFix.Installer.exe install`，非管理员时会自动弹出 UAC 请求提权
+
+> （**原厂 NucSoftwareStudio 还在运行时，为避免冲突会拒绝安装，请先手动退出它**）
+
+> 卸载：运行Release中打包的`uninstall.bat` 或 `.\NUCFix.Installer.exe uninstall`
+
 > （使用安装时创建的快照逐项还原。如果装到一半断了，紧急抢修可以使用 `rollback` 参数运行）
 
 **紧急抢修**
@@ -63,11 +69,11 @@ NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ── WCF
 
 ##### 软件界面与功能展示：
 
-<p align="left"><img src="LOGO/exports/MainPage.jpg" title="主界面UI" alt="MainPage" width="600">
+<p align="left"><img src="LOGO/exports/MainPage.jpg" title="主界面UI" alt="MainPage" width="750">
 
-<p align="left"><img src="LOGO/exports/ExtraFunctions%20I.jpg" title="扩展附加功能 I" alt="ExtraFunctions I" width="600">
+<p align="left"><img src="LOGO/exports/ExtraFunctions%20I.jpg" title="扩展附加功能 I" alt="ExtraFunctions I" width="750">
 
-<p align="left"><img src="LOGO/exports/ExtraFunctions%20II.jpg" title="扩展附加功能 II" alt="ExtraFunctions II" width="600">
+<p align="left"><img src="LOGO/exports/ExtraFunctions%20II.jpg" title="扩展附加功能 II" alt="ExtraFunctions II" width="750">
 
 ##### 修改项说明：
 
@@ -84,17 +90,11 @@ NUCFix.Tray ─状态管道──┴─ NUCFix.Core (Windows Service) ── WCF
 
 - 本仓库含有对厂商驱动程序的二次分发，**未经任何修改**，仅作为设备基线对照。
 
-- 本项目存在【**直接操作系统驱动**】的高风险行为，使用前请确保您有硬件故障排查与系统恢复的基础能力。
+- 本项目存在**直接操作系统驱动**的高风险行为，使用前请确保您有硬件故障排查与系统恢复的基础能力。
 
-- 本项目可能含有未被发现的**严重缺陷**，不对可能存在的设备损坏情况负责。
+- 本项目可能含有**未被发现的严重缺陷**，不对可能存在的设备损坏情况负责。
 
 - 下载、使用或运行本软件，即表示**您已充分理解并同意本声明**
-  
-  
-  
-  
-  
-  
   
   
 
