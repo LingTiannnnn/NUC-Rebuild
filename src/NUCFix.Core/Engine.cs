@@ -34,6 +34,13 @@ namespace NUCFix.Core
         private bool _idleRestorePending;
         private DateTime _idleRestorePendingUtc = DateTime.MinValue;
 
+        // A cut/restore pair would otherwise log twice per idle cycle. The first success per
+        // direction is the evidence the takeover works; after that only failures stay visible.
+        private bool _keyboardCutLogged;
+        private bool _keyboardRestoreLogged;
+        // Retry loops and settled skips repeat the same reason every tick; log each reason once.
+        private string _lastKeyboardIdleSkip = "";
+
         private volatile bool _running;
         private Thread _worker;
         private PipeServer _pipe;
@@ -830,8 +837,17 @@ namespace NUCFix.Core
             bool ok = KeyboardHidBrightness.TrySet(target, out error);
             _idleRestorePending = false;
             if (ok) _idleCutApplied = off;
-            _log.Write("idle keyboard brightness off=" + off + " level=" + level
-                + " target=" + target + " confirmed=" + ok + " error=" + (error ?? ""));
+
+            if (!ok || (off ? !_keyboardCutLogged : !_keyboardRestoreLogged))
+            {
+                _log.Write("idle keyboard brightness off=" + off + " level=" + level
+                    + " target=" + target + " confirmed=" + ok + " error=" + (error ?? ""));
+                if (ok)
+                {
+                    if (off) _keyboardCutLogged = true;
+                    else _keyboardRestoreLogged = true;
+                }
+            }
         }
 
         // A restore skipped only because a prerequisite is not known yet is retried once the
@@ -841,6 +857,9 @@ namespace NUCFix.Core
         {
             _idleRestorePending = !off && unknown;
             if (_idleRestorePending) _idleRestorePendingUtc = DateTime.UtcNow;
+            // A retry loop or a settled skip would repeat the same line every tick.
+            if (reason == _lastKeyboardIdleSkip) return;
+            _lastKeyboardIdleSkip = reason;
             _log.Write("idle keyboard brightness skipped: " + reason);
         }
 
