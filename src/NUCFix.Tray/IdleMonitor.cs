@@ -44,6 +44,7 @@ namespace NUCFix.Tray
         private int _idleAc = -1;
         private int _idleDc = -1;
         private int _lightSeq = -1;
+        private bool _startupRestore = true;
         private bool _cut;
         private long _lastActivityTicks;
         private long _deadlineTicks = long.MaxValue;
@@ -244,6 +245,15 @@ namespace NUCFix.Tray
             lock (_gate)
             {
                 _lightSeq = -1;
+                if (_startupRestore)
+                {
+                    _startupRestore = false;
+                    // A previous owner may have died leaving brightness at 0 while this fresh
+                    // process believes it holds no cut. Release ownership once; if Core cannot
+                    // apply it yet the failed-restore path keeps ownership so the next built-in
+                    // keypress retries.
+                    EnqueueSend(false);
+                }
             }
         }
 
@@ -268,13 +278,16 @@ namespace NUCFix.Tray
 
                 // A switch/color/effect/brightness write makes the vendor re-apply the profile,
                 // which re-lights a keyboard this monitor had dimmed. The owned cut no longer
-                // holds: drop it without a restore write and restart the clock from the apply.
+                // holds: release it and restart the clock from the apply. The restore is not
+                // redundant: a cut queued behind that write would otherwise land last and leave
+                // the keyboard dark while this monitor believes it is lit.
                 bool lightApplied = LightApplied(_lightSeq, c.LightSeq);
                 if (c.LightSeq >= 0) _lightSeq = c.LightSeq;
                 if (_cut && lightApplied)
                 {
                     _cut = false;
                     _lastActivityTicks = now;
+                    EnqueueSend(false);
                 }
 
                 int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
@@ -320,6 +333,7 @@ namespace NUCFix.Tray
                 {
                     _cut = false;
                     _lastActivityTicks = now;
+                    EnqueueSend(false);
                 }
 
                 int threshold = ActiveThresholdSeconds(_pluggedIn, _idleAc, _idleDc);
