@@ -215,6 +215,7 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - AC 侧空闲定时：真机写 `Timer_AC=5` 后回调可达，但 AC 供电下 8 秒后 profile 仍非 0、注册表定时仍为 5；物理是否熄灭未确认。DC 侧定时物理行为沿用人工观察结论。
 - NSS 光条页没有重启回开：构造只 `LoadCustomDefaults`/`LoadClientDefaults`，`SetLightbarProfile` 调用点都在用户动作；`_previousProfile` 只存进程内，存档色全 0 时用白色兜底。
 - 空闲上限 5 小时：NSS `IDLE_MAX_INT=18000`；Core 范围 `0`–`18000`，比键盘窄；真机写 5 秒后 9 秒观察窗内 profile 与注册表不变，写 0 后回读 0。
+- 空闲执行者：`SetLightBarIdleTimerValue` 只存值与写注册表，`UWLedLightBar.SetIdleTimer` 不启动计时；倒计时与关灯在 console 客户端（`TimerCloseLed` → console 端点 `SwitchLightBarLED` → `RGBLightbar_EC.ApplyOnOff`），该客户端被改名屏蔽。主端点没有瞬态开关，所以本产品由 Core 以一次持久 profile 写表达熄灭（当前电源侧 `Monocolor` + `0|0|0`，捕获该侧后回读确认），恢复写回捕获值。
 - 补丁规格无需改动：两个转发点都在 19 个 `IUniwillServiceCallback` 站点内，已被 29 点规格覆盖；探针末步写回基线，回读与注册表逐值相等（`restore MATCH`），服务 PID 不变。
 
 ## 屏显与显示色彩

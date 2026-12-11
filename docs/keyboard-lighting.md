@@ -10,7 +10,7 @@
 ## 产品现状
 
 - 接管范围：整灯开关、单色、AC/DC 亮度、AC/DC 空闲熄灭；写入与回放口径见 `docs/core.md` 与 `docs/ui.md`。
-- 空闲熄灭/唤醒由用户会话托盘驱动，全事件驱动、无轮询：活动只认内置键盘的 Raw Input（设备名子串 `MSFT0001`），鼠标/外接忽略；电源侧走 `SystemEvents.PowerModeChanged`；开关与阈值经状态管道 `watch` 推送；把空闲改为不超时或调大阈值会立即恢复亮度；UI 应用开关/颜色/效果/亮度后厂商重亮键盘，托盘据 watch 帧的灯光计数放弃熄灭所有权并重启计时，超时继续生效。检测模型与原厂偏离见 `docs/recon.md`。
+- 空闲熄灭/唤醒由用户会话托盘驱动，全事件驱动、无轮询：活动只认内置键盘的 Raw Input（设备名子串 `MSFT0001`），鼠标/外接忽略；电源侧走 `SystemEvents.PowerModeChanged`；开关与阈值经状态管道 `watch` 推送；把空闲改为不超时或调大阈值会立即恢复亮度；UI 应用开关/颜色/效果/亮度后厂商重亮键盘，托盘据 watch 帧的灯光计数放弃熄灭所有权并重启计时，超时继续生效。键盘与光条共用这一套时钟，但各有独立阈值、所有权与失败处置。原厂色彩组件在位时（屏蔽判据未知或为启用）托盘不启动自研时钟，交还原厂 `UniwillConsole` 执行。检测模型与原厂偏离见 `docs/recon.md`。
 - 颜色写入固定为 `Effect=Monocolor`、`ColorLength=1`、`Color[0]=目标色`、清空 `KeyColor`、`Speed=0`、`Direction=None`；效果模式、速度、方向、逐键颜色不接管。
 - 键盘开关没有 WCF getter，回读 `HKLM\SOFTWARE\Uniwill\RGBKeyboard\Power`。
 - 档案里的 `Brightness_AC/DC` 为 0 时，厂商应用后键盘会熄灭；做视觉验证要把亮度显式写成非 0（例如 100），并在结束时还原。

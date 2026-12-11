@@ -255,6 +255,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 主端点无开关：`SwitchLightBarLED` 只在 `IUniwillConsoleService`；该端点的客户端 `UniwillConsole.exe` 被改名屏蔽，Core 不连。
 - 记忆：每侧 last color/effect 只在该侧颜色非全 0 时更新；整体开关关时捕获 master 记忆（两侧颜色/效果/呼吸）。两者随状态文件的 `memory` 段持久化，跨 Core 重启保留；master 记忆不暴露给快照。
 - `CurrentLightbarProfileNotification` 零调用，Core 不消费；profile 持久化在 `HKLM\SOFTWARE\Uniwill\RGBLightbar`，Core 只经 WCF 读写。
+- 空闲熄灭：原厂倒计时与关灯执行者在被屏蔽的 console 里，主端点只有持久 profile 写，所以由 Core 执行——取当前电源侧，捕获该侧颜色/效果 → 只把该侧写成 `Monocolor`+`0|0|0`（另一侧与呼吸原样）→ 回读确认。cut 期间快照与 `watch` 帧都报捕获值（UI 不跳变）；所有读改写经去 cut 基底，用户任一光条写都会把捕获值带回并清掉 cut。cut 捕获经状态文件 `memory` 段（`lightbarIdleCutSide/Color/Effect`）持久化，重启后写回，不进 `desired` items、不参与回放。恢复写比用户写用更短的确认窗口（100 ms 轮询、600 ms 窗口），避免把排在后面的键盘恢复拖过 2 秒。
 
 ### 热键命令
 
@@ -316,6 +317,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 每项先读 live，相等即完成；否则走与 `set` 相同的守卫与回读确认。
 - 失败按 1 秒、3 秒退避最多 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续；已完成项重连后不重复。
 - 回放通过单写者队列执行，与 UI 写入串行。
+- 空闲 cut 恢复：启动读到状态文件 `memory` 段的 `lightbarIdleCut*` 时，先入队一次该侧写回并清键，不等回放；键盘的 HID 瞬态不进状态文件，仍靠托盘启动对账与停机/失主补恢复。
 - 快照 `restore`：`{ state, error, savedUtc, startedUtc, finishedUtc, total, done, failed, pending, attempts, items }`；`state` 为 `none`/`waiting`/`replaying`/`complete`/`partial`；`items` 每项含 `key`、`value`、`state`、`attempts`，`state` 为 `pending`/`writing`/`done`/`skipped`/`failed`；UI 只显示，不触发回放。
 
 ## 快照
@@ -389,19 +391,20 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 两条命名管道，行分隔 JSON（UTF-8），各自单客户端、单实例；读取答案全部来自缓存快照，不排队刷新。
 
-**诊断管道 `\\.\pipe\NUCFix.Status.v1`** 只接受 `ping`/`status`；`watch`/`idle` 与其它写意图一律回 `{"ok":false,"error":"unsupported op: <op>"}`（`core.log` 每实例记一行）；连上 5 秒不发请求释放名额，发过请求后空闲 10 秒释放。**托盘管道 `\\.\pipe\NUCFix.Status.Watch.v1`** 给托盘常驻会话：`watch` 推键盘配置帧，另收瞬态 `idle`，`status`/`ping` 同诊断管道。
+**诊断管道 `\\.\pipe\NUCFix.Status.v1`** 只接受 `ping`/`status`；`watch`/`idle` 与其它写意图一律回 `{"ok":false,"error":"unsupported op: <op>"}`（`core.log` 每实例记一行）；连上 5 秒不发请求释放名额，发过请求后空闲 10 秒释放。**托盘管道 `\\.\pipe\NUCFix.Status.Watch.v1`** 给托盘常驻会话：`watch` 推空闲配置帧（键盘/光条/接管态），另收瞬态 `idle`，`status`/`ping` 同诊断管道。
 
 | op | 响应 |
 |---|---|
 | `ping` | `{"ok":true,"pong":true,"id":<回显>}` |
 | `status` | `{"ok":true,"snapshot":{...},"id":...}`，同主管道 `status` 的快照 |
-| `watch` | 先回 `{"ok":true,"event":"start"}`，随即推一帧当前配置，之后只在键盘开关/空闲定时器/灯光计数变化时推 `{"event":"config","keyboardLedsEnabled":…,"keyboardLedsEnabledKnown":…,"keyboardIdleTimerAc":…,"keyboardIdleTimerDc":…,"keyboardIdleTimerKnown":…,"keyboardLightSeq":…}`；连接断开即结束订阅 |
-| `idle` | `{"op":"idle","off":true\|false}` → `{"ok":true}`（请求带 `id` 时原样回显）；转成瞬态 HID 亮度写，不写 `desired` |
+| `watch` | 先回 `{"ok":true,"event":"start"}`，随即推一帧当前配置，之后只在任一字段变化时推 `{"event":"config","keyboardLedsEnabled":…,"keyboardLedsEnabledKnown":…,"keyboardIdleTimerAc":…,"keyboardIdleTimerDc":…,"keyboardIdleTimerKnown":…,"keyboardLightSeq":…,"lightbarSwitchEnabled":…,"lightbarProfileKnown":…,"lightbarIdleTimerAc":…,"lightbarIdleTimerDc":…,"lightbarIdleTimerKnown":…,"lightbarLightSeq":…,"vendorConsoleEnabled":…,"vendorConsoleKnown":…}`；连接断开即结束订阅 |
+| `idle` | `{"op":"idle","target":"keyboard"\|"lightbar","off":true\|false}` → `{"ok":true}`（请求带 `id` 时原样回显）；缺 target 或未知 target 拒绝。`keyboard` 转成瞬态 HID 亮度写，`lightbar` 转成一次瞬态 profile cut/restore；都不写 `desired` |
 | 其它（含 `refresh`/`set`） | `{"ok":false,"error":"unsupported op: <op>"}` |
 
 - 为什么需要：主管道单客户端且被 UI 的 `watch(seconds=0)` 长期占用；狂暴是瞬时 bool、风扇模式只存在于 `profiles` 缓存，托盘不能直读注册表或厂商服务；键盘空闲检测在用户会话托盘（session 0 读不到输入），HID 亮度写由 Core 执行。托盘用一个常驻连接同时完成 `watch` 订阅、面板 `status` 查询与 `idle` 意图，请求与应答按 `id` 关联。两条管道分开是因为常驻 `watch` 会话豁免死线，若与诊断通道共用一条，会永久占满它唯一的客户端名额。
-- `watch`：每会话一个订阅，重复请求只再回一帧 `start`；推送由 `StateCache.KeyboardChanged`（键盘开关、配置档、亮度、空闲定时器确认写入；以及每次真正到达厂商的开关/颜色/效果/亮度写）唤醒，另以 1 秒兜底只检查不写；帧按六个字段去重。`keyboardLightSeq` 每发生一次到达厂商的键盘灯光写自增（空闲定时器写与回读不自增），托盘据此在厂商重亮键盘后放弃自己持有的熄灭并发一次幂等 `off=false`。订阅会话豁免握手/空闲死线（长连接），连接断开、写等待超 1.5 秒或推送线程异常即结束会话。
-- `idle` 只接受布尔 `off`；解析在 `Respond` 之前完成，不改变快照语义。Core 收到后由 worker 按当前电源侧取 profile 亮度，发 HID 0x09（`off` 时亮度 0，恢复时当前亮度），不进入 `desired`、不参与回放，也不改 `keyboardLedsEnabled`。开关/亮度/电源未知时跳过并仍回 `ok:true`（`ok` 只表示请求被接受）；恢复方向的跳过由 Core 记为待补，连上厂商后按 1s 重试，且被一次新的熄灭取代。
+- `watch`：每会话一个订阅，重复请求只再回一帧 `start`；推送由 `StateCache.KeyboardChanged`（键盘/光条开关、配置档、亮度、空闲定时器与接管态确认写入；以及每次真正到达厂商的开关/颜色/效果/亮度写）唤醒，另以 1 秒兜底只检查不写；帧按整份 JSON 去重。`keyboardLightSeq`/`lightbarLightSeq` 每发生一次到达厂商的对应写自增（空闲定时器写与回读不自增），托盘据此在厂商重亮后放弃自己持有的熄灭并发一次幂等 `off=false`。订阅会话豁免握手/空闲死线（长连接），连接断开、写等待超 1.5 秒或推送线程异常即结束会话。
+- `idle` 的 `target` 必填；解析在 `Respond` 之前完成，不改变快照语义。键盘：Core 由 worker 按当前电源侧取 profile 亮度，发 HID 0x09（`off` 时亮度 0，恢复时当前亮度），不进入 `desired`、不参与回放，也不改 `keyboardLedsEnabled`。光条：见「光条」的空闲熄灭，没有 cut 记录时的恢复是无害 no-op。开关/亮度/电源未知时跳过并仍回 `ok:true`（`ok` 只表示请求被接受）；恢复方向的跳过由 Core 记为待补，连上厂商后按 1s 重试，且被一次新的熄灭取代。
+- 接管：Core 每 5 秒读一次改名对（纯文件存在性，不需要后端连接），结果进帧与快照。只有「已知且被屏蔽」时托盘才启动自研时钟；原厂组件在位时托盘不 arm，Core 若仍持有熄灭会立即恢复。判据变化时 `core.log` 写一行 `idle clock tray=… takeover=… vendorConsole=… keyboardIdle=… lightbarIdle=…`，不随 tick 重复。
 - 非法 JSON 回 `malformed request`，空行不回帧，快照委托异常回 `snapshot unavailable`，异常不逃出连接线程。
 - 预算：连上 5 秒不发请求释放名额；发过请求后空闲 10 秒释放（`watch` 订阅会话两者都不适用）；写等待 1.5 秒；accept 失败退避 500 ms；缓冲 64 KB（快照含 catalog 与曲线表）。`Stop()` 主动 Dispose 活动连接，等待上限 1 秒。
 - ACL 与主管道一致（创建者与 `LocalSystem` 全权、`BuiltinUsers` 读写）；`idle` 只发 HID 亮度 0/当前亮度，不改 `desired`、`Power` 或键盘开关。

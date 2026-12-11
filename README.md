@@ -100,5 +100,3 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 - 下载、使用或运行本软件，即表示**您已充分理解并同意本声明**
   
   
-
-

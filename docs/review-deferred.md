@@ -103,7 +103,7 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 `{"ok":true}` 只表示请求被接受；开关/亮度/电源未知时 Core 跳过写但托盘仍把它当成功，熄灭被跳过时托盘会持有所有权到下一次按键。恢复方向已由 Core 侧待补重试闭合；熄灭方向仍是语义缺口。方向：应答带 `applied`，托盘所有权以实际结果为准。
 
 ### 空闲熄灭的硬崩溃恢复依赖外部事件 [候选]
-Core 进程崩溃时无法在停机路径恢复已应用的熄灭，硬件会停在亮度 0，直到托盘按键、厂商重应用 profile 或下一次熄灭周期。方向：在状态文件持久化「cut applied」标志，下次 Core 启动清掉并恢复。
+键盘：Core 进程崩溃时无法在停机路径恢复已应用的熄灭，硬件会停在亮度 0，直到托盘按键、厂商重应用 profile 或下一次熄灭周期；方向仍是状态文件持久化 cut 标志。光条已闭合：cut 捕获写入状态文件 `memory` 段（`lightbarIdleCut*`），下次 Core 启动写回并清掉。
 
 ### HID 写失败的空闲恢复不重试 [不修]
 `KeyboardHidBrightness.TrySet` 真失败（接口不在、句柄打不开）只写日志、不重试；只有未知前提的跳过走待补重试。持续失败重试只会刷日志。
@@ -203,7 +203,10 @@ NSS 有 14 档（不超时/5 秒/10 秒/15 秒/30 秒/45 秒/1/2/5/10/30 分钟/
 `HKLM\SYSTEM\CurrentControlSet\Services\UniwillService\SOFTWARE\Uniwill\HidLightbar` 是另一套指示器配置（Audio/BatteryChargeState/CpuFrequency/Rainbow/Solid/VoiceAssistant），本机走 `RGBLightbar` + EC。当前不触碰；后续 HID 机型需重新取证再决定接管面。
 
 ### console 端点的光条开关未使用 [不修]
-`IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关，但该端点客户端是服务拉起的 `UniwillConsole.exe`（本机默认改名屏蔽，端点无客户端），Core 只连主端点。当前用 `Monocolor` + `0|0|0` 表达关闭；真正开关语义需先取证多客户端、`ReportUniwillConsoleReady` 前置与 OSD/热键干扰。
+`IUniwillConsoleService.SwitchLightBarLED(bool)` 是厂商唯一的光条开关，但该端点客户端是服务拉起的 `UniwillConsole.exe`（本机默认改名屏蔽，端点无客户端），Core 只连主端点。当前用 `Monocolor` + `0|0|0` 表达关闭；真正开关语义需先取证多客户端、`ReportUniwillConsoleReady` 前置与 OSD/热键干扰。空闲熄灭不走这个开关：由 Core 以持久 profile cut 执行，见 `docs/core.md`「光条」。
+
+### 原厂组件已启用但未拉起时无人执行背光超时 [不修]
+接管判据是改名对（只认「已知且被屏蔽」）。显示页打开「厂商色彩组件」后，改名对变成启用态，自研时钟立即让位；但厂商服务要等下次启动或会话切换才把 `UniwillConsole.exe` 拉进用户会话，这段空窗里键盘与光条都没有执行者。让位是用户显式开关的直接结果，不做进程在跑与否的第二判据（进程态会抖）。
 
 ## 已定取舍
 

@@ -89,6 +89,7 @@ tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 | P15 | 复核修复：托盘防抖回绕、光条熄灭判据、彩虹零色整灯关闭边界 | `tools/p3`、托盘自检 |
 | P16 | 事件驱动空闲监控、托盘常驻 watch 会话、OSD 电源真切换判据 | `tools/p3` |
 | P17 | 复核修复：空闲熄灭所有权对账、OSD 启动电源基线、状态客户端可靠性、状态管道拆分为诊断/托盘两条 | `tools/p2`、`tools/p3`、`tools/p4` |
+| P18 | 背光空闲接管：光条空闲熄灭、原厂组件互斥、空闲日志收敛 | `tools/p3`、`tools/p4` |
 | e2e | 补丁 → 订阅压测 → 还原 | `tools/e2e` |
 
 门必须整条跑完（含 UAC、强杀进程、临时装卸服务），结束判据是 `NUCFix.Patcher verify` 回到基线、`UniwillService` 在运行。逐项日志在 `staging/<门>.log`，摘要由 `tools/gate/gate.ps1` 追加到 `docs/gate-runs.md`，并保持每道门最新一轮。
