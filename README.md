@@ -6,9 +6,9 @@ Intel NUC X15 Laptop Kit 性能控制台（仅适用于搭载11代Intel处理器
 
 修补已停止维护的 Uniwill Service 并替代 NucSoftwareStudio
 
-安装前请确保您的**官方控制台与驱动**处于“正常使用”状态
+本套件基于官方驱动进行扩展，安装前请确保您的**官方控制台与驱动**处于正常状态
 
-本套件基于官方驱动进行扩展，如果您正在使用机械革命的控制台，请**卸载并回到官方驱动包**
+如果您正在使用机械革命的控制台，请在安装前**卸载并回到官方驱动包**，确认官方控制台正常运转后再尝试本项目
 
 ##### 架构预览：
 
@@ -34,9 +34,9 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 
 - **屏蔽** 原厂错误的屏幕色彩管理，并为因此而不可用的功能提供替代方案
 
-- **常驻托盘** 左键唤起控制台，右键查看设备状态简报
+- **常驻托盘** 左键唤起控制台，右键查看硬件简报与后端服务状态
 
-- **接管**（并计划在未来增强）键盘与光条的灯光效果
+- **接管**（并计划在未来增强）键盘背光与LED灯条的灯光效果
   
   
 
@@ -50,23 +50,25 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 
 **安装 / 卸载**
 
-> 安装：运行Release中打包的`install.bat` 或 `.\NUCFix.Installer.exe install`，非管理员时会自动弹出 UAC 请求提权
-
+> 安装：使用管理员权限运行Release中打包的 `install.bat` 或在PowerShell里运行 `.\NUCFix.Installer.exe install`
+> 
 > （**原厂 NucSoftwareStudio 还在运行时，为避免冲突会拒绝安装，请先手动退出它**）
-
-> 卸载：运行Release中打包的`uninstall.bat` 或 `.\NUCFix.Installer.exe uninstall`
-
-> （使用安装时创建的快照逐项还原。如果装到一半断了，紧急抢修可以使用 `rollback` 参数运行）
+> 
+> 卸载：使用管理员权限运行Release中打包的 `uninstall.bat` 或在PowerShell里运行 `.\NUCFix.Installer.exe uninstall`
+> 
+> （卸载会使用安装时创建的快照逐项还原。）
 
 **紧急抢修**
 
-> 理论上卸载即还原
-
-> 如果快照发生丢失，运行 `.\NUCFix.Patcher restore --degraded` 将单独还原对Uniwill Service进行的反编译修改
-
+> 理论上所有核心更改卸载即还原，并会等待原版 Uniwill Service 成功重新启动
+> 
+> 如果安装中断可以使用 `.\NUCFix.Installer.exe rollback` 来回滚安装器产生的更改
+> 
+> 如果快照发生丢失，使用 `.\NUCFix.Patcher.exe restore --degraded` 将单独还原对Uniwill Service进行的反编译修改
+> 
 > 其余内容如注册表、服务配置和原生控制台自启链将不会被恢复
-
-> 安装日志在 `%ProgramData%\NUCFix\logs` 如有必要请手工阅读日志并尝试还原修改
+> 
+> 安装与核心运行日志在 `%ProgramData%\NUCFix\logs` 如有必要请手工阅读日志并尝试还原修改
 
 
 
@@ -98,5 +100,5 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 - 本项目可能含有**未被发现的严重缺陷**，不对可能存在的设备损坏情况负责。
 
 - 下载、使用或运行本软件，即表示**您已充分理解并同意本声明**
-  
-  
+
+
