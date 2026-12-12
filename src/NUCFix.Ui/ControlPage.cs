@@ -237,7 +237,7 @@ namespace NUCFix.Ui
 
         public bool HistoryOpen
         {
-            get { return _historyPopup.IsOpen; }
+            get { return _historyPopup != null && _historyPopup.IsOpen; }
         }
 
         public Button MessageBarButton
@@ -415,7 +415,6 @@ namespace NUCFix.Ui
             Grid.SetColumn(hint, 2);
             content.Children.Add(hint);
 
-            BuildHistoryPopup();
             return content;
         }
 
@@ -462,6 +461,8 @@ namespace NUCFix.Ui
 
         private void OpenHistory()
         {
+            // Built on first open: parsing the ScrollViewer template costs ~170ms of first paint.
+            if (_historyPopup == null) BuildHistoryPopup();
             RefreshHistory();
             _historyPopup.PlacementTarget = _messageBar;
             _historyPopup.Width = Math.Max(420, _messageBar.ActualWidth);

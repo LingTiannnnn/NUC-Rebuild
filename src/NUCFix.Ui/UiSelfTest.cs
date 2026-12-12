@@ -355,6 +355,7 @@ namespace NUCFix.Ui
             SetOnceTest(report, ref failures);
             UnsentWriteTest(report, ref failures);
             NavigationTest(report, ref failures);
+            LazyPageTest(report, ref failures);
             DefaultsFileTest(report, ref failures);
             DefaultsTest(report, ref failures);
             MessageEventTest(report, ref failures);
@@ -3184,9 +3185,9 @@ namespace NUCFix.Ui
                     UiState.GetString(dump, "displayEffectText").IndexOf("已屏蔽", StringComparison.Ordinal) >= 0,
                     "display navigation: the effect state and its text are dumped");
 
-                FieldInfo displayField = typeof(MainWindow).GetField("_displayPage",
+                PropertyInfo displayProperty = typeof(MainWindow).GetProperty("_displayPage",
                     BindingFlags.Instance | BindingFlags.NonPublic);
-                DisplayPage displayPage = (DisplayPage)displayField.GetValue(window);
+                DisplayPage displayPage = (DisplayPage)displayProperty.GetValue(window, null);
                 displayPage.SelectEditMode("Reading");
                 displayPage.SetField("BrightnessAc", 40);
                 CallWindow(window, "OnSnapshot", snapshot, false, false);
@@ -3329,7 +3330,7 @@ namespace NUCFix.Ui
                 CallWindow(window, "OnSnapshot", snapshot, false, false);
 
                 DisplayPage page = (DisplayPage)typeof(MainWindow)
-                    .GetField("_displayPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                    .GetProperty("_displayPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
                 page.SelectEditMode("Reading");
                 page.SetField("BrightnessAc", 40);
                 page.SetField("ColorTemp", 6000);
@@ -3502,6 +3503,62 @@ namespace NUCFix.Ui
                 if (onReply != null) onReply(reply);
                 return true;
             }
+        }
+
+        // The lazy path only exists without a dump path: Dump materializes every page so the gates
+        // keep their structure assertions. This drives the normal tray-launched shape instead.
+        private static void LazyPageTest(StringBuilder report, ref int failures)
+        {
+            MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, null, false);
+            try
+            {
+                string[] stores = { "_monitorPageStore", "_settingsPageStore", "_profileConfigPageStore",
+                    "_powerWallPageStore", "_lightingPageStore", "_fanPageStore", "_displayPageStore" };
+                Check(report, ref failures, HiddenPagesAbsent(window, stores),
+                    "lazy: hidden pages are not built before the first snapshot");
+
+                Dictionary<string, object> snapshot = Snapshot(true, true, "");
+                snapshot["catalog"] = FakeLightingCatalog();
+                snapshot["features"] = new List<object> { "KeyboardLedIndividualKeyControl", "LightbarSingleColor" };
+                snapshot["featureCount"] = 2;
+                snapshot["powerPluggedIn"] = true;
+                snapshot["powerKnown"] = true;
+                snapshot["metrics"] = new Dictionary<string, object>
+                {
+                    { "Cpu", new Dictionary<string, object> { { "ageMs", 500L }, { "fields", new Dictionary<string, object>
+                        { { "Usage", "55" }, { "Temperature", "81" } } } } }
+                };
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                Check(report, ref failures, HiddenPagesAbsent(window, stores),
+                    "lazy: a snapshot does not build hidden pages");
+
+                CallWindow(window, "NavigateTo", "monitor");
+                MonitorPage monitor = (MonitorPage)typeof(MainWindow)
+                    .GetProperty("_monitorPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
+                Check(report, ref failures, monitor.CellCount == 32 && monitor.Value("MonCpuUsage") == "55%",
+                    "lazy: the monitor page is caught up with the latest snapshot when first opened");
+
+                CallWindow(window, "BackToControl");
+                CallWindow(window, "OpenTile", "lighting");
+                LightingPage lighting = (LightingPage)typeof(MainWindow)
+                    .GetProperty("_lightingPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
+                Check(report, ref failures, lighting.RowCount == 13,
+                    "lazy: the lighting page builds its rows when first opened");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static bool HiddenPagesAbsent(MainWindow window, string[] stores)
+        {
+            for (int i = 0; i < stores.Length; i++)
+            {
+                if (typeof(MainWindow).GetField(stores[i], BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(window) != null) return false;
+            }
+            return true;
         }
 
         private static void NavigationTest(StringBuilder report, ref int failures)

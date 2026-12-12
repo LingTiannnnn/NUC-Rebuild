@@ -21,14 +21,14 @@ namespace NUCFix.Ui
         private readonly bool _refreshOnce;
         private readonly MessageLog _messages;
         private readonly ControlPage _controlPage;
-        private readonly MonitorPage _monitorPage;
+        private MonitorPage _monitorPageStore;
         private readonly PlaceholderPage _placeholderPage;
-        private readonly SettingsPage _settingsPage;
-        private readonly ProfileConfigPage _profileConfigPage;
-        private readonly PowerWallPage _powerWallPage;
-        private readonly LightingPage _lightingPage;
-        private readonly FanPage _fanPage;
-        private readonly DisplayPage _displayPage;
+        private SettingsPage _settingsPageStore;
+        private ProfileConfigPage _profileConfigPageStore;
+        private PowerWallPage _powerWallPageStore;
+        private LightingPage _lightingPageStore;
+        private FanPage _fanPageStore;
+        private DisplayPage _displayPageStore;
         private readonly DefaultsDocument _defaults;
         private readonly List<KeyValuePair<string, string>> _setOnce;
         private IWriteClient _writeClient;
@@ -103,6 +103,140 @@ namespace NUCFix.Ui
             set { _osdAutostart = value; }
         }
 
+        // These pages are not on the first screen. Building them eagerly costs several hundred ms
+        // of one-time WPF/JIT warm-up before the window can paint, so they are created on first use.
+        // The accessors keep the original field names so every existing call site is unchanged;
+        // snapshot consumers and Dump use the *Store fields to avoid forcing construction.
+        private MonitorPage _monitorPage
+        {
+            get
+            {
+                if (_monitorPageStore == null)
+                {
+                    _monitorPageStore = new MonitorPage();
+                    _monitorPageStore.RawToggled += delegate { Dump(); };
+                    _monitorPageStore.BackRequested += delegate { BackToControl(); };
+                    _monitorPageStore.RefreshRequested += delegate { RequestRefresh(); };
+                    PushMonitorState();
+                }
+                return _monitorPageStore;
+            }
+        }
+
+        // The monitor page is fed only by snapshots, so a lazily built one must be caught up
+        // with the latest frame, footer and error before it is shown.
+        private void PushMonitorState()
+        {
+            if (_monitorPageStore == null) return;
+            if (_snapshot != null)
+            {
+                _monitorPageStore.SetSnapshot(_snapshot);
+                _monitorPageStore.SetMetrics(UiState.MetricsText(_snapshot));
+                _monitorPageStore.SetMetricsNote(UiState.MetricsStaleNote(_snapshot));
+            }
+            _monitorPageStore.SetFooter(_lastFooter);
+            _monitorPageStore.SetError(_errorPrimary, _errorDetail);
+        }
+
+        private SettingsPage _settingsPage
+        {
+            get
+            {
+                if (_settingsPageStore == null)
+                {
+                    _settingsPageStore = new SettingsPage();
+                    _settingsPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartSettingsApply(writes); };
+                    _settingsPageStore.BackRequested += delegate { BackToControl(); };
+                    _settingsPageStore.ProfileConfigRequested += delegate { OpenProfileConfig(); };
+                    _settingsPageStore.PowerWallRequested += delegate { OpenPowerWall(); };
+                }
+                return _settingsPageStore;
+            }
+        }
+
+        private ProfileConfigPage _profileConfigPage
+        {
+            get
+            {
+                if (_profileConfigPageStore == null)
+                {
+                    _profileConfigPageStore = new ProfileConfigPage();
+                    _profileConfigPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
+                    _profileConfigPageStore.BackRequested += delegate { BackToSettings(); };
+                }
+                return _profileConfigPageStore;
+            }
+        }
+
+        private PowerWallPage _powerWallPage
+        {
+            get
+            {
+                if (_powerWallPageStore == null)
+                {
+                    _powerWallPageStore = new PowerWallPage();
+                    _powerWallPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartPowerWallApply(writes); };
+                    _powerWallPageStore.BackRequested += delegate { BackToSettings(); };
+                }
+                return _powerWallPageStore;
+            }
+        }
+
+        private LightingPage _lightingPage
+        {
+            get
+            {
+                if (_lightingPageStore == null)
+                {
+                    _lightingPageStore = new LightingPage();
+                    _lightingPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartLightingApply(writes); };
+                    _lightingPageStore.BackRequested += delegate { BackToControl(); };
+                }
+                return _lightingPageStore;
+            }
+        }
+
+        private FanPage _fanPage
+        {
+            get
+            {
+                if (_fanPageStore == null)
+                {
+                    _fanPageStore = new FanPage();
+                    _fanPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
+                    _fanPageStore.BackRequested += delegate { BackToControl(); };
+                }
+                return _fanPageStore;
+            }
+        }
+
+        private DisplayPage _displayPage
+        {
+            get
+            {
+                if (_displayPageStore == null)
+                {
+                    _displayPageStore = new DisplayPage();
+                    _displayPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartDisplayApply(writes); };
+                    _displayPageStore.BackRequested += delegate { BackToControl(); };
+                    _displayPageStore.RecoverRequested += delegate { ConfirmDisplayRecover(); };
+                }
+                return _displayPageStore;
+            }
+        }
+
+        // Dump reports every page's structure, so diagnostic mode materializes them all.
+        private void EnsureAllPages()
+        {
+            MonitorPage monitor = _monitorPage;
+            SettingsPage settings = _settingsPage;
+            ProfileConfigPage profileConfig = _profileConfigPage;
+            PowerWallPage powerWall = _powerWallPage;
+            LightingPage lighting = _lightingPage;
+            FanPage fan = _fanPage;
+            DisplayPage display = _displayPage;
+        }
+
         public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce)
             : this(pipe, intervalMs, dumpPath, refreshOnce, "control", null, null)
         {
@@ -151,42 +285,16 @@ namespace NUCFix.Ui
             Deactivated += delegate { _controlPage.CloseHistory(); };
 
             _controlPage = new ControlPage(_messages);
-            _monitorPage = new MonitorPage();
-            _monitorPage.RawToggled += delegate { Dump(); };
             _placeholderPage = new PlaceholderPage();
-            _settingsPage = new SettingsPage();
-            _profileConfigPage = new ProfileConfigPage();
-            _powerWallPage = new PowerWallPage();
-            _lightingPage = new LightingPage();
-            _fanPage = new FanPage();
-            _displayPage = new DisplayPage();
 
             _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
             _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
             _controlPage.MonitorRequested += delegate { NavigateTo("monitor"); };
-            _monitorPage.BackRequested += delegate { BackToControl(); };
-            _monitorPage.RefreshRequested += delegate { RequestRefresh(); };
             _placeholderPage.BackRequested += delegate { BackToControl(); };
-            _settingsPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartSettingsApply(writes); };
-            _settingsPage.BackRequested += delegate { BackToControl(); };
-            _settingsPage.ProfileConfigRequested += delegate { OpenProfileConfig(); };
-            _profileConfigPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
-            _profileConfigPage.BackRequested += delegate { BackToSettings(); };
-            _settingsPage.PowerWallRequested += delegate { OpenPowerWall(); };
-            _powerWallPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartPowerWallApply(writes); };
-            _powerWallPage.BackRequested += delegate { BackToSettings(); };
-            _lightingPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartLightingApply(writes); };
-            _lightingPage.BackRequested += delegate { BackToControl(); };
-            _fanPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
-            _fanPage.BackRequested += delegate { BackToControl(); };
-            _displayPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartDisplayApply(writes); };
-            _displayPage.BackRequested += delegate { BackToControl(); };
-            _displayPage.RecoverRequested += delegate { ConfirmDisplayRecover(); };
 
             BuildLayout();
 
             _lastFooter = UiState.FooterText(DateTime.MinValue, 0);
-            _monitorPage.SetFooter(_lastFooter);
             _messages.Add(StatusLevel.Wait, "正在连接控制服务…");
             NavigateTo(initialPage);
 
@@ -698,23 +806,26 @@ namespace NUCFix.Ui
             _features = CatalogModel.FeatureSet(snapshot);
             _featuresKnown = CatalogModel.FeaturesKnown(snapshot);
             _controlPage.SetCatalog(_catalog, _features, connected, _featuresKnown);
-            if (_settingsPage.CurrentGroup.Length > 0)
+            if (_settingsPageStore != null && _settingsPageStore.CurrentGroup.Length > 0)
             {
-                _settingsPage.Update(snapshot, _catalog.Items(_settingsPage.CurrentGroup), _features, connected);
+                _settingsPageStore.Update(snapshot, _catalog.Items(_settingsPageStore.CurrentGroup), _features, connected);
             }
-            _lightingPage.Update(snapshot, connected, LightingSupported(), LightbarSupported());
-            _profileConfigPage.Update(snapshot, connected, BenchmarkOn());
-            _powerWallPage.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
-            _fanPage.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
-            _displayPage.Update(snapshot, connected);
+            if (_lightingPageStore != null) _lightingPageStore.Update(snapshot, connected, LightingSupported(), LightbarSupported());
+            if (_profileConfigPageStore != null) _profileConfigPageStore.Update(snapshot, connected, BenchmarkOn());
+            if (_powerWallPageStore != null) _powerWallPageStore.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
+            if (_fanPageStore != null) _fanPageStore.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
+            if (_displayPageStore != null) _displayPageStore.Update(snapshot, connected);
 
-            _monitorPage.SetSnapshot(snapshot);
-            _monitorPage.SetMetrics(UiState.MetricsText(snapshot));
-            _monitorPage.SetMetricsNote(UiState.MetricsStaleNote(snapshot));
+            if (_monitorPageStore != null)
+            {
+                _monitorPageStore.SetSnapshot(snapshot);
+                _monitorPageStore.SetMetrics(UiState.MetricsText(snapshot));
+                _monitorPageStore.SetMetricsNote(UiState.MetricsStaleNote(snapshot));
+            }
 
             UpdateErrorPanel();
             _lastFooter = UiState.FooterText(_lastReadUtc, _snapshots, UiState.ParseUtc(snapshot, "connectedSinceUtc"));
-            _monitorPage.SetFooter(_lastFooter);
+            if (_monitorPageStore != null) _monitorPageStore.SetFooter(_lastFooter);
 
             UpdateStatus();
             ObserveWrite(snapshot);
@@ -750,7 +861,7 @@ namespace NUCFix.Ui
             if (_client.Refresh())
             {
                 _lastFooter = "正在刷新…";
-                _monitorPage.SetRefreshing();
+                if (_monitorPageStore != null) _monitorPageStore.SetRefreshing();
                 return;
             }
 
@@ -769,7 +880,7 @@ namespace NUCFix.Ui
                 _lastFooter = "控制服务未连接，暂时无法刷新";
                 AppendMessage(StatusLevel.Error, "控制服务未连接，刷新未发出");
             }
-            _monitorPage.SetFooter(_lastFooter);
+            if (_monitorPageStore != null) _monitorPageStore.SetFooter(_lastFooter);
             UpdateErrorPanel();
             Dump();
         }
@@ -781,7 +892,7 @@ namespace NUCFix.Ui
             bool stale = _lastRefreshOutcome == "stale";
             _errorPrimary = UiState.ErrorPrimary(_requestError, stale, raw, hasReadHistory, _lastRefreshUtc);
             _errorDetail = UiState.ErrorDetail(_requestError, raw);
-            _monitorPage.SetError(_errorPrimary, _errorDetail);
+            if (_monitorPageStore != null) _monitorPageStore.SetError(_errorPrimary, _errorDetail);
         }
 
         private void UpdateStatus()
@@ -1211,13 +1322,13 @@ namespace NUCFix.Ui
 
             if (_writePage != null)
             {
-                bool wallPage = _writePage == _powerWallPage;
+                bool wallPage = _writePage == _powerWallPageStore;
                 _writePage.ApplyCompleted(_writeConfirmed, _writeFailed, stopped, reason);
-                if (_writePage == _settingsPage)
+                if (_writePage == _settingsPageStore)
                 {
-                    _settingsPage.ApplyNumLockPreference();
-                    _settingsPage.ApplyFullscreenPreference();
-                    _settingsPage.ApplyHotkeyPreferences();
+                    _settingsPageStore.ApplyNumLockPreference();
+                    _settingsPageStore.ApplyFullscreenPreference();
+                    _settingsPageStore.ApplyHotkeyPreferences();
                 }
                 _writePage = null;
                 if (wallPage) RequestRefresh();
@@ -1286,23 +1397,27 @@ namespace NUCFix.Ui
             // The reply snapshot already carries the confirmed desired state; use it for the
             // page and dump instead of waiting for the next watch frame.
             _snapshot = snapshot;
-            if (_settingsPage.CurrentGroup.Length > 0)
+            if (_settingsPageStore != null && _settingsPageStore.CurrentGroup.Length > 0)
             {
                 List<CatalogItem> items = _catalog != null
-                    ? _catalog.Items(_settingsPage.CurrentGroup)
+                    ? _catalog.Items(_settingsPageStore.CurrentGroup)
                     : new List<CatalogItem>();
-                _settingsPage.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
+                _settingsPageStore.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
             }
-            _lightingPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported(), LightbarSupported());
+            if (_lightingPageStore != null)
+                _lightingPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported(), LightbarSupported());
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
-            _profileConfigPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+            if (_profileConfigPageStore != null)
+                _profileConfigPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
             object whisperValue;
             string whisperText = snapshot != null && snapshot.TryGetValue("whisperMode", out whisperValue)
                 ? Convert.ToString(whisperValue) : "";
             bool whisperOn = whisperText.Length > 0 && whisperText != "Off" && whisperText != "Unknown";
-            _powerWallPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
-            _fanPage.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
+            if (_powerWallPageStore != null)
+                _powerWallPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
+            if (_fanPageStore != null)
+                _fanPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
         }
 
         private string DefaultsSummary()
@@ -1400,6 +1515,7 @@ namespace NUCFix.Ui
         private void Dump()
         {
             if (_dumpPath == null) return;
+            EnsureAllPages();
             try
             {
                 string rawLastError = _snapshot != null ? UiState.GetString(_snapshot, "lastError") : "";
