@@ -201,7 +201,8 @@
 
 ## 屏显与热键
 
-- 进程：`NUCFix.Osd.exe` 置顶、不抢焦点、不接收点击；工作区底部居中、任务栏之上；约 1.5 秒自动隐藏，新事件重置计时。
+- 进程：`NUCFix.Osd.exe` 置顶、不抢焦点、不接收点击；工作区底部居中、任务栏之上，当前行的底边位置固定，历史行只在它上方出现。
+- 吐司栈：每条淡入 200ms，从出现起约 1.5 秒后原位淡出 200ms，各条独立计时，新事件不给旧条续命。新条淡入时，屏上的每一条上移一格（行距 44，200ms）：当前行成为历史行、整体不透明度降到 30%；历史行再上移一格并淡出移除；已在淡出的条只上移、按原节奏淡完。
 - 条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。每次快照按观察到的 `keyOsd` 与热键开关对账，同时看进程：需要屏显而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
 - 管道：经 `NUCFix.Osd.v1` 取事件，回送 `{"event":"intent","item":"profileNext"|"benchmarkToggle"}`；不连厂商服务；退避预算内管道始终不可达即自行退出，由 UI 冷却后重拉。
 - 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`（含 `raw=` 注册状态）。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。热键关闭只注销绑定，窗口与 Raw Input 常驻。
@@ -357,7 +358,7 @@ batteryChargeLimit=80
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
 - p3 覆盖：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡功耗墙、互斥/键锁/屏显、显示模式与五模式色彩、键盘背光/灯条（含每侧效果、分侧恢复默认、`lightbarEnabled` 捕获与恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、控制台驻留（关窗留进程、释放单客户端、再次启动唤醒、退出按钮结束进程）、引用表、指标、busy/接管/优雅关闭、基线与事件；项数以 `docs/gate-runs.md` 最新行为准。
-- 人工观察：OSD 外观与不抢焦点、全屏抑制；裸按 CapsLock/NumLock、Fn+NumLock、UI 改数字键盘与外接键盘均即时弹且不重；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
+- 人工观察：OSD 外观与不抢焦点、全屏抑制、淡入淡出与历史行（1.5 秒内连按 CapsLock：上一条上移变淡、第三条让最早一条退场、各条按自己的时限消失）；裸按 CapsLock/NumLock、Fn+NumLock、UI 改数字键盘与外接键盘均即时弹且不重；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界
 
