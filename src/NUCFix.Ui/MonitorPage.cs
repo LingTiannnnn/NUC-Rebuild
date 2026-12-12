@@ -17,8 +17,6 @@ namespace NUCFix.Ui
         private TextBlock _passiveText;
         private TextBlock _batteryText;
         private TextBlock _whisperText;
-        private TextBlock _auroraText;
-        private TextBlock _featureText;
         private TextBlock _restoreText;
         private TextBlock _lastErrorText;
         private TextBlock _errorDetailText;
@@ -52,10 +50,6 @@ namespace NUCFix.Ui
             _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), UiState.GetBool(snapshot, "passiveCoolingKnown"));
             _batteryText.Text = BatteryText(snapshot);
             _whisperText.Text = WhisperText(snapshot);
-            _auroraText.Text = UiState.BoolText(UiState.GetBool(snapshot, "auroraEnabled"), UiState.GetBool(snapshot, "auroraEnabledKnown"));
-
-            int features = UiState.GetInt(snapshot, "featureCount");
-            _featureText.Text = features < 0 ? "—" : features.ToString(CultureInfo.InvariantCulture);
             _restoreText.Text = UiState.RestoreText(snapshot);
             UpdateHardware(snapshot);
         }
@@ -176,37 +170,20 @@ namespace NUCFix.Ui
             AddCell(grid, 0, 4, "被动散热", out _passiveText);
             AddCell(grid, 1, 0, "充电上限", out _batteryText);
             AddCell(grid, 1, 1, "NVIDIA Whisper Mode", out _whisperText);
-            AddCell(grid, 1, 2, "灯效", out _auroraText);
-            AddCell(grid, 1, 3, "功能项", out _featureText);
-            AddCell(grid, 1, 4, "启动恢复", out _restoreText);
+            AddCell(grid, 1, 2, "启动恢复", out _restoreText);
 
-            StackPanel content = new StackPanel();
-            content.Children.Add(grid);
-
-            StackPanel errorPanel = new StackPanel();
-            errorPanel.Margin = new Thickness(0, 4, 0, 0);
-            TextBlock errorCaption = new TextBlock();
-            errorCaption.Text = "最近问题";
-            errorCaption.FontSize = 11;
-            errorCaption.Foreground = Theme.Muted;
-            _lastErrorText = new TextBlock();
-            _lastErrorText.Text = "—";
-            _lastErrorText.FontSize = 12;
-            _lastErrorText.Foreground = Theme.Ink;
+            // The problem line is free-form text, so it takes the rest of the row.
+            StackPanel errorCell = AddCell(grid, 1, 3, "最近问题", out _lastErrorText, 2);
             _lastErrorText.TextWrapping = TextWrapping.Wrap;
-            _lastErrorText.Margin = new Thickness(0, 2, 0, 0);
             _errorDetailText = new TextBlock();
             _errorDetailText.FontSize = 10;
             _errorDetailText.Foreground = Theme.Muted;
             _errorDetailText.TextWrapping = TextWrapping.Wrap;
             _errorDetailText.Margin = new Thickness(0, 1, 0, 0);
             _errorDetailText.Visibility = Visibility.Collapsed;
-            errorPanel.Children.Add(errorCaption);
-            errorPanel.Children.Add(_lastErrorText);
-            errorPanel.Children.Add(_errorDetailText);
-            content.Children.Add(errorPanel);
+            errorCell.Children.Add(_errorDetailText);
 
-            summary.Child = content;
+            summary.Child = grid;
             return summary;
         }
 
@@ -530,7 +507,8 @@ namespace NUCFix.Ui
             return footer;
         }
 
-        private void AddCell(Grid grid, int row, int column, string caption, out TextBlock value)
+        private StackPanel AddCell(Grid grid, int row, int column, string caption, out TextBlock value,
+            int span = 1)
         {
             StackPanel panel = new StackPanel();
             panel.Margin = new Thickness(0, 1, 14, 6);
@@ -551,7 +529,9 @@ namespace NUCFix.Ui
             panel.Children.Add(value);
             Grid.SetRow(panel, row);
             Grid.SetColumn(panel, column);
+            Grid.SetColumnSpan(panel, span);
             grid.Children.Add(panel);
+            return panel;
         }
 
         private void RequestRefresh()
