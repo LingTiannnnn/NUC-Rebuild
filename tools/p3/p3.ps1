@@ -3337,10 +3337,10 @@ try {
             Fail 'could not invoke the shortcuts tile'
         }
         else {
-            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 8 } 10
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 9 } 10
             if ($ds -eq $null) {
                 $dsLast = Read-Dump $dump1
-                Fail ('shortcuts page did not open with eight rows: page=' + [string]$dsLast.page +
+                Fail ('shortcuts page did not open with nine rows: page=' + [string]$dsLast.page +
                     ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
             }
             else {
@@ -3924,6 +3924,87 @@ try {
     $after = Wait-CoreConnected 10
     if ($after -ne $null) { Pass 'core still answers status after the ui closed' } else { Fail 'core did not answer status after the ui closed' }
     if ($after -ne $null -and [int]$after.servicePid -eq $servicePid) { Pass 'service pid unchanged after ui close' } else { Fail 'service pid changed after ui close' }
+
+    Step 'resident console parks on close and wakes on relaunch'
+    $residentRoot = 'HKCU:\Software\NUCFix'
+    $residentOriginal = $null
+    if (Test-Path $residentRoot) {
+        $residentValue = (Get-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue).UiResident
+        if ($null -ne $residentValue) { $residentOriginal = [int]$residentValue }
+    }
+    if (-not (Test-Path $residentRoot)) { New-Item -ItemType Directory -Path $residentRoot -Force | Out-Null }
+    Set-ItemProperty -Path $residentRoot -Name UiResident -Value 1 -Type DWord
+    $uiRes = $null
+    $waker = $null
+    try {
+        $dumpRes = Join-Path $staging 'p3-resident.json'
+        if (Test-Path $dumpRes) { Remove-Item $dumpRes -Force }
+        $uiRes = Start-Process -FilePath $ui -ArgumentList ('--dump-state "' + $dumpRes + '"') -PassThru
+        $dres = Wait-Dump $dumpRes { param($d) $d.phase -eq 'watching' } 30
+        if ($dres -eq $null) {
+            Fail 'resident ui did not connect before close'
+        }
+        else {
+            $closeAsked = $false
+            try { $closeAsked = $uiRes.CloseMainWindow() } catch { $closeAsked = $false }
+            Start-Sleep -Seconds 3
+            $uiRes.Refresh()
+            if ($closeAsked -and -not $uiRes.HasExited -and $uiRes.MainWindowHandle -eq [IntPtr]::Zero) {
+                Pass 'resident console keeps its process with no window after close'
+            }
+            else {
+                Fail ('resident console after close: asked=' + [string]$closeAsked +
+                    ' exited=' + [string]$uiRes.HasExited + ' window=' + [string]$uiRes.MainWindowHandle)
+            }
+            if (-not $uiRes.HasExited) {
+                # Parking drops the backend connection, so the single-client slot must be free.
+                $dumpSlot = Join-Path $staging 'p3-resident-slot.json'
+                if (Test-Path $dumpSlot) { Remove-Item $dumpSlot -Force }
+                $uiSlot = Start-Process -FilePath $ui -ArgumentList ('--dump-state "' + $dumpSlot + '"') -PassThru
+                try {
+                    $dslot = Wait-Dump $dumpSlot { param($d) $d.phase -eq 'watching' } 30
+                    if ($dslot -ne $null) { Pass 'resident parking releases the core client slot' }
+                    else { Fail 'a second console could not connect while one was resident' }
+                }
+                finally {
+                    Stop-Proc $uiSlot
+                }
+                # A plain relaunch signals the wake event instead of starting a second console.
+                $waker = Start-Process -FilePath $ui -PassThru
+                if (-not $waker.WaitForExit(5000)) { Stop-Proc $waker }
+                $woke = $false
+                for ($i = 0; $i -lt 80; $i++) {
+                    $uiRes.Refresh()
+                    if ($uiRes.HasExited) { break }
+                    if ($uiRes.MainWindowHandle -ne [IntPtr]::Zero) { $woke = $true; break }
+                    Start-Sleep -Milliseconds 100
+                }
+                if ($woke) { Pass 'a relaunch wakes the parked console window' }
+                else { Fail 'the parked console did not wake on relaunch' }
+                if ($woke -and -not $uiRes.HasExited) {
+                    $null = Invoke-UiElement $uiRes.Id 'Tile.shortcuts'
+                    $null = Wait-Dump $dumpRes { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' } 10
+                    $exitClicked = Invoke-UiElement $uiRes.Id 'ExitConsoleButton'
+                    if ($exitClicked -and $uiRes.WaitForExit(5000)) {
+                        Pass 'the shortcuts page exit button ends the resident console'
+                    }
+                    else {
+                        Fail ('exit button: clicked=' + [string]$exitClicked + ' exited=' + [string]$uiRes.HasExited)
+                    }
+                }
+            }
+        }
+    }
+    finally {
+        if ($waker -ne $null -and -not $waker.HasExited) { Stop-Proc $waker }
+        if ($uiRes -ne $null -and -not $uiRes.HasExited) { Stop-Proc $uiRes }
+        if ($residentOriginal -ne $null) {
+            Set-ItemProperty -Path $residentRoot -Name UiResident -Value $residentOriginal -Type DWord
+        }
+        else {
+            Remove-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue
+        }
+    }
 
     Step 'startup replay waits for a stable window'
     $null = Invoke-PerfSet benchmarkMode false

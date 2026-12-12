@@ -356,6 +356,8 @@ namespace NUCFix.Ui
             UnsentWriteTest(report, ref failures);
             NavigationTest(report, ref failures);
             LazyPageTest(report, ref failures);
+            PreloadTest(report, ref failures);
+            ResidentTest(report, ref failures);
             DefaultsFileTest(report, ref failures);
             DefaultsTest(report, ref failures);
             MessageEventTest(report, ref failures);
@@ -1670,14 +1672,16 @@ namespace NUCFix.Ui
             SettingsPage page = new SettingsPage();
             page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
             // The numpad row reads the real system toggle, so its current value is not asserted.
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 8 &&
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 9 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
                 page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "屏显提示（OSD）" &&
                 page.RowLabel(4) == "全屏时显示OSD" && page.RowLabel(5) == "全局快捷键" &&
-                page.RowLabel(6) == "切换档位快捷键" && page.RowLabel(7) == "狂暴模式快捷键" &&
+                page.RowLabel(6) == "切换档位快捷键" &&
+                page.RowLabel(7) == "狂暴模式快捷键" && page.RowLabel(8) == "控制台启动增强" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
-                page.RowState(5) == "ready" && page.RowState(6) == "ready" && page.RowState(7) == "ready" &&
+                page.RowState(5) == "ready" && page.RowState(6) == "ready" &&
+                page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
                 page.RowCurrent(3) == "当前：关",
                 "shortcuts: numpad sits above the OSD rows and the switches render live state");
@@ -1739,11 +1743,12 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 8 &&
+            Check(report, ref failures, unreadPage.RowCount == 9 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "ready" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "ready" && unreadPage.RowState(5) == "ready" &&
                 unreadPage.RowState(6) == "ready" && unreadPage.RowState(7) == "ready" &&
+                unreadPage.RowState(8) == "ready" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(3) &&
                 unreadPage.RowEnabled(2) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
@@ -1754,11 +1759,12 @@ namespace NUCFix.Ui
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 8 &&
+            Check(report, ref failures, unsupported.RowCount == 9 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
                 unsupported.RowState(2) == "ready" && unsupported.RowState(3) == "unsupported" &&
                 unsupported.RowState(4) == "ready" && unsupported.RowState(5) == "ready" &&
                 unsupported.RowState(6) == "ready" && unsupported.RowState(7) == "ready" &&
+                unsupported.RowState(8) == "ready" &&
                 !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(3) &&
                 unsupported.RowEnabled(2) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
@@ -1768,13 +1774,14 @@ namespace NUCFix.Ui
 
             SettingsPage disconnected = new SettingsPage();
             disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
-            Check(report, ref failures, disconnected.RowCount == 8 &&
+            Check(report, ref failures, disconnected.RowCount == 9 &&
                 disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
                 disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
                 disconnected.RowState(4) == "locked" && !disconnected.RowEnabled(4) &&
                 disconnected.RowState(5) == "locked" && !disconnected.RowEnabled(5) &&
                 disconnected.RowState(6) == "locked" && !disconnected.RowEnabled(6) &&
                 disconnected.RowState(7) == "locked" && !disconnected.RowEnabled(7) &&
+                disconnected.RowState(8) == "locked" && !disconnected.RowEnabled(8) &&
                 !disconnected.SelectValue("numLock", "true") &&
                 !disconnected.SelectValue("keyOsd", "true") &&
                 !disconnected.SelectValue("hotkeyProfileNext", "Ctrl+Shift+Alt+J") &&
@@ -1975,8 +1982,14 @@ namespace NUCFix.Ui
                 CallWindow(window, "OpenTile", "shortcuts");
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
-                    UiState.GetInt(dump, "shortcutRowCount") == 8,
-                    "osd dump: the shortcuts page renders eight rows");
+                    UiState.GetInt(dump, "shortcutRowCount") == 9,
+                    "osd dump: the shortcuts page renders nine rows");
+                SettingsPage shortcutsPage = (SettingsPage)typeof(MainWindow)
+                    .GetProperty("_settingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
+                Check(report, ref failures, shortcutsPage != null && shortcutsPage.ExitButton != null
+                    && "退出控制台".Equals(shortcutsPage.ExitButton.Content as string)
+                    && shortcutsPage.ExitButton.Width == 120,
+                    "shortcuts: the page offers an explicit exit button");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&
@@ -3505,6 +3518,81 @@ namespace NUCFix.Ui
             }
         }
 
+        private static readonly string[] HiddenPageStoreNames =
+        {
+            "_monitorPageStore", "_settingsPageStore", "_profileConfigPageStore",
+            "_powerWallPageStore", "_lightingPageStore", "_fanPageStore", "_displayPageStore"
+        };
+
+        // Showing the window fires ContentRendered, which starts the idle preload. Pumping the
+        // dispatcher at ApplicationIdle lets the one-page-per-turn loop finish.
+        private static void PreloadTest(StringBuilder report, ref int failures)
+        {
+            MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, null, false);
+            try
+            {
+                window.Show();
+                for (int i = 0; i < 60 && HiddenPagesAbsent(window, HiddenPageStoreNames); i++)
+                {
+                    window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate { }));
+                    Thread.Sleep(10);
+                }
+                Check(report, ref failures, !HiddenPagesAbsent(window, HiddenPageStoreNames),
+                    "preload: idle turns build every hidden page after the first frame");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static void ResidentTest(StringBuilder report, ref int failures)
+        {
+            // Rewriting the current value keeps the user's setting intact even if the run aborts;
+            // a value that did not exist before is deleted again so the hive returns to baseline.
+            bool hadValue = false;
+            try
+            {
+                using (Microsoft.Win32.RegistryKey key =
+                    Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+                {
+                    hadValue = key != null && key.GetValue("UiResident") != null;
+                }
+            }
+            catch
+            {
+            }
+            try
+            {
+                bool before = UiResidency.Enabled;
+                UiResidency.Write(before);
+                Check(report, ref failures, UiResidency.Enabled == before,
+                    "resident: the stored toggle round-trips without changing the saved value");
+            }
+            finally
+            {
+                if (!hadValue)
+                {
+                    try
+                    {
+                        using (Microsoft.Win32.RegistryKey key =
+                            Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix", true))
+                        {
+                            if (key != null)
+                            {
+                                key.DeleteValue("UiResident", false);
+                                if (key.ValueCount == 0)
+                                    Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+
         // The lazy path only exists without a dump path: Dump materializes every page so the gates
         // keep their structure assertions. This drives the normal tray-launched shape instead.
         private static void LazyPageTest(StringBuilder report, ref int failures)
@@ -3512,9 +3600,7 @@ namespace NUCFix.Ui
             MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, null, false);
             try
             {
-                string[] stores = { "_monitorPageStore", "_settingsPageStore", "_profileConfigPageStore",
-                    "_powerWallPageStore", "_lightingPageStore", "_fanPageStore", "_displayPageStore" };
-                Check(report, ref failures, HiddenPagesAbsent(window, stores),
+                Check(report, ref failures, HiddenPagesAbsent(window, HiddenPageStoreNames),
                     "lazy: hidden pages are not built before the first snapshot");
 
                 Dictionary<string, object> snapshot = Snapshot(true, true, "");
@@ -3529,7 +3615,7 @@ namespace NUCFix.Ui
                         { { "Usage", "55" }, { "Temperature", "81" } } } } }
                 };
                 CallWindow(window, "OnSnapshot", snapshot, false, false);
-                Check(report, ref failures, HiddenPagesAbsent(window, stores),
+                Check(report, ref failures, HiddenPagesAbsent(window, HiddenPageStoreNames),
                     "lazy: a snapshot does not build hidden pages");
 
                 CallWindow(window, "NavigateTo", "monitor");
