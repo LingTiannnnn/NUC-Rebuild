@@ -11,6 +11,11 @@ namespace NUCFix.Osd
 
         public static bool CapsOn()
         {
+            // GetKeyState reports the toggle as of the last input message this thread retrieved;
+            // one non-consuming peek synchronizes that copy. Looping would spin forever because
+            // PM_NOREMOVE leaves the message in the queue.
+            MSG msg;
+            PeekMessage(out msg, IntPtr.Zero, 0, 0, PmNoremove);
             return (GetKeyState(VkCapital) & 1) != 0;
         }
 

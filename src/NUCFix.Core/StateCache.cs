@@ -466,6 +466,10 @@ namespace NUCFix.Core
         // miss events that arrive and expire between two frames.
         public void SetOsdEvent(OsdType type, int status)
         {
+            // CapsLock and NumPad are rendered by the OSD process from the local system key state:
+            // the vendor status is unreliable and its callback lands ~200ms late. Dropping them
+            // here keeps the sequence axis for codes Core actually forwards.
+            if (type == OsdType.CapsLock || type == OsdType.NumPad) return;
             SetOsd(type.ToString(), status, "vendor");
         }
 
@@ -499,10 +503,17 @@ namespace NUCFix.Core
 
         public void OsdCursor(out string type, out long seq)
         {
+            string origin;
+            OsdCursor(out type, out seq, out origin);
+        }
+
+        public void OsdCursor(out string type, out long seq, out string origin)
+        {
             lock (_gate)
             {
                 type = _osdType;
                 seq = _osdSeq;
+                origin = _osdOrigin;
             }
         }
 

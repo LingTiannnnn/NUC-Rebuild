@@ -74,6 +74,18 @@ namespace NUCFix.Osd
             };
             hotkeys.Tick();
 
+            // CapsLock and NumLock come from the local system key state on the raw key-down: the
+            // vendor's status is unreliable and its callback lands ~200ms later. Core drops those
+            // two vendor codes, so this is the only trigger and the text is read here.
+            hotkeys.LocalToggle += delegate(string toggle)
+            {
+                if (!renderEnabled) return;
+                string text = toggle == "CapsLock"
+                    ? OsdCodes.DescribeCaps(OsdKeyState.CapsOn())
+                    : OsdCodes.DescribeNumPad(OsdKeyState.NumPadOn());
+                PresentIfAllowed(overlay, text);
+            };
+
             DispatcherTimer hotkeyPoll = new DispatcherTimer();
             hotkeyPoll.Interval = TimeSpan.FromSeconds(1);
             hotkeyPoll.Tick += delegate { hotkeys.Tick(); };
@@ -108,10 +120,7 @@ namespace NUCFix.Osd
                     lastSeq = seq;
 
                     string type = frame.ContainsKey("type") ? frame["type"] as string : null;
-                    string text;
-                    if (type == "CapsLock") text = OsdCodes.DescribeCaps(OsdKeyState.CapsOn());
-                    else if (type == "NumPad") text = OsdCodes.DescribeNumPad(OsdKeyState.NumPadOn());
-                    else text = OsdCodes.Describe(type, OsdCodes.ParseStatus(
+                    string text = OsdCodes.Describe(type, OsdCodes.ParseStatus(
                         frame.ContainsKey("status") ? frame["status"] : null));
                     if (text.Length == 0) return;
                     PresentIfAllowed(overlay, text);

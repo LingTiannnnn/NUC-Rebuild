@@ -160,6 +160,8 @@ namespace NUCFix.Core
                 && !Engine.ShouldRefreshProfiles("FnLock", 5, 4)
                 && !Engine.ShouldRefreshProfiles("", 0, 0),
                 "engine: repeated or unrelated OSD events do not re-read profiles");
+            Check(Engine.ShouldSkipProfilesRead("core") && !Engine.ShouldSkipProfilesRead("vendor"),
+                "engine: a core-origin performance frame skips the profile re-read");
             Check(Engine.ShouldExitBenchmark("PerformanceMode", true)
                 && !Engine.ShouldExitBenchmark("PerformanceMode", false)
                 && !Engine.ShouldExitBenchmark("FnLock", true),
@@ -2182,19 +2184,20 @@ namespace NUCFix.Core
 
             cache.SetOsdEvent(OsdType.FnLock, 1);
             cache.SetOsdEvent(OsdType.CapsLock, 0);
+            cache.SetOsdEvent(OsdType.NumPad, 0);
             Dictionary<string, object> frame = cache.OsdFrame();
-            Check(Convert.ToInt64(frame["seq"], CultureInfo.InvariantCulture) == 2,
-                "osd: every code advances the sequence");
-            Check((string)frame["type"] == "CapsLock"
-                && Convert.ToInt32(frame["status"], CultureInfo.InvariantCulture) == 0,
+            Check(Convert.ToInt64(frame["seq"], CultureInfo.InvariantCulture) == 1,
+                "osd: CapsLock and NumPad are not forwarded and do not advance the sequence");
+            Check((string)frame["type"] == "FnLock"
+                && Convert.ToInt32(frame["status"], CultureInfo.InvariantCulture) == 1,
                 "osd: frame keeps the vendor type and raw status");
             Check(((string)frame["atUtc"]).Length != 0 && !(bool)frame["enabled"],
                 "osd: a code does not imply the flag is on");
 
             Dictionary<string, object> after = cache.Build();
-            Check(Convert.ToInt64(after["osdSeq"], CultureInfo.InvariantCulture) == 2
-                && (string)after["osdType"] == "CapsLock"
-                && Convert.ToInt32(after["osdStatus"], CultureInfo.InvariantCulture) == 0,
+            Check(Convert.ToInt64(after["osdSeq"], CultureInfo.InvariantCulture) == 1
+                && (string)after["osdType"] == "FnLock"
+                && Convert.ToInt32(after["osdStatus"], CultureInfo.InvariantCulture) == 1,
                 "osd: snapshot mirrors the last frame");
             Check(!(bool)after["keyOsdKnown"], "osd: codes do not mark the flag as read");
 

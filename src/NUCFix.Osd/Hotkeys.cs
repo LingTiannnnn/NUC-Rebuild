@@ -121,21 +121,65 @@ namespace NUCFix.Osd
     internal sealed class Hotkeys : IDisposable
     {
         private const int WmHotkey = 0x0312;
+        private const int WmInput = 0x00FF;
         private const int ProfileNextId = 1;
         private const int BenchmarkId = 2;
+        private const int VkCapital = 0x14;
+        private const int VkNumLock = 0x90;
+        private const uint RidInput = 0x10000003;
+        private const uint RidevInputSink = 0x00000100;
+        private const uint RidevRemove = 0x00000001;
+        private const uint RimTypeKeyboard = 1;
         private static readonly IntPtr HwndMessage = new IntPtr(-3);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawInputDevice
+        {
+            public ushort UsagePage;
+            public ushort Usage;
+            public uint Flags;
+            public IntPtr Target;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawInputHeader
+        {
+            public uint Type;
+            public uint Size;
+            public IntPtr Device;
+            public IntPtr WParam;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RawKeyboard
+        {
+            public ushort MakeCode;
+            public ushort Flags;
+            public ushort Reserved;
+            public ushort VKey;
+            public uint Message;
+            public uint ExtraInformation;
+        }
 
         private HwndSource _source;
         private HotkeyBinding _profileNext;
         private HotkeyBinding _benchmark;
         private bool _profileNextRegistered;
         private bool _benchmarkRegistered;
+        private IntPtr _rawBuffer;
+        private int _rawHeaderSize;
+        private bool _rawRegistered;
 
         public event Action<string> Pressed;
+
+        // Raised on a raw CapsLock or NumLock key-down. The OSD renders these from the local
+        // system key state because the vendor's status is unreliable and its callback adds ~200ms.
+        public event Action<string> LocalToggle;
 
         // "Registered" means held or intentionally cleared; Tick uses it to decide retries.
         public bool ProfileNextRegistered { get { return _profileNextRegistered; } }
         public bool BenchmarkRegistered { get { return _benchmarkRegistered; } }
+        public bool RawInputRegistered { get { return _rawRegistered; } }
 
         public void Apply(HotkeyBinding profileNext, HotkeyBinding benchmark)
         {
@@ -166,6 +210,57 @@ namespace NUCFix.Osd
             parameters.WindowStyle = 0;
             _source = new HwndSource(parameters);
             _source.AddHook(WndProc);
+            RegisterRaw();
+        }
+
+        // Local CapsLock/NumLock detection must outlive the hotkey preference, so the window is
+        // kept alive even when the bindings are disabled; only the hotkeys are unregistered.
+        public void EnsureStarted()
+        {
+            EnsureWindow();
+        }
+
+        public void UnregisterAll()
+        {
+            if (_source == null) return;
+            UnregisterHotKey(_source.Handle, ProfileNextId);
+            UnregisterHotKey(_source.Handle, BenchmarkId);
+            _profileNextRegistered = false;
+            _benchmarkRegistered = false;
+        }
+
+        private void RegisterRaw()
+        {
+            _rawHeaderSize = Marshal.SizeOf(typeof(RawInputHeader));
+            if (_rawBuffer == IntPtr.Zero) _rawBuffer = Marshal.AllocHGlobal(64);
+            RawInputDevice[] devices = new RawInputDevice[1];
+            devices[0].UsagePage = 1;
+            devices[0].Usage = 6;
+            devices[0].Flags = RidevInputSink;
+            devices[0].Target = _source.Handle;
+            _rawRegistered = RegisterRawInputDevices(devices, 1, (uint)Marshal.SizeOf(typeof(RawInputDevice)));
+        }
+
+        // Raw Input only timestamps the key-down; the text is read from the OS toggle when the
+        // renderer handles the event, where the thread's key-state copy is already fresh.
+        private void HandleRawInput(IntPtr lParam)
+        {
+            if (_rawBuffer == IntPtr.Zero) return;
+            uint size = 64;
+            uint copied = GetRawInputData(lParam, RidInput, _rawBuffer, ref size, (uint)_rawHeaderSize);
+            if (copied == 0 || copied == unchecked((uint)-1)) return;
+            RawInputHeader header = (RawInputHeader)Marshal.PtrToStructure(_rawBuffer, typeof(RawInputHeader));
+            if (header.Type != RimTypeKeyboard) return;
+            RawKeyboard kb = (RawKeyboard)Marshal.PtrToStructure(
+                new IntPtr(_rawBuffer.ToInt64() + _rawHeaderSize), typeof(RawKeyboard));
+            if ((kb.Flags & 1) != 0) return; // key break
+            string type = kb.VKey == VkCapital ? "CapsLock"
+                : kb.VKey == VkNumLock ? "NumPad" : null;
+            if (type == null) return;
+            Action<string> handler = LocalToggle;
+            if (handler == null) return;
+            try { handler(type); }
+            catch { }
         }
 
         private bool Register(int id, HotkeyBinding binding)
@@ -179,6 +274,11 @@ namespace NUCFix.Osd
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == WmInput)
+            {
+                HandleRawInput(lParam);
+                return IntPtr.Zero;
+            }
             if (msg == WmHotkey)
             {
                 int id = wParam.ToInt32();
@@ -196,6 +296,21 @@ namespace NUCFix.Osd
 
         public void Dispose()
         {
+            if (_rawRegistered)
+            {
+                RawInputDevice[] remove = new RawInputDevice[1];
+                remove[0].UsagePage = 1;
+                remove[0].Usage = 6;
+                remove[0].Flags = RidevRemove;
+                remove[0].Target = IntPtr.Zero;
+                RegisterRawInputDevices(remove, 1, (uint)Marshal.SizeOf(typeof(RawInputDevice)));
+                _rawRegistered = false;
+            }
+            if (_rawBuffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(_rawBuffer);
+                _rawBuffer = IntPtr.Zero;
+            }
             if (_source == null) return;
             UnregisterHotKey(_source.Handle, ProfileNextId);
             UnregisterHotKey(_source.Handle, BenchmarkId);
@@ -211,6 +326,12 @@ namespace NUCFix.Osd
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
     }
 
     // Bindings are a UI-local preference in the same hive as the fullscreen toast flag, so they
@@ -262,6 +383,12 @@ namespace NUCFix.Osd
             remove { _hotkeys.Pressed -= value; }
         }
 
+        public event Action<string> LocalToggle
+        {
+            add { _hotkeys.LocalToggle += value; }
+            remove { _hotkeys.LocalToggle -= value; }
+        }
+
         // _registered means "these texts have been applied", not "both keys are held": a combo
         // occupied by another program at logon must be retried, and the poll is the only retry.
         internal static string TickAction(bool applied, bool sameTexts, bool profileOk, bool benchmarkOk)
@@ -290,9 +417,13 @@ namespace NUCFix.Osd
             HotkeyPrefs.Read(out enabled, out profileText, out benchmarkText);
             Enabled = enabled;
 
+            // The window also carries local CapsLock/NumLock detection, so it is created even
+            // when the hotkey preference is off; disabling only drops the hotkey registrations.
+            _hotkeys.EnsureStarted();
+
             if (!enabled)
             {
-                if (_registered) { _hotkeys.Dispose(); _registered = false; }
+                if (_registered) { _hotkeys.UnregisterAll(); _registered = false; }
                 _appliedProfile = null;
                 _appliedBenchmark = null;
                 _lastLog = null;
@@ -321,7 +452,8 @@ namespace NUCFix.Osd
             LogOnce("profileNext=" + (profileText.Length == 0 ? "(off)" : profileText)
                 + " ok=" + _hotkeys.ProfileNextRegistered
                 + " | benchmark=" + (benchmarkText.Length == 0 ? "(off)" : benchmarkText)
-                + " ok=" + _hotkeys.BenchmarkRegistered);
+                + " ok=" + _hotkeys.BenchmarkRegistered
+                + " | raw=" + _hotkeys.RawInputRegistered);
         }
 
         // The retry runs every second, so an unchanged result must not append a line every

@@ -752,6 +752,14 @@ namespace NUCFix.Core
             return osdType == "PerformanceMode" && osdSeq != lastSeq;
         }
 
+        // A core-origin PerformanceMode frame is Core's own confirmed write, so the profiles
+        // cache is already current; re-reading it would only hold the worker and delay the next
+        // hotkey press.
+        internal static bool ShouldSkipProfilesRead(string origin)
+        {
+            return origin == "core";
+        }
+
         // The vendor hotkey changes the saved profile under benchmark but benchmark keeps
         // overriding it; unlike Whisper the vendor does not exit benchmark itself, so the
         // first performance-key event exits it on our side before the profile is re-read.
@@ -1010,7 +1018,8 @@ namespace NUCFix.Core
         {
             string type;
             long seq;
-            _cache.OsdCursor(out type, out seq);
+            string origin;
+            _cache.OsdCursor(out type, out seq, out origin);
             if (!ShouldRefreshProfiles(type, seq, _lastProfileOsdSeq)) return;
             _lastProfileOsdSeq = seq;
             UniwillClient client = _client;
@@ -1030,7 +1039,10 @@ namespace NUCFix.Core
                 ApplyWriteOutcome(_cache, write);
                 _log.Write("performance hotkey exited benchmark confirmed=" + write.Confirmed);
             }
-            try { client.ReadProfiles(); } catch { }
+            if (!ShouldSkipProfilesRead(origin))
+            {
+                try { client.ReadProfiles(); } catch { }
+            }
         }
 
         private void RunReplayItem(ReplayItem item)
