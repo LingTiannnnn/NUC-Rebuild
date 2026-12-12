@@ -149,6 +149,7 @@ namespace NUCFix.Ui
                     _settingsPageStore.BackRequested += delegate { BackToControl(); };
                     _settingsPageStore.ProfileConfigRequested += delegate { OpenProfileConfig(); };
                     _settingsPageStore.PowerWallRequested += delegate { OpenPowerWall(); };
+                    _settingsPageStore.ExitRequested += delegate { RequestConsoleExit(); };
                 }
                 return _settingsPageStore;
             }
@@ -237,6 +238,37 @@ namespace NUCFix.Ui
             DisplayPage display = _displayPage;
         }
 
+        // After the first frame, build the hidden pages one per idle turn. ApplicationIdle yields
+        // to input, render and the Normal-priority snapshot, so a fast click never waits behind
+        // preload. Reading a lazy accessor is a no-op once its page already exists.
+        private void PostPreload(int step)
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
+                new Action(delegate { PreloadStep(step); }));
+        }
+
+        private void PreloadStep(int step)
+        {
+            if (step >= 7 || Dispatcher.HasShutdownStarted) return;
+            if (_writeActive)
+            {
+                PostPreload(step);
+                return;
+            }
+            switch (step)
+            {
+                case 0: { LightingPage page = _lightingPage; break; }
+                case 1: { MonitorPage page = _monitorPage; break; }
+                case 2: { DisplayPage page = _displayPage; break; }
+                case 3: { SettingsPage page = _settingsPage; break; }
+                case 4: { FanPage page = _fanPage; break; }
+                case 5: { PowerWallPage page = _powerWallPage; break; }
+                case 6: { ProfileConfigPage page = _profileConfigPage; break; }
+            }
+            PostPreload(step + 1);
+        }
+
         public MainWindow(string pipe, int intervalMs, string dumpPath, bool refreshOnce)
             : this(pipe, intervalMs, dumpPath, refreshOnce, "control", null, null)
         {
@@ -301,6 +333,7 @@ namespace NUCFix.Ui
             _client = new CorePipeClient(pipe, intervalMs, OnSnapshot, OnPhase);
             _writeClient = _client;
             Loaded += delegate { _client.Start(); };
+            ContentRendered += delegate { PostPreload(0); };
             Closed += delegate
             {
                 _client.Dispose();
@@ -1041,14 +1074,26 @@ namespace NUCFix.Ui
             }
         }
 
+        private void RequestConsoleExit()
+        {
+            if (_writeActive)
+            {
+                AppendMessage(StatusLevel.Wait, "写入进行中，完成后才能退出");
+                return;
+            }
+            Application.Current.Shutdown();
+        }
+
         private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
         {
             if (writes.Count == 0 && (_settingsPage.StagedNumLockPreference().Length > 0
                 || _settingsPage.StagedFullscreenPreference().Length > 0
+                || _settingsPage.StagedResidentPreference().Length > 0
                 || _settingsPage.HasPendingHotkeys()))
             {
                 _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
+                _settingsPage.ApplyResidentPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, false, "");
                 AppendMessage(StatusLevel.Ok, "本地偏好已应用");
@@ -1060,6 +1105,7 @@ namespace NUCFix.Ui
             {
                 _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
+                _settingsPage.ApplyResidentPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
@@ -1328,6 +1374,7 @@ namespace NUCFix.Ui
                 {
                     _settingsPageStore.ApplyNumLockPreference();
                     _settingsPageStore.ApplyFullscreenPreference();
+                    _settingsPageStore.ApplyResidentPreference();
                     _settingsPageStore.ApplyHotkeyPreferences();
                 }
                 _writePage = null;

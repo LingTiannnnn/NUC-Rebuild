@@ -112,6 +112,10 @@ namespace NUCFix.Ui
             new ControlSpec("hotkeyBenchmark", "shortcuts", "狂暴模式快捷键",
                 new string[] { }, HotkeyLabel);
 
+        public static readonly ControlSpec ResidentPreference =
+            new ControlSpec("uiResident", "shortcuts", "控制台启动增强",
+                new string[] { "false", "true" }, BoolLabel);
+
         private static string HotkeyLabel(string value)
         {
             return value == HotkeySpec.Off ? "未设置" : value;
@@ -125,6 +129,7 @@ namespace NUCFix.Ui
             }
             if (item == NumLockPreference.Item) return NumLockPreference;
             if (item == FullscreenPreference.Item) return FullscreenPreference;
+            if (item == ResidentPreference.Item) return ResidentPreference;
             if (item == HotkeyEnabledPreference.Item) return HotkeyEnabledPreference;
             if (item == HotkeyProfileNextSpec.Item) return HotkeyProfileNextSpec;
             if (item == HotkeyBenchmarkSpec.Item) return HotkeyBenchmarkSpec;
@@ -183,6 +188,7 @@ namespace NUCFix.Ui
                 || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
                 || item == "numLock"
                 || item == "osdFullscreen"
+                || item == "uiResident"
                 || item == "hotkeyEnabled"
                 || item == "hotkeyProfileNext"
                 || item == "hotkeyBenchmark"
@@ -450,6 +456,7 @@ namespace NUCFix.Ui
         private StackPanel _rowsPanel;
         private TextBlock _status;
         private Button _applyButton;
+        private Button _exitButton;
         private readonly List<RowView> _rows = new List<RowView>();
         private readonly Dictionary<string, string> _staged = new Dictionary<string, string>(StringComparer.Ordinal);
         private List<CatalogItem> _catalogItems = new List<CatalogItem>();
@@ -462,6 +469,7 @@ namespace NUCFix.Ui
         private string _lastCustomLimit = "";
         private string _pendingNumLock = "";
         private string _pendingFullscreen = "";
+        private string _pendingResident = "";
         private string _pendingHotkeyEnabled = "";
         private string _pendingHotkeyProfileNext = "";
         private string _pendingHotkeyBenchmark = "";
@@ -470,11 +478,13 @@ namespace NUCFix.Ui
         public event Action BackRequested;
         public event Action ProfileConfigRequested;
         public event Action PowerWallRequested;
+        public event Action ExitRequested;
 
         public FrameworkElement Root { get; private set; }
         public string CurrentGroup { get; private set; }
         public int RowCount { get { return _rows.Count; } }
         public Button ApplyButton { get { return _applyButton; } }
+        public Button ExitButton { get { return _exitButton; } }
 
         public SettingsPage()
         {
@@ -674,6 +684,11 @@ namespace NUCFix.Ui
             return StagedValue("osdFullscreen");
         }
 
+        public string StagedResidentPreference()
+        {
+            return StagedValue("uiResident");
+        }
+
         public bool HasPendingHotkeys()
         {
             return _pendingHotkeyEnabled.Length > 0 || _pendingHotkeyProfileNext.Length > 0
@@ -705,6 +720,16 @@ namespace NUCFix.Ui
             if (value.Length == 0) return;
             WriteFullscreenFlag(value == "true");
             RemoveStaged("osdFullscreen");
+            UpdateRows();
+        }
+
+        public void ApplyResidentPreference()
+        {
+            string value = _pendingResident;
+            _pendingResident = "";
+            if (value.Length == 0) return;
+            UiResidency.Write(value == "true");
+            RemoveStaged("uiResident");
             UpdateRows();
         }
 
@@ -943,7 +968,7 @@ namespace NUCFix.Ui
 
             if (CurrentGroup == "shortcuts")
             {
-                // Two halves: the switches on the left, the three global-hotkey controls right.
+                // Two halves: the switches on the left, the hotkey and residency controls right.
                 Grid halves = new Grid();
                 halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -957,7 +982,14 @@ namespace NUCFix.Ui
                 _rowsPanel.Children.Add(halves);
 
                 AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen" }, left);
-                AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark" }, right);
+                AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark", "uiResident" }, right);
+
+                Button exit = Theme.BarButton("退出控制台", delegate { RequestExit(); });
+                exit.Width = 120;
+                exit.HorizontalAlignment = HorizontalAlignment.Left;
+                AutomationProperties.SetAutomationId(exit, "ExitConsoleButton");
+                right.Children.Add(exit);
+                _exitButton = exit;
             }
             else
             {
@@ -993,6 +1025,7 @@ namespace NUCFix.Ui
                 ControlSpec spec = ControlSpec.Find(order[i]);
                 if (spec == null) continue;
                 bool local = spec == ControlSpec.NumLockPreference || spec == ControlSpec.FullscreenPreference
+                    || spec == ControlSpec.ResidentPreference
                     || spec == ControlSpec.HotkeyEnabledPreference
                     || spec == ControlSpec.HotkeyProfileNextSpec || spec == ControlSpec.HotkeyBenchmarkSpec;
                 if (!local && FindCatalogItem(spec.Item) == null) continue;
@@ -1069,6 +1102,17 @@ namespace NUCFix.Ui
                 label.FontWeight = FontWeights.Bold;
                 label.Foreground = Theme.Ink;
                 left.Children.Add(label);
+                if (spec.Item == "uiResident")
+                {
+                    // Static caption; row.Note stays a dynamic status slot.
+                    TextBlock hint = new TextBlock();
+                    hint.Text = "驻留后台以加速启动";
+                    hint.FontSize = 10;
+                    hint.Foreground = Theme.Muted;
+                    hint.TextWrapping = TextWrapping.Wrap;
+                    hint.Margin = new Thickness(0, 3, 0, 0);
+                    left.Children.Add(hint);
+                }
                 left.Children.Add(row.Current);
                 left.Children.Add(row.Note);
                 Grid.SetColumn(left, 0);
@@ -1092,7 +1136,8 @@ namespace NUCFix.Ui
                 CatalogItem catalogItem = FindCatalogItem(row.Spec.Item);
                 row.Supported = catalogItem != null && catalogItem.TakenOver &&
                     (string.IsNullOrEmpty(catalogItem.Feature) ? _connected : _features.Contains(catalogItem.Feature));
-                if (row.Spec.Item == "numLock" || row.Spec.Item == "osdFullscreen" || row.Spec.Item == "hotkeyEnabled"
+                if (row.Spec.Item == "numLock" || row.Spec.Item == "osdFullscreen" || row.Spec.Item == "uiResident"
+                    || row.Spec.Item == "hotkeyEnabled"
                     || row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
                     row.Supported = true;
 
@@ -1286,6 +1331,7 @@ namespace NUCFix.Ui
 
             int pending = PendingChanges().Count + (StagedValue("numLock").Length > 0 ? 1 : 0)
                 + (StagedValue("osdFullscreen").Length > 0 ? 1 : 0)
+                + (StagedValue("uiResident").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyEnabled").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyProfileNext").Length > 0 ? 1 : 0)
                 + (StagedValue("hotkeyBenchmark").Length > 0 ? 1 : 0);
@@ -1310,11 +1356,13 @@ namespace NUCFix.Ui
             List<KeyValuePair<string, string>> changes = PendingChanges();
             _pendingNumLock = StagedValue("numLock");
             _pendingFullscreen = StagedValue("osdFullscreen");
+            _pendingResident = StagedValue("uiResident");
             _pendingHotkeyEnabled = StagedValue("hotkeyEnabled");
             _pendingHotkeyProfileNext = StagedValue("hotkeyProfileNext");
             _pendingHotkeyBenchmark = StagedValue("hotkeyBenchmark");
             // Local preferences are captured before the clear below, like the fullscreen flag.
             if (changes.Count == 0 && _pendingNumLock.Length == 0 && _pendingFullscreen.Length == 0
+                && _pendingResident.Length == 0
                 && _pendingHotkeyEnabled.Length == 0 && _pendingHotkeyProfileNext.Length == 0
                 && _pendingHotkeyBenchmark.Length == 0) return;
 
@@ -1328,6 +1376,12 @@ namespace NUCFix.Ui
 
             Action<List<KeyValuePair<string, string>>> handler = ApplyRequested;
             if (handler != null) handler(changes);
+        }
+
+        private void RequestExit()
+        {
+            Action handler = ExitRequested;
+            if (handler != null) handler();
         }
 
         private RowView FindRow(string item)
@@ -1430,6 +1484,11 @@ namespace NUCFix.Ui
             if (spec.Item == "osdFullscreen")
             {
                 value = ReadFullscreenFlag() ? "true" : "false";
+                return true;
+            }
+            if (spec.Item == "uiResident")
+            {
+                value = UiResidency.Enabled ? "true" : "false";
                 return true;
             }
             if (spec.Item == "hotkeyEnabled")

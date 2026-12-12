@@ -54,7 +54,7 @@ if not exist "src\NUCFix.Tray\bin" mkdir "src\NUCFix.Tray\bin"
   /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll ^
   /resource:"LOGO\FinalV1\logo-black.ico",NUCFix.Tray.logo-black ^
   /resource:"LOGO\FinalV1\logo-white.ico",NUCFix.Tray.logo-white ^
-  src\Shared\ConsoleNames.cs src\NUCFix.Tray\*.cs
+  src\Shared\ConsoleNames.cs src\Shared\UiWake.cs src\NUCFix.Tray\*.cs
 if errorlevel 1 exit /b 1
 
 copy /y "src\NUCFix.Tray\bin\NUCFix.Tray.exe" "src\NUCFix.Core\bin\NUCFix.Tray.exe" >nul
@@ -74,7 +74,7 @@ if not exist "src\NUCFix.Ui\bin" mkdir "src\NUCFix.Ui\bin"
   /lib:"%CSCDIR%WPF" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll /r:System.Management.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
-  src\NUCFix.Ui\*.cs
+  src\Shared\UiWake.cs src\NUCFix.Ui\*.cs
 if errorlevel 1 exit /b 1
 
 copy /y "config\console-defaults.json" "src\NUCFix.Ui\bin\console-defaults.json" >nul

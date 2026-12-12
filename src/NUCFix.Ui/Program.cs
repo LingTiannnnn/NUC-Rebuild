@@ -67,10 +67,14 @@ namespace NUCFix.Ui
                 }
             }
 
+            // A resident console owns the wake event; signal it instead of starting a second one.
+            // Diagnostic launches (dump/set-once) must run their own instance to produce output.
+            if (dumpPath == null && setOnce.Count == 0 && UiWake.TrySignal()) return 0;
+
             Application app = new Application();
-            app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            MainWindow window = new MainWindow(pipe, interval, dumpPath, refreshOnce, initialPage, defaultsPath, setOnce);
-            app.Run(window);
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            UiHost host = new UiHost(app, pipe, interval, dumpPath, refreshOnce, initialPage, defaultsPath, setOnce);
+            host.Start();
             return 0;
         }
     }

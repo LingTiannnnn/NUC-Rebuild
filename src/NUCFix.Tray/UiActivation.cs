@@ -44,8 +44,12 @@ namespace NUCFix.Tray
             IntPtr window = FindMainWindow(sessionId);
             if (window == IntPtr.Zero && AnyProcess(sessionId))
             {
+                // A resident console has no window; ask it to show one. No-op when nobody is
+                // resident, so the "building its window" case below is unchanged.
+                UiWake.TrySignal();
+
                 // A UI that is still building its window must not be started twice.
-                for (int attempt = 0; attempt < 15 && window == IntPtr.Zero; attempt++)
+                for (int attempt = 0; attempt < 20 && window == IntPtr.Zero; attempt++)
                 {
                     Thread.Sleep(100);
                     window = FindMainWindow(sessionId);
