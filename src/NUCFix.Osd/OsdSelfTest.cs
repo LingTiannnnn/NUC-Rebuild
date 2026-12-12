@@ -30,6 +30,7 @@ namespace NUCFix.Osd
             TextSegments();
             FullscreenGeometry();
             OverlayBehaviour();
+            RowStack();
             PowerBaseline();
             PipeRead();
 
@@ -248,6 +249,13 @@ namespace NUCFix.Osd
             Check(OsdOverlay.HideDelayMs == 1500, "osd overlay: auto-hide delay is 1.5s");
             Check(OsdOverlay.PanelWidth == 180 && OsdOverlay.PanelHeight == 38,
                 "osd overlay: panel is half size while the font stays 17");
+            Check(OsdOverlay.FadeMs == 200 && OsdOverlay.HistoryOpacity == 0.3,
+                "osd overlay: fade-in, row move and fade-out take 200ms; the history row keeps 30%");
+            Check(OsdOverlay.RowPitch == 44
+                && OsdOverlay.RowPitch * 1.25 == Math.Floor(OsdOverlay.RowPitch * 1.25)
+                && OsdOverlay.RowPitch * 1.5 == Math.Floor(OsdOverlay.RowPitch * 1.5)
+                && OsdOverlay.RowPitch * 1.75 == Math.Floor(OsdOverlay.RowPitch * 1.75),
+                "osd overlay: the row pitch is whole device pixels at the standard scalings");
             Check(OsdOverlay.NonActivatingExStyles == 0x080000A0,
                 "osd overlay: extended styles are NOACTIVATE|TOOLWINDOW|TRANSPARENT");
             Check(OsdClient.RetryDelaysMs.Length == 5
@@ -307,6 +315,12 @@ namespace NUCFix.Osd
             OsdSeg[] locked = OsdText.Segment("Win 键已锁定");
             Check(locked.Length == 2 && locked[1].Text == "已锁定",
                 "osd text: the longest state suffix wins over a shorter one");
+        }
+
+        private static bool KeepsPanelSize(OsdOverlay overlay, int index)
+        {
+            Border panel = (Border)overlay.RowLabel(index).Parent;
+            return panel.Width == OsdOverlay.PanelWidth && panel.Height == OsdOverlay.PanelHeight;
         }
 
         private static bool Whole(string text, string color)
@@ -384,16 +398,17 @@ namespace NUCFix.Osd
                         "osd overlay: presenting shows the panel");
                     overlay.Present("大写锁定 开");
                     Check(overlay.Label == "大写锁定 开" && overlay.PanelVisible,
-                        "osd overlay: a new code replaces the label");
+                        "osd overlay: a new code becomes the current row");
                     Check(overlay.Label == OsdText.Join(OsdText.Segment("大写锁定 开")),
                         "osd overlay: the label reads back the joined inlines");
 
-                    TextBlock label = (TextBlock)((Border)overlay.Content).Child;
+                    TextBlock label = overlay.RowLabel(0);
                     Run head = (Run)label.Inlines.FirstInline;
                     Check(label.Inlines.Count == 2
                         && ((SolidColorBrush)head.Foreground).Color == Colors.White,
                         "osd overlay: a state toast keeps a white prefix run");
                     overlay.Present("省电");
+                    label = overlay.RowLabel(0);
                     Run eco = (Run)label.Inlines.FirstInline;
                     Check(overlay.Label == "省电" && label.Inlines.Count == 1
                         && eco.FontWeight == FontWeights.Bold
@@ -414,6 +429,124 @@ namespace NUCFix.Osd
             worker.Start();
             Check(worker.Join(15000), "osd overlay: window checks complete");
             Check(error == null, "osd overlay: window checks run without a window handle"
+                + (error == null ? "" : " (" + error.GetType().Name + ")"));
+        }
+
+        // The stack on a virtual timeline: toasts are presented at chosen ticks and ExpireDue is
+        // walked by hand, so no check here waits on a real timer.
+        private static void RowStack()
+        {
+            Exception error = null;
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    OsdOverlay overlay = new OsdOverlay();
+                    Rect work = SystemParameters.WorkArea;
+
+                    overlay.PresentAt("大写锁定 开", 0);
+                    Check(overlay.RowCount == 1 && overlay.Row(0).Text == "大写锁定 开"
+                        && overlay.Row(0).Role == OsdOverlay.RowRole.Current
+                        && overlay.Row(0).Slot == 0 && overlay.Row(0).Opacity == 1
+                        && overlay.Row(0).DueMs == OsdOverlay.HideDelayMs,
+                        "osd rows: a lone toast is the current row at the bottom slot");
+                    // WPF lands the window on whole device pixels, so the reported top and height
+                    // can sit up to one pixel from what was asked for, half of that sideways.
+                    double pixel = 1 / VisualTreeHelper.GetDpi(overlay).DpiScaleY;
+                    Check(overlay.PanelVisible
+                        && Math.Abs(overlay.Top + overlay.Height - (work.Bottom - 28)) <= pixel + 0.001
+                        && Math.Abs(overlay.Left + overlay.Width / 2 - (work.Left + work.Width / 2)) <= pixel / 2 + 0.001,
+                        "osd rows: the taller window keeps the toast's bottom edge and centre");
+
+                    overlay.PresentAt("大写锁定 关", 400);
+                    Check(overlay.RowCount == 2 && overlay.Label == "大写锁定 关"
+                        && overlay.Row(0).Text == "大写锁定 关" && overlay.Row(0).Slot == 0
+                        && overlay.Row(0).Role == OsdOverlay.RowRole.Current && overlay.Row(0).Opacity == 1,
+                        "osd rows: a new toast is presented in the bottom slot");
+                    Check(overlay.Row(1).Text == "大写锁定 开" && overlay.Row(1).Slot == 1
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.History
+                        && overlay.Row(1).Opacity == OsdOverlay.HistoryOpacity,
+                        "osd rows: the previous toast steps up one slot and keeps 30% opacity");
+                    Check(overlay.Row(1).DueMs == OsdOverlay.HideDelayMs
+                        && overlay.Row(0).DueMs == 400 + OsdOverlay.HideDelayMs,
+                        "osd rows: each row keeps the due time it was presented with");
+                    Check(KeepsPanelSize(overlay, 0) && KeepsPanelSize(overlay, 1),
+                        "osd rows: every row keeps the single-row toast's 180x38 box");
+
+                    overlay.ExpireDue(OsdOverlay.HideDelayMs - 1);
+                    Check(overlay.Row(1).Role == OsdOverlay.RowRole.History,
+                        "osd rows: a row waits for its own due time");
+
+                    overlay.PresentAt("数字键盘 开", 800);
+                    Check(overlay.RowCount == 3 && overlay.Label == "数字键盘 开"
+                        && overlay.Row(0).Role == OsdOverlay.RowRole.Current
+                        && overlay.Row(1).Text == "大写锁定 关"
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.History && overlay.Row(1).Slot == 1,
+                        "osd rows: a third toast steps the second one up to history");
+                    Check(overlay.Row(2).Text == "大写锁定 开" && overlay.Row(2).Slot == 2
+                        && overlay.Row(2).Role == OsdOverlay.RowRole.Retiring && overlay.Row(2).Opacity == 0
+                        && overlay.Row(2).DueMs == OsdOverlay.HideDelayMs,
+                        "osd rows: the old history row moves out one more slot and fades to nothing");
+
+                    overlay.ExpireDue(800 + OsdOverlay.FadeMs);
+                    Check(overlay.RowCount == 2 && overlay.PanelVisible && overlay.Label == "数字键盘 开"
+                        && overlay.Row(1).Text == "大写锁定 关"
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.History,
+                        "osd rows: the pushed-out row is dropped 200ms later without touching the rest");
+
+                    overlay.ExpireDue(400 + OsdOverlay.HideDelayMs);
+                    Check(overlay.RowCount == 2
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.Retiring
+                        && overlay.Row(0).Text == "数字键盘 开"
+                        && overlay.Row(0).Role == OsdOverlay.RowRole.Current && overlay.Row(0).Opacity == 1,
+                        "osd rows: a history row fades on its own due time while the current row stays");
+
+                    overlay.PresentAt("数字键盘 关", 400 + OsdOverlay.HideDelayMs + 100);
+                    Check(overlay.RowCount == 3 && overlay.Label == "数字键盘 关"
+                        && overlay.Row(1).Text == "数字键盘 开" && overlay.Row(1).Slot == 1
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.History
+                        && overlay.Row(1).DueMs == 800 + OsdOverlay.HideDelayMs
+                        && overlay.Row(2).Text == "大写锁定 关" && overlay.Row(2).Slot == 2
+                        && overlay.Row(2).Role == OsdOverlay.RowRole.Retiring,
+                        "osd rows: a fading row is pushed up too and keeps fading");
+
+                    overlay.ExpireDue(400 + OsdOverlay.HideDelayMs + 100 + OsdOverlay.FadeMs);
+                    Check(overlay.RowCount == 2 && overlay.Row(1).Text == "数字键盘 开"
+                        && overlay.Row(0).Text == "数字键盘 关",
+                        "osd rows: a pushed fading row is still dropped on its own schedule");
+
+                    overlay.ExpireDue(800 + OsdOverlay.HideDelayMs);
+                    Check(overlay.RowCount == 2
+                        && overlay.Row(1).Role == OsdOverlay.RowRole.Retiring
+                        && overlay.Row(0).Role == OsdOverlay.RowRole.Current && overlay.Row(0).Opacity == 1
+                        && overlay.PanelVisible,
+                        "osd rows: a row that expires in the history slot leaves the current row alone");
+                    overlay.ExpireDue(800 + OsdOverlay.HideDelayMs + OsdOverlay.FadeMs);
+                    Check(overlay.RowCount == 1 && overlay.Label == "数字键盘 关" && overlay.PanelVisible,
+                        "osd rows: the window stays up while a row remains");
+
+                    overlay.ExpireDue(400 + OsdOverlay.HideDelayMs + 100 + OsdOverlay.HideDelayMs);
+                    overlay.ExpireDue(400 + OsdOverlay.HideDelayMs + 100 + OsdOverlay.HideDelayMs
+                        + OsdOverlay.FadeMs);
+                    Check(overlay.RowCount == 0 && !overlay.PanelVisible,
+                        "osd rows: the window hides itself once the last row is gone");
+
+                    overlay.PresentAt("性能", 9000);
+                    Check(overlay.PanelVisible && overlay.RowCount == 1 && overlay.Label == "性能",
+                        "osd rows: a later toast shows the window again");
+                    overlay.HidePanel();
+                    Check(overlay.RowCount == 0 && !overlay.PanelVisible,
+                        "osd rows: hiding drops every row at once");
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            });
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            Check(worker.Join(15000), "osd rows: stack checks complete");
+            Check(error == null, "osd rows: stack checks run without a window handle"
                 + (error == null ? "" : " (" + error.GetType().Name + ")"));
         }
 

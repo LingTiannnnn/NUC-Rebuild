@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace NUCFix.Osd
@@ -14,15 +16,55 @@ namespace NUCFix.Osd
     internal sealed class OsdOverlay : Window
     {
         public const int HideDelayMs = 1500;
+        public const int FadeMs = 200;
+        public const double PanelWidth = 180;
+        public const double PanelHeight = 38;
+        public const double RowGap = 6;
+        // Whole device pixels at the standard scalings (100/125/150/175%), so a settled history
+        // row is not resampled onto a half pixel.
+        public const double RowPitch = PanelHeight + RowGap;
+        public const double HistoryOpacity = 0.3;
         public const int NonActivatingExStyles = 0x080000A0; // NOACTIVATE | TOOLWINDOW | TRANSPARENT
 
         private const int GwlExStyle = -20;
-        public const double PanelWidth = 180;
-        public const double PanelHeight = 38;
         private const double BottomMargin = 28;
+        // Three rows: the current toast, the one it pushed up, and the travel of the row leaving.
+        private const double WindowHeight = PanelHeight + RowPitch * 2;
 
-        private readonly TextBlock _label;
-        private readonly DispatcherTimer _hide;
+        internal enum RowRole
+        {
+            Current,
+            History,
+            Retiring
+        }
+
+        internal struct RowView
+        {
+            public string Text;
+            public RowRole Role;
+            public int Slot;
+            public double Opacity;
+            public int DueMs;
+        }
+
+        // One toast on screen. DueMs is fixed when the toast is presented: a newer toast pushes
+        // this row up but neither extends nor shortens its stay. GoneMs only counts once the row
+        // is retiring.
+        private sealed class Toast
+        {
+            public Border Panel;
+            public TranslateTransform Move;
+            public TextBlock Label;
+            public RowRole Role;
+            public int Slot;
+            public double Opacity;
+            public int DueMs;
+            public int GoneMs;
+        }
+
+        private readonly Canvas _stack;
+        private readonly List<Toast> _toasts = new List<Toast>(); // oldest first
+        private readonly DispatcherTimer _sweep;
         private bool _shown;
         private byte _lastAcLine = OsdPower.UnknownAcLine;
 
@@ -39,28 +81,15 @@ namespace NUCFix.Osd
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Width = PanelWidth;
-            Height = PanelHeight;
+            Height = WindowHeight;
             Visibility = Visibility.Hidden;
             Title = "NUCFix OSD";
 
-            _label = new TextBlock();
-            _label.FontFamily = new FontFamily("Microsoft YaHei UI");
-            _label.FontSize = 17;
-            _label.FontWeight = FontWeights.SemiBold;
-            _label.Foreground = Brushes.White;
-            _label.HorizontalAlignment = HorizontalAlignment.Center;
-            _label.VerticalAlignment = VerticalAlignment.Center;
-            _label.TextTrimming = TextTrimming.CharacterEllipsis;
+            _stack = new Canvas();
+            Content = _stack;
 
-            Border panel = new Border();
-            panel.Background = new SolidColorBrush(Color.FromArgb(0xCE, 0x22, 0x26, 0x2E));
-            panel.Padding = new Thickness(10, 0, 10, 0);
-            panel.Child = _label;
-            Content = panel;
-
-            _hide = new DispatcherTimer();
-            _hide.Interval = TimeSpan.FromMilliseconds(HideDelayMs);
-            _hide.Tick += delegate { HidePanel(); };
+            _sweep = new DispatcherTimer();
+            _sweep.Tick += delegate { ExpireDue(Environment.TickCount); };
 
             SourceInitialized += delegate
             {
@@ -121,18 +150,20 @@ namespace NUCFix.Osd
 
         // Read the runs that are actually on screen: TextBlock.Text is a dependency property
         // that lags behind programmatic Inline changes until layout runs.
+        private static string TextOf(TextBlock label)
+        {
+            System.Text.StringBuilder builder = new System.Text.StringBuilder();
+            foreach (Inline inline in label.Inlines)
+            {
+                Run run = inline as Run;
+                if (run != null) builder.Append(run.Text);
+            }
+            return builder.ToString();
+        }
+
         public string Label
         {
-            get
-            {
-                System.Text.StringBuilder builder = new System.Text.StringBuilder();
-                foreach (Inline inline in _label.Inlines)
-                {
-                    Run run = inline as Run;
-                    if (run != null) builder.Append(run.Text);
-                }
-                return builder.ToString();
-            }
+            get { return _toasts.Count == 0 ? "" : TextOf(_toasts[_toasts.Count - 1].Label); }
         }
 
         public event Action<string> PowerToast;
@@ -142,19 +173,62 @@ namespace NUCFix.Osd
             get { return Visibility == Visibility.Visible; }
         }
 
+        // Rows counted from the bottom: 0 is the current toast, 1 the history row.
+        internal int RowCount
+        {
+            get { return _toasts.Count; }
+        }
+
+        internal RowView Row(int index)
+        {
+            Toast toast = _toasts[_toasts.Count - 1 - index];
+            RowView view = new RowView();
+            view.Text = TextOf(toast.Label);
+            view.Role = toast.Role;
+            view.Slot = toast.Slot;
+            view.Opacity = toast.Opacity;
+            view.DueMs = toast.DueMs;
+            return view;
+        }
+
+        // A row's text block, for checks on its coloured runs and on the panel that holds it.
+        internal TextBlock RowLabel(int index)
+        {
+            return _toasts[_toasts.Count - 1 - index].Label;
+        }
+
         public void Present(string text)
         {
-            if (string.IsNullOrEmpty(text)) return;
-            if (PanelVisible) HidePanel();
+            PresentAt(text, Environment.TickCount);
+        }
 
-            _label.Inlines.Clear();
-            foreach (OsdSeg segment in OsdText.Segment(text))
+        // nowMs is the caller's idea of the present, which lets the selftest lay toasts out on a
+        // virtual timeline; the renderer always passes the tick count.
+        internal void PresentAt(string text, int nowMs)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+
+            // Every row on screen steps up one slot: the current toast becomes the history row,
+            // the history row leaves, and a row that is already fading keeps its own fade.
+            foreach (Toast toast in _toasts)
             {
-                Run run = new Run(segment.Text);
-                run.Foreground = BrushFor(segment.Color);
-                run.FontWeight = segment.Bold ? FontWeights.Bold : FontWeights.SemiBold;
-                _label.Inlines.Add(run);
+                toast.Slot++;
+                MoveTo(toast);
+                if (toast.Role == RowRole.Current)
+                {
+                    toast.Role = RowRole.History;
+                    FadeTo(toast, HistoryOpacity, EasingMode.EaseOut);
+                }
+                else if (toast.Role == RowRole.History)
+                {
+                    Retire(toast, EasingMode.EaseOut, nowMs);
+                }
             }
+
+            Toast fresh = AddToast(text);
+            fresh.DueMs = nowMs + HideDelayMs;
+            FadeTo(fresh, 1, EasingMode.EaseOut);
+
             Position();
             if (!_shown)
             {
@@ -165,22 +239,145 @@ namespace NUCFix.Osd
             {
                 Visibility = Visibility.Visible;
             }
-
-            _hide.Stop();
-            _hide.Start();
+            ArmSweep();
         }
 
+        // The one clock behind the stack: a row starts fading when its own due time passes and is
+        // dropped FadeMs later, whatever newer rows are doing. Tick-count differences stay right
+        // across the counter's wrap. Pure in nowMs so the selftest can walk it without waiting.
+        internal int ExpireDue(int nowMs)
+        {
+            foreach (Toast toast in _toasts)
+            {
+                if (toast.Role != RowRole.Retiring && nowMs - toast.DueMs >= 0)
+                    Retire(toast, EasingMode.EaseIn, nowMs);
+            }
+            for (int i = _toasts.Count - 1; i >= 0; i--)
+            {
+                if (_toasts[i].Role != RowRole.Retiring || nowMs - _toasts[i].GoneMs < 0) continue;
+                Remove(_toasts[i]);
+                _toasts.RemoveAt(i);
+            }
+            if (_toasts.Count == 0) HidePanel();
+            else ArmSweep();
+            return _toasts.Count;
+        }
+
+        // Drops the whole stack at once, fades included: a Core that stopped must not leave rows
+        // waiting for the rest of an animation.
         public void HidePanel()
         {
-            _hide.Stop();
+            _sweep.Stop();
+            foreach (Toast toast in _toasts) Remove(toast);
+            _toasts.Clear();
             Visibility = Visibility.Hidden;
+        }
+
+        private Toast AddToast(string text)
+        {
+            TextBlock label = new TextBlock();
+            label.FontFamily = new FontFamily("Microsoft YaHei UI");
+            label.FontSize = 17;
+            label.FontWeight = FontWeights.SemiBold;
+            label.Foreground = Brushes.White;
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.VerticalAlignment = VerticalAlignment.Center;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            foreach (OsdSeg segment in OsdText.Segment(text))
+            {
+                Run run = new Run(segment.Text);
+                run.Foreground = BrushFor(segment.Color);
+                run.FontWeight = segment.Bold ? FontWeights.Bold : FontWeights.SemiBold;
+                label.Inlines.Add(run);
+            }
+
+            // The bottom slot is where the single-row toast always sat, and a row only ever moves
+            // up from there. Opacity starts at 0 so nothing is drawn before the fade-in begins.
+            Toast toast = new Toast();
+            toast.Label = label;
+            toast.GoneMs = int.MaxValue;
+            Border panel = new Border();
+            // A Canvas does not stretch its children, so the panel carries the single-row toast's
+            // size itself; without it the box shrinks to the text plus padding.
+            panel.Width = PanelWidth;
+            panel.Height = PanelHeight;
+            panel.Background = new SolidColorBrush(Color.FromArgb(0xCE, 0x22, 0x26, 0x2E));
+            panel.Padding = new Thickness(10, 0, 10, 0);
+            panel.Child = label;
+            panel.Opacity = 0;
+            TranslateTransform move = new TranslateTransform();
+            panel.RenderTransform = move;
+            Canvas.SetLeft(panel, 0);
+            Canvas.SetTop(panel, WindowHeight - PanelHeight);
+            toast.Panel = panel;
+            toast.Move = move;
+            _stack.Children.Add(panel);
+            _toasts.Add(toast);
+            return toast;
+        }
+
+        // Every change on screen takes FadeMs. Each animation starts from the value on screen
+        // right now, so a row retargeted while it is still moving (a third toast inside the
+        // 200ms) carries on instead of jumping.
+        private static DoubleAnimation Fade(double from, double to, EasingMode ease)
+        {
+            DoubleAnimation animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(FadeMs));
+            animation.EasingFunction = new CubicEase { EasingMode = ease };
+            return animation;
+        }
+
+        private static void MoveTo(Toast toast)
+        {
+            toast.Move.BeginAnimation(TranslateTransform.YProperty,
+                Fade(toast.Move.Y, -toast.Slot * RowPitch, EasingMode.EaseOut));
+        }
+
+        private static void FadeTo(Toast toast, double opacity, EasingMode ease)
+        {
+            toast.Panel.BeginAnimation(UIElement.OpacityProperty,
+                Fade(toast.Panel.Opacity, opacity, ease));
+            toast.Opacity = opacity;
+        }
+
+        // A retiring row is never retargeted: its fade keeps its own clock and it is dropped
+        // FadeMs after it started.
+        private static void Retire(Toast toast, EasingMode ease, int nowMs)
+        {
+            toast.Role = RowRole.Retiring;
+            toast.GoneMs = nowMs + FadeMs;
+            FadeTo(toast, 0, ease);
+        }
+
+        // One timer for the stack, always aimed at the nearest due or removal time. It is aimed
+        // rather than restarted at a fixed delay: that is what keeps each row's countdown its own.
+        private void ArmSweep()
+        {
+            _sweep.Stop();
+            int nowMs = Environment.TickCount;
+            int wait = int.MaxValue;
+            foreach (Toast toast in _toasts)
+            {
+                int until = (toast.Role == RowRole.Retiring ? toast.GoneMs : toast.DueMs) - nowMs;
+                if (until < wait) wait = until;
+            }
+            if (wait == int.MaxValue) return;
+            _sweep.Interval = TimeSpan.FromMilliseconds(Math.Max(1, wait));
+            _sweep.Start();
+        }
+
+        private void Remove(Toast toast)
+        {
+            // Releasing the held end values stops the clocks; a panel is never reused.
+            toast.Panel.BeginAnimation(UIElement.OpacityProperty, null);
+            toast.Move.BeginAnimation(TranslateTransform.YProperty, null);
+            _stack.Children.Remove(toast.Panel);
         }
 
         private void Position()
         {
             Rect work = SystemParameters.WorkArea;
             Left = work.Left + (work.Width - PanelWidth) / 2;
-            Top = work.Bottom - PanelHeight - BottomMargin;
+            Top = work.Bottom - WindowHeight - BottomMargin;
         }
 
         private void ApplyNonActivatingStyles()
