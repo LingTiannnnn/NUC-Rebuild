@@ -139,6 +139,10 @@ namespace NUCFix.Installer
                 }
             }
 
+            // Each install, uninstall or rollback starts with a fresh installer.log; a dry run
+            // and the usage refusals above only append.
+            if (ElevationRequired(options.Command) && !options.DryRun) InstallerLog.RotateForNewRun();
+
             if (options.Command == "install") return Installer.RunInstall(options);
             if (options.Command == "uninstall") return Installer.RunUninstall(options);
             if (options.Command == "rollback") return Installer.RunRollback(options);
