@@ -97,6 +97,15 @@ CapsLock/NumPad 的「按键→厂商 `OsdNotification`」已实测约 190–210
 ### 其余吐司项仍等厂商回调 [不修]
 CapsLock/NumPad 已由屏显进程 Raw Input（`INPUTSINK`、不按设备名过滤）本地触发，按下即弹，Core 按类型丢弃这两项的厂商码。剩余项不本地接管：FnLock/WinLock 是 EC 侧状态、本地无 API；Touchpad/Airplane/Microphone 无本地读点；RGB 亮度只有 `FnCycleLight` 循环、没有独立事件源。
 
+### WPF 首帧地板约 1.4 秒 [不修]
+最小对照探针（裸 `Window` + 一个 `TextBlock`，`staging/WpfStartupProbe.cs`）首帧约 1435ms，本控制台自有构造与连接约占 380ms。地板由 JIT、依赖属性注册与渲染线程决定，自有部分继续压缩收益低，已停手；惰性构造与空闲预加载只消化页构造成本。
+
+### NGen 预编译与骨架先出 [不修]
+NGen 预编译需要框架目录写权限与更新对账，且与「不引入 MSBuild / 不做安装包」的构建口径冲突；先显示空壳再填内容只让首帧画面提前，可交互时间不变。两者都不做。
+
+### 灯效页行分块构造 [候选]
+灯效页 13 行在首次进入时一次性构造。空闲预加载已把这段移出点击路径，只有预加载被连续写入长期打断时才会落回点击时构造；届时可按可见区域分块构造，前提是先固定行高与滚动结构。暂不实施。
+
 ## 托盘 / 状态管道
 
 ### `TickKeyboardPower` 在 worker 上同步写 [候选]

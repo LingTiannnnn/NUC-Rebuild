@@ -41,7 +41,7 @@
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、风扇曲线编辑 |
 | 灯效 | `lighting` | 键盘背光 6 行、灯条 7 行 |
-| 快捷开关 | `shortcuts` | 左右两半：左 5 行（3 个 Core 写项 + 数字键盘 + 全屏吐司），右 3 行全局快捷键控件 |
+| 快捷开关 | `shortcuts` | 左右两半：左 5 行（3 个 Core 写项 + 数字键盘 + 全屏吐司），右 4 行（3 个全局快捷键 + 控制台启动增强）；右半底部「退出控制台」按钮 |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
@@ -50,7 +50,7 @@
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
 - 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
-- 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示七页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
+- 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示七页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏渲染完成后按 `DispatcherPriority.ApplicationIdle` 逐页预加载（每轮空闲只建一页，写入进行中的轮次顺延），所以之后的首次点击不再承担构造成本，也不会插队抢在用户点击前。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
 
 ## 性能与电池
 
@@ -189,8 +189,10 @@
 | 全局快捷键 | 开/关 | `HKCU\Software\NUCFix\HotkeyEnabled` |
 | 切档快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyProfileNext` |
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
+| 控制台启动增强 | 开/关 | `HKCU\Software\NUCFix\UiResident`（默认关）；见「控制台驻留」 |
 
-- 前三行是 Core 写项，本组厂商项已全部接管；后五行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
+- 前三行是 Core 写项，本组厂商项已全部接管；后六行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
+- 右半行区下方是「退出控制台」按钮（固定宽 120，AutomationId `ExitConsoleButton`）：写入进行中第一次点击无效，空闲时直接结束本进程，驻留与否都适用。它与上一行间距等同行间间距。
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
 - 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；录入框内不参与 Tab 焦点屏蔽，`Ctrl+Tab` 与带 Alt 的组合照常录入；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
@@ -211,8 +213,16 @@
 ## 托盘
 
 - `NUCFix.Tray.exe` 在用户会话显示黑白通知区图标，颜色取进程启动时的任务栏深浅；Core 停止或崩溃时随 Job 结束。
-- 左键（5 秒防抖）把同会话的 `NUCFix.Ui` 切到前台，未运行时经 `explorer.exe` 拉起；右键面板失焦即关。
+- 左键（5 秒防抖）把同会话的 `NUCFix.Ui` 切到前台，未运行时经 `explorer.exe` 拉起；驻留中的控制台没有窗口，先发一次唤醒事件（`Local\NUCFix.Ui.Wake`）并在原地等待窗口出现，仍在建窗的进程不会被重复拉起。右键面板失焦即关。
 - 面板上半在打开时经托盘的常驻 `watch` 连接现发一次 `status` 取缓存快照（性能/风扇/充电上限），下半本地探测 Uniwill Service、Uniwill Console、Core、OSD；进程与管道细节见 `docs/core.md`。
+
+## 控制台驻留
+
+- 「控制台启动增强」开：关闭窗口不结束进程，只销毁窗口与页面，断开本进程到 Core 的管道连接，释放单客户端槽位；进程后台等唤醒事件，工作集被裁剪，并置 `ProcessPowerThrottling` 效率模式（CPU≈0）。
+- 唤醒（托盘左键、直接再启动 `NUCFix.Ui.exe`）走完整启动流程：重建窗口与会话、重新连接后端、重新按快照补页面，所以不是热加载；省掉的只是进程与 WPF 运行时的一次性预热。本机实测从事件置位到窗口句柄可见约 0.13 秒，新进程冷启动同样口径约 1.77 秒（探针 `staging/ui-wake-probe.ps1`）。
+- 驻留只由关窗触发。唤醒事件在首次进入驻留时创建并保留到进程结束：此后窗口开着时再次启动 exe 也只发信号并退出，由已有进程激活窗口，不再起第二个控制台；进程从未进入过驻留时没有事件，重复启动仍是两个独立窗口。
+- 「退出控制台」触发 `Application.Shutdown`，`Exit` 让后台等待线程结束；事件句柄随进程关闭释放。
+- 关（默认）：关闭窗口即结束进程，与普通应用一致。
 
 ## 暂存与应用
 
@@ -220,7 +230,7 @@
 |---|---|
 | 性能 | 关闭狂暴（如有）→ `profile` → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启狂暴（如有） |
 | 电池 | `batteryChargeLimit`（仅自定义）→ 自定义上限 |
-| 快捷开关 | Windows 键 → Fn 锁定 → 屏显提示；全屏偏好与热键在写序列结束后落注册表 |
+| 快捷开关 | Windows 键 → Fn 锁定 → 屏显提示；全屏偏好、驻留开关与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 曲线（每个有改动的表一条 `fanCurve`）→ 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
 | 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
@@ -261,7 +271,7 @@ batteryChargeLimit=80
 | `--interval <ms>` | 快照间隔 200–10000（默认 1000） |
 | `--page <control 或 monitor>` | 初始页（默认 `control`，非法值落 `control`） |
 | `--defaults <path>` | 默认配置文件路径（默认 exe 同目录） |
-| `--dump-state <path>` | 每次快照/导航/消息/写入/状态变化写 JSON；该模式会构造全部页面以保证结构键齐全，正常拉起路径才惰性 |
+| `--dump-state <path>` | 每次快照/导航/消息/写入/状态变化写 JSON；该模式会构造全部页面以保证结构键齐全，正常拉起路径先惰性、空闲预加载 |
 | `--refresh-once` | 测试：首个快照后 refresh 最多 3 次；之后仅在上一终态 stale/error、当前 connected 且无 lastError 时补发 |
 | `--set-once <item>=<value>` | 测试，可重复；首个已连接快照后按顺序写入，UI 保持打开 |
 | `--selftest [path]` | 状态分类、消息、目录三态、导航、设置页、三级页、默认值、写关联与 JSON 解析自检 |
@@ -269,7 +279,7 @@ batteryChargeLimit=80
 ## 连接与写入
 
 - 单连接订阅 `watch`（`seconds=0`），后台线程读快照；`refresh` 走同一连接写锁，只请求 Core 重读。
-- `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连，**连续 10 次失败即停**进入 `timeout` 态（不计 busy）；点页头「重试服务连接」重置计数并重试，成功 watching 再重置；关闭窗口释放唯一客户端名额。
+- `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连，**连续 10 次失败即停**进入 `timeout` 态（不计 busy）；点页头「重试服务连接」重置计数并重试，成功 watching 再重置；关闭窗口或进入驻留都释放唯一客户端名额，唤醒后重新连接。
 - 已构造的页持续消费快照；未构造的页跳过，首次进入时用最新快照补齐。摘要、错误面板、页脚与 dump 需要的状态由 `MainWindow` 持有，不依赖监控页是否已构造。
 - `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
@@ -346,7 +356,7 @@ batteryChargeLimit=80
 - `build.cmd`。
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
-- p3 覆盖：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡功耗墙、互斥/键锁/屏显、显示模式与五模式色彩、键盘背光/灯条（含每侧效果、分侧恢复默认、`lightbarEnabled` 捕获与恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；项数以 `docs/gate-runs.md` 最新行为准。
+- p3 覆盖：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡功耗墙、互斥/键锁/屏显、显示模式与五模式色彩、键盘背光/灯条（含每侧效果、分侧恢复默认、`lightbarEnabled` 捕获与恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、控制台驻留（关窗留进程、释放单客户端、再次启动唤醒、退出按钮结束进程）、引用表、指标、busy/接管/优雅关闭、基线与事件；项数以 `docs/gate-runs.md` 最新行为准。
 - 人工观察：OSD 外观与不抢焦点、全屏抑制；裸按 CapsLock/NumLock、Fn+NumLock、UI 改数字键盘与外接键盘均即时弹且不重；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界
