@@ -193,9 +193,11 @@ namespace NUCFix.Ui
 
         private void DrawText(DrawingContext dc, string text, Point origin, Brush brush, double size)
         {
+            // The overload without a pixels-per-dip is obsolete; the scale comes from this
+            // visual's place in the tree.
             FormattedText formatted = new FormattedText(text, CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight, new Typeface(Theme.UiFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                size, brush);
+                size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             dc.DrawText(formatted, origin);
         }
 
