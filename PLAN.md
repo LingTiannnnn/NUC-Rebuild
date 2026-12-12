@@ -52,11 +52,13 @@ build.cmd               csc 分段构建入口，产物落 src/<项目>/bin 与 
 
 ## 当前状态
 
-- 门：p2/p3/p4/e2e 最近一轮均 PASS（P17：p2 51、p3 206、p4 129 项），明细与项数以 `docs/gate-runs.md` 为准。UI 的 Tab/Alt 焦点键行为尚未经门。
+- 门：p2/p3/p4/e2e 最近一轮均 PASS（p2 51、p3 215、p4 135 项），明细与项数以 `docs/gate-runs.md` 为准。UI 的 Tab/Alt 焦点键行为尚未经门。
 - 已接管：CPU/GPU 功耗墙、风扇曲线、键盘与光条灯光、托盘、显示设置与快捷开关；能力目录 23 项、20 项已接管。未接管项与收口方向见 `docs/review-deferred.md`。
 - 固化口径：Core 37 写项与 44 个回放键；四类补丁 29/8/19/3，各自幂等；安装器九阶段事务回滚与三层备份；`restore` 正常/`--degraded`/`--prune` 三条路径可用。细节见 `docs/core.md` 与 `docs/installer.md`。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
-- 下一步：补 UI Tab/Alt 焦点键门；按 `docs/review-deferred.md` 的收口方向推进未接管能力。
+- UI 首屏只构造控制页与占位页，其余七页首次进入时构造并用最新快照补齐；`--dump-state` 诊断模式仍全量构造以保结构键齐全。窗口可见后的连接提示保持原样。
+- 屏显 CapsLock/NumPad 改由渲染进程 Raw Input 本地检测（裸按即弹，UI 改数字键盘同样弹），文案取系统键态；Core 丢弃这两类厂商码。实测厂商回调约 190–210ms；性能/狂暴吐司仍走写+回读确认，实测确认耗时约 280–550ms，缩短回读节拍无可辨收益；core 合成帧不再触发 `ReadProfiles`。
+- 下一步：补 UI Tab/Alt 焦点键门；`benchmarkToggle` 复用 Guard 状态（W3）待定夺；按 `docs/review-deferred.md` 的收口方向推进未接管能力。
 
 ## 构建与验收
 

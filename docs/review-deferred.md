@@ -21,6 +21,9 @@
 ### 性能配置只校验目标档位 [候选]
 `profileConfig` 写入后只回读目标档位，不检测其他档位是否被外部改动；`ProfileSetting` 只更新对应档位缓存。完整三档一致性校验延后。
 
+### `benchmarkToggle` 不复用 Guard 已读的性能状态 [候选]
+`benchmarkToggle` 由 `PerformanceControls` 在确认后读一次 `PerformanceState`（`GetCurrentState`，服务端含 EC 读）来定方向，而 Guard 前一步已读过同一状态。复用可省一次往返与一次 EC 读，但方向决策点会前移，厂商物理键或 NSS 在这两步之间翻转时会被忽略，与「目标在 apply 时按 live 计算」的约定冲突；保持现状语义。
+
 ### 回放轮内已确认项不重复 [候选]
 服务在回放轮内重启可能重置已确认项；按「已完成项不重复」的设计，轮内不会补写，下一次 Core 启动才按状态文件重放。是否轮内重新校验并补写，延后决定。
 
@@ -84,6 +87,15 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 
 ### 热键注册失败对用户不可见 [候选]
 注册失败只写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`，UI 没有读取渲染进程注册状态的通道。录入侧已有试注册探测与 self/external/invalid 分类；缺口在「注册成功后被别的程序占住」与「登录时被占住」。方向是管道加注册状态上报，或 UI 读日志尾行。
+
+### FnLock/WinLock 的厂商 OSD 通知时机未实测 [取证]
+CapsLock/NumPad 的「按键→厂商 `OsdNotification`」已实测约 190–210ms（首按冷启 300–420ms），这两项已改由屏显进程 Raw Input 本地触发。FnLock/WinLock 仍是厂商回调，本地无读点；若要评估另找触发源，需人工按 Fn+ 组合键，用 `staging/OsdLatencyProbe.cs`（已带回调与按键打点）量出「按键→回调」时机，并同步其 HKLM OSD 开关的开启与还原。
+
+### 命令项回读节拍固定 100ms [不修]
+主管道 `set` 的回读循环用 `ConfirmPollMs=100`，热键命令项也走这条。实测命令项确认耗时 `profileNext` 约 300–550ms、`benchmarkToggle` 约 280–500ms；把这两项单独改成 25ms 节拍复测无可辨差异（491–755ms / 282–504ms），耗时由 EC 回读与厂商状态翻转主导。保持 100ms，不再压缩；其他写项未单独评估。复现脚本 `staging/run-osd-command.ps1`（打补丁、起 Core 控制台、`CoreCli set` 取 `elapsedMs`、还原）。
+
+### 其余吐司项仍等厂商回调 [不修]
+CapsLock/NumPad 已由屏显进程 Raw Input（`INPUTSINK`、不按设备名过滤）本地触发，按下即弹，Core 按类型丢弃这两项的厂商码。剩余项不本地接管：FnLock/WinLock 是 EC 侧状态、本地无 API；Touchpad/Airplane/Microphone 无本地读点；RGB 亮度只有 `FnCycleLight` 循环、没有独立事件源。
 
 ## 托盘 / 状态管道
 
@@ -241,6 +253,12 @@ p3 断言应答、快照 live、注册表、期望状态文件与「未写侧不
 `displaySettings` 是 umbrella 目录项，不是写项。数据面全通；apply 链最终走 console 端点回调，服务自带 gamma ramp 是零调用点死代码，物理生效取决于 `UniwillConsole.exe` 是否在位并被拉起。观察窗结论：厂商 gamma ramp 作用于所有输出并与 Windows 色彩管理冲突，默认屏蔽是保持色准的正确方式；`EnableDisplay` 不接管（语义是关屏），`displayModeRecover` 不回放（否则抹掉用户编辑）。
 
 ## 已定产品边界
+
+### 窗口可见后的连接提示保持原样 [不修]
+首屏三段文案（正在连接控制服务 → 正在加载监控数据 → 服务已连接）与约半秒等待按用户决定保留，它让用户看到连接在真实建立。不做连接提前、对账延后或首帧只刷可见页；启动优化只作用于窗口可见之前。
+
+### 诊断 dump 模式全量构造页面 [不修]
+`--dump-state` 需要 `lightingRowCount`/`fanRowCount`/`profileConfigRows` 等结构键齐全，故 `Dump` 先构造全部页面。正常托盘拉起不带该参数，惰性生效；门不测启动延迟，接受该模式仍为全量。
 
 ### 键盘灯仍未接管逐键、速度/方向与机箱灯 [不修]
 机箱灯、逐键颜色、键盘效果模式（波浪/呼吸等）、速度与方向不接管；光条已接管每侧 Monocolor/Rainbow、整体开关、分侧恢复默认与两侧空闲熄灭。光条颜色写入保留该侧效果。

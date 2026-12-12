@@ -50,6 +50,7 @@
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
 - 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
+- 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示七页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
 
 ## 性能与电池
 
@@ -193,7 +194,7 @@
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
 - 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；录入框内不参与 Tab 焦点屏蔽，`Ctrl+Tab` 与带 Alt 的组合照常录入；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
-- 数字键盘开＝87 键改键区出数字；写系统 NumLock toggle，不依赖后端、不进期望状态；吐司只在物理 Fn+NumLock 时出现，从 UI 写不弹。注入按键是异步的，同一帧读不到新态，所以应用后该行先停在用户选的值上，待某次刷新读到 toggle 与请求一致，再由通用的「staged 与实测相等才清」规则交还实测值——与其他开关同一条渲染链。
+- 数字键盘开＝87 键改键区出数字；写系统 NumLock toggle，不依赖后端、不进期望状态；屏显由本进程 Raw Input 直接触发。注入按键是异步的，同一帧读不到新态，所以应用后该行先停在用户选的值上，待某次刷新读到 toggle 与请求一致，再由通用的「staged 与实测相等才清」规则交还实测值——与其他开关同一条渲染链。
 - 充电速率不在能力目录内（厂商没有实现），不渲染控件也不显示为待接管。
 
 ## 屏显与热键
@@ -201,7 +202,8 @@
 - 进程：`NUCFix.Osd.exe` 置顶、不抢焦点、不接收点击；工作区底部居中、任务栏之上；约 1.5 秒自动隐藏，新事件重置计时。
 - 条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。每次快照按观察到的 `keyOsd` 与热键开关对账，同时看进程：需要屏显而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
 - 管道：经 `NUCFix.Osd.v1` 取事件，回送 `{"event":"intent","item":"profileNext"|"benchmarkToggle"}`；不连厂商服务；退避预算内管道始终不可达即自行退出，由 UI 冷却后重拉。
-- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。
+- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；结果变化才写 `%LOCALAPPDATA%\NUCFix\hotkeys.log`（含 `raw=` 注册状态）。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。热键关闭只注销绑定，窗口与 Raw Input 常驻。
+- CapsLock/NumPad：屏显进程用 Raw Input（INPUTSINK、**不按设备名过滤**，覆盖外接键盘）检测裸按，文案取系统 `GetKeyState`（读前 `PeekMessage` 同步）；Core 不再转发这两类的厂商码（不推进 `osdSeq`）。裸按、物理 Fn 组合与 UI 改数字键盘都会弹；厂商回调本身约晚 200ms，本地检测消除了这段。
 - 全屏抑制：读 `HKCU\Software\NUCFix\OsdShowInFullscreen`；为 0 且前景窗口覆盖吐司所在屏的整个显示器矩形（排除桌面与 shell 窗口）时跳过。默认关；主显示器恒含 (0,0)，按 (0,0) 取屏与按主屏工作区定位是同一块。
 - 分段着色：三档性能（性能/平衡/省电）整串加粗，色 `#6AC7E5`/白/`#00B260`；「狂暴模式」整串 `#E74856` 加粗；开关类与电源只染尾部状态词，开/已开启/已解锁/已连接 `#6AC7E5`，关/已关闭/已锁定/已断开 `#E74856`，其余白色；键盘亮度三档与未知文案白色。由 `OsdText.Segment` 决定，文案由 `OsdCodes` 拥有；面板底色 `0x22,0x26,0x2E`、alpha `0xCE`。
 - 断连：意图发不到 Core 时渲染器弹「控制服务已断开」（前缀白、尾词「已断开」红）；屏显关时不弹，与「关屏显只关渲染」一致。
@@ -259,7 +261,7 @@ batteryChargeLimit=80
 | `--interval <ms>` | 快照间隔 200–10000（默认 1000） |
 | `--page <control 或 monitor>` | 初始页（默认 `control`，非法值落 `control`） |
 | `--defaults <path>` | 默认配置文件路径（默认 exe 同目录） |
-| `--dump-state <path>` | 每次快照/导航/消息/写入/状态变化写 JSON |
+| `--dump-state <path>` | 每次快照/导航/消息/写入/状态变化写 JSON；该模式会构造全部页面以保证结构键齐全，正常拉起路径才惰性 |
 | `--refresh-once` | 测试：首个快照后 refresh 最多 3 次；之后仅在上一终态 stale/error、当前 connected 且无 lastError 时补发 |
 | `--set-once <item>=<value>` | 测试，可重复；首个已连接快照后按顺序写入，UI 保持打开 |
 | `--selftest [path]` | 状态分类、消息、目录三态、导航、设置页、三级页、默认值、写关联与 JSON 解析自检 |
@@ -268,7 +270,7 @@ batteryChargeLimit=80
 
 - 单连接订阅 `watch`（`seconds=0`），后台线程读快照；`refresh` 走同一连接写锁，只请求 Core 重读。
 - `busy` 退避 10 秒；断线按 1/2/4/8/10 秒重连，**连续 10 次失败即停**进入 `timeout` 态（不计 busy）；点页头「重试服务连接」重置计数并重试，成功 watching 再重置；关闭窗口释放唯一客户端名额。
-- 所有页显示期间持续消费快照；监控页不可见也更新摘要、错误面板、页脚与 dump。
+- 已构造的页持续消费快照；未构造的页跳过，首次进入时用最新快照补齐。摘要、错误面板、页脚与 dump 需要的状态由 `MainWindow` 持有，不依赖监控页是否已构造。
 - `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
@@ -345,7 +347,7 @@ batteryChargeLimit=80
 - `NUCFix.Ui.exe --selftest staging\ui-selftest.txt`。
 - `tools/gate/launch.ps1 -Phase <阶段标签> -Gate p3`：先跑 `build.cmd`，失败即停；提权整条跑完，装补丁 → Core/UI 验收 → 还原。逐项日志在 `staging\p3.log`，摘要追加 `docs\gate-runs.md`。
 - p3 覆盖：Core/UI/OSD 自检、真实后端写项往返与还原、CPU 与显卡功耗墙、互斥/键锁/屏显、显示模式与五模式色彩、键盘背光/灯条（含每侧效果、分侧恢复默认、`lightbarEnabled` 捕获与恢复、`Rainbow`+`0|0|0` 仍亮的整灯关闭边界、记忆跨 Core 进程恢复）、风扇模式与曲线（含负载下的物理旁证）、`--set-once` 30 项、启动回放七组状态文件、OSD 条件自启与监督、热键钉住与还原、引用表、指标、busy/接管/优雅关闭、基线与事件；项数以 `docs/gate-runs.md` 最新行为准。
-- 人工观察：OSD 外观与不抢焦点、全屏抑制、数字键盘与物理热键方向；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
+- 人工观察：OSD 外观与不抢焦点、全屏抑制；裸按 CapsLock/NumLock、Fn+NumLock、UI 改数字键盘与外接键盘均即时弹且不重；Tab/Shift+Tab 焦点不动、按 Alt 无虚线框、热键录入框仍能录 `Ctrl+Shift+Alt+K`。
 
 ## 边界
 

@@ -281,7 +281,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 组件确认：目标名在位、另一名不存在；`vendorConsoleKnown` 由两名恰好一个在位判定；工作线程每 5 秒重读，不走 WCF、不推进 `lastReadUtc`。
 - 屏显：`EnableOnScreenDisplay` 回读 `HKLM\SOFTWARE\Uniwill\OSD\Enable`；`OsdNotification` 写缓存；缺失/不可读为未知，不默认 `true`。
 - 显示色彩：按类型找真实 `Index`，替换七字段后 `UpdateDisplayMode`，不存在 `DisplayModeNotFoundException`；回读七字段不依赖回调；`displayModeRecover` 先校验索引；`displayModeManagement` 回读 `Display\DisplayColor\ModeEnable`（值名 `Temperature`）；注册表读取在 `src/NUCFix.Core/DisplayColorState.cs`，与 `OsdState`/`KeyboardLighting` 同形。
-- 性能热键：`osdType==PerformanceMode` 且序号变化时 `ReadProfiles()`；失败忽略；vendor 不退出 benchmark，Core 在首个性能键事件且 benchmark 开启时先写 `benchmarkMode=false` 再重读。
+- 性能热键：`osdType==PerformanceMode` 且序号变化时 `ReadProfiles()`；core-origin 帧不重读（Core 自己的确认写已更新 `profiles` 缓存），失败忽略；vendor 不退出 benchmark，Core 在首个性能键事件且 benchmark 开启时先写 `benchmarkMode=false` 再重读。
 - 屏显合成：`SetOsd` 与厂商帧共用 `osdSeq`，`origin` 为 `vendor`/`core`；狂暴开 `BenchmarkMode/1`，关优先 `PerformanceMode/<index>`，未知才 `BenchmarkMode/0`；只在值变化时合成。
 - 记忆：`benchmarkPrevProfile`/`whisperPreProfile` 只在进程内并进快照。
 
@@ -380,6 +380,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 ```
 
 - 连接即推一帧当前状态，之后每个事件推一帧；第二个连接直接丢弃。
+- `CapsLock`(5) 与 `NumPad`(4) 的厂商码在 `SetOsdEvent` 入口丢弃：不写帧、不推进 `seq`。这两项由屏显进程 Raw Input 本地检测并从系统键态取文案（厂商 status 不可靠、回调约晚 200ms）。
 - `seq` 是事件序号，渲染器靠它区分「新按键」与「同一事件重复帧」；开关态或 `known` 变化也推帧，此时 `seq` 不变。
 - `known` 表示 `keyOsd` 是否已读到；`enabled = known && keyOsd`；首次刷新前 Core 也会推 `enabled=false`。
 - 渲染器只在 `known=true && enabled=false` 时退出；`known=false` 或缺键时忽略该帧并保持运行。

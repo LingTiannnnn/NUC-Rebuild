@@ -231,15 +231,17 @@ status 极性按类型不同，不能统一取反：
 |---|---|---|
 | `WindowsKeyLock`(6) | 启用标志：锁定写上报 0、解锁 1 | 反向文案（0→已锁定） |
 | `FnLock`(3) | 未锁定=1，锁定=0 | 反向 |
-| `CapsLock`(5) | 开=0；vendor status 实测不可靠 | 系统 `GetKeyState(VK_CAPITAL)`，事件仅触发 |
+| `CapsLock`(5) | 开=0；vendor status 实测不可靠 | 屏显进程 Raw Input 本地触发，文案取系统 `GetKeyState(VK_CAPITAL)` |
 | `TouchpadOn`(2)/`DisableTouchpadToggle`(10) | `state?1:0` | 同向 |
 | `AirplaneMode`(1) | `SwitchAirplane()` 结果 | 同向 |
 | `PerformanceMode`(0) | `SwitchNextProfileIndex()` 即 `ProfileIndex`（1/2/3） | 性能档吐司；Whisper 开启时先关覆盖再返回保留档 |
 | `RGBKeyboardBrightness`(9) | `FnCycleLight()` 返回元组 `Item2`，循环 1→2→0，对应 0/50/100% | 亮度吐司 |
 | `MicrophoneMute`(8) | 0/1 切换，status0=静音开 | 已接入 |
-| `NumPad`(4) | vendor status 实测恒 0 | 系统 `GetKeyState(VK_NUMLOCK)`，事件仅触发 |
+| `NumPad`(4) | vendor status 实测恒 0 | 屏显进程 Raw Input 本地触发，文案取系统 `GetKeyState(VK_NUMLOCK)`；裸按 NumLock 与 UI 改数字键盘都会弹 |
 | `PowerAdapter`(7) | 全程序无上报点 | 屏显进程自研：进程启动即 `EnsureHandle` 建隐藏窗口、用 `GetSystemPowerStatus` 建 AC 基线，`PBT_APMPOWERSTATUSCHANGE`/`PBT_APMRESUMEAUTOMATIC` 同路径重读比较，只在 `ACLineStatus` 真变化时吐司且受渲染开关门控；钩子按句柄安装（`HwndSource.FromHwnd`），因为 `EnsureHandle` 触发 `SourceInitialized` 时视觉树尚未挂接 |
 
+- 屏显延迟实测：CapsLock 从按键边沿到厂商 `OsdNotification` 稳态约 194–202ms（首按冷启可达 300–420ms）。本地 Raw Input 触发几乎即时，故 CapsLock/NumPad 改由屏显进程本地渲染，Core 丢弃这两类的厂商码且不推进 `osdSeq`。Raw Input 触发后 `PeekMessage`+`GetKeyState` 读数即时正确，无需本地跟踪态。
+- 命令项确认实测（打补丁后端、Core 控制台、`CoreCli set` 回执 `elapsedMs`）：`profileNext` 约 300–550ms，`benchmarkToggle` 约 280–500ms；把这两项的回读节拍从 100ms 改成 25ms 复测无可辨差异（`profileNext` 491–755ms、`benchmarkToggle` 282–504ms）。耗时由 EC 回读与厂商状态翻转主导，回读节拍不是瓶颈。
 - 显示色彩数据面：5 个已保存模式各写一组范围内值，`GetSavedDisplayModes` 与注册表 `Display\DisplayColor\Color<Index>` 逐值相等；厂商 clamp 对范围内值无投影，`Contrast` 的 float→DWord 无损失，未写模式不受影响。
 - 回调 `Current` 正确（活动模式 true，其余 false），编辑保存模式用 `GetSavedDisplayModes` 回读；`RecoverDisplayMode` 对 5 个模式回到出厂值；`EnableDisplayModeManagement` 后 `ModeEnable` 跟随写入。
 - 色温厂商不夹取（3000–12000 原样保存），滑条 4000–10000 是产品决定；编辑 Reading/Custom 后厂商新建 `Color3`/`Color4` 子键，值等于出厂默认，属首次写入正常行为。

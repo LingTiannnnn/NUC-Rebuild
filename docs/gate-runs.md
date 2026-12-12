@@ -7,6 +7,6 @@
 | 阶段 | 门 | 提交 | 结论 | PASS | FAIL | 失败项 | 命令 |
 |---|---|---|---|---|---|---|---|
 | P17 | p2 | 511e507 | RESULT: PASS | 51 | 0 | - | tools/gate/launch.ps1 -Phase P17 -Gate p2 |
-| P18 | p3 | 6b8fb63 | RESULT: PASS | 215 | 0 | - | tools/gate/launch.ps1 -Phase P18 -Gate p3 |
-| P18 | p4 | 6b8fb63 | RESULT: PASS | 135 | 0 | - | tools/gate/launch.ps1 -Phase P18 -Gate p4 |
+| osd-lat | p3 | 5f682fc | RESULT: PASS | 215 | 0 | - | tools/gate/launch.ps1 -Phase osd-lat -Gate p3 |
+| osd-lat | p4 | 5f682fc | RESULT: PASS | 135 | 0 | - | tools/gate/launch.ps1 -Phase osd-lat -Gate p4 |
 | P11 | e2e | 68dd4db | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P11 -Gate e2e |
