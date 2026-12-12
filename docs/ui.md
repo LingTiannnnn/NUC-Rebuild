@@ -284,7 +284,7 @@ batteryChargeLimit=80
 - `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
-- 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、灯效、功能项、启动恢复、最近问题、硬件遥测、默认折叠的原始运行数据。
+- 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、启动恢复、硬件遥测、默认折叠的原始运行数据；「最近问题」占摘要卡第二行末尾两列。
 - 硬件遥测分四组：处理器与内存、显卡（dGPU + iGPU）、风扇与电池、网络与存储。值取 `metrics` 各通道原始字段，厂商字符串已带单位（GB/MHz/mWh/Kbps 等）的直接沿用，缺单位的按实测单位补齐（见 `docs/recon.md`）；缺失、空串或 `Unknown` 显示 `—`。风扇 duty 不显示；电池剩余时间插电时为 -1，不显示；处理器取 `Cpu` 通道，Core 已忽略与真实样本交替出现的空帧。
 - 硬件遥测 AutomationId：`MonCpuUsage`/`MonCpuTemp`/`MonCpuClock`/`MonCpuTurbo`，`MonMemUsage`/`MonMemUsable`/`MonMemTotal`/`MonMemClock`，`MonGpuUsage`/`MonGpuTemp`/`MonGpuClock`/`MonGpuMemClock`/`MonGpuMemory`/`MonGpuPState`，`MonIgpuUsage`/`MonIgpuTemp`/`MonIgpuClock`，`MonFanCpu`/`MonFanGpu`，`MonBatPower`/`MonBatPercent`/`MonBatVoltage`/`MonBatCurrent`/`MonBatCycles`/`MonBatState`，`MonNetUp`/`MonNetDown`，`MonStorageModel`/`MonStorageType`/`MonStorageUsage`/`MonStorageTemp`/`MonStorageHours`；数据年龄 `MonAge`。
 - 原始运行数据默认折叠，`MonitorRawToggle` 展开/收起，展开状态写入 dump；文本内容仍是 `MetricsText` 的全通道原始键值。
@@ -297,7 +297,7 @@ batteryChargeLimit=80
 - `refreshCount` 统计已到终态的刷新尝试（含本地失败）；busy 阶段 `RequestRefresh()` 不发送，记 `error`、`requestError=busy: local`、递增计数并立即 dump。
 - 本地发送失败记 `send-failed`，主行「控制服务未连接」、页脚「控制服务未连接，暂时无法刷新」，两者 `errorSource=request`。
 - 请求错误与 stale 主行带 `lastRefreshUtc` 时刻；只保留最近一次终态，不保留组合历史，不提供审计日志。
-- `benchmarkMode`/`passiveCooling`/`auroraEnabled` 分别按 `benchmarkModeKnown`/`passiveCoolingKnown`/`auroraEnabledKnown` 判断有效性；false 显示 `—`，确认后显示开/关。
+- `benchmarkMode`/`passiveCooling` 分别按 `benchmarkModeKnown`/`passiveCoolingKnown` 判断有效性；false 显示 `—`，确认后显示开/关。
 
 ## 消息
 

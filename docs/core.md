@@ -231,7 +231,7 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 - 颜色读改写：保留两侧亮度，`Effect=Monocolor`、`ColorLength=1`、`Color[0]` 目标色、清空 `KeyColor`、`Speed=0`、`Direction=None`。
 - 暖色：厂商 `R>230` 且 `B<20` 时把绿色乘 0.7 并写回；Core 不逆缩放，回读接受请求色或投影色，live 已满足时跳过 setter。
 - 开关/颜色/亮度写入不会打开键盘；空闲定时器用秒，`IdleTimerNotification` 同步；AC/DC 用 `ACLineStatus==1`，其余含未知为电池。
-- 厂商服务只保存空闲定时器，不写硬件；原版 `UniwillConsole.TimerCloseLed` 在到点后经 console 端点把 HID 0x09 亮度写 0、输入时写回当前侧 profile 亮度，不碰 `Power`/开关。该执行者被屏蔽后，由用户会话托盘用一个 message-only 窗口注册键盘 Raw Input（`RIDEV_INPUTSINK`，UsagePage/Usage=1/6）检测活动：只有内置键盘（设备名子串 `MSFT0001`，探针确认）算活动，鼠标与外接键盘忽略——这是对原厂 any-input 唤醒的刻意偏离。一次性 deadline 计时器到当前电源侧阈值发一次 `idle off=true`；内置按键即时恢复 owned cut（`off=false`）并重武装。托盘三路输入全为事件驱动、无轮询：活动来自 Raw Input；电源侧来自 `SystemEvents.PowerModeChanged`（框架托管的隐藏窗口；状态变化/恢复时重读 `GetSystemPowerStatus`，与 OSD 同源）；开关与空闲阈值来自状态管道 `watch` 推送，Core 在键盘开关/空闲定时器确认变化时推 config 帧，重连即重推当前值。手动关、开关/亮度/电源未知、定时 0 都不熄灭。配置推送把空闲改为不超时、或把阈值抬到剩余时间大于 0 时，托盘释放 owned cut 并发一次 `off=false`，不按键也立即重亮。UI 应用新的开关/颜色/效果/亮度时，厂商在写入中重应用档案、键盘重新亮起；watch 帧的 `keyboardLightSeq` 变化让托盘放弃 owned cut、发一次幂等 `off=false` 并重启空闲时钟，超时随即继续生效（厂商已重亮时这次恢复只是把 profile 亮度再写一遍，同时闭合「灯光写先落地、熄灭意图后执行」的顺序盲区）。AC/DC 切换时厂商重新应用 profile 亮度，托盘在电源侧变化时同样释放 owned cut、发一次幂等 `off=false` 并重启空闲时钟。托盘启动首个状态会话对账一次 `off=false`，覆盖 Core 与托盘一起重启后硬件仍停在 0；Core 记录自己最后一次写成过的 `off`，在服务停机、或托盘管道无会话超过 2s 宽限时补一次恢复，恢复因前提未知被跳过时在连上厂商后按 1s 补发。该写不进 `desired`/回放，也不改 `keyboardLedsEnabled`。
+- 厂商服务只保存空闲定时器，不写硬件；原版 `UniwillConsole.TimerCloseLed` 在到点后经 console 端点把 HID 0x09 亮度写 0、输入时写回当前侧 profile 亮度，不碰 `Power`/开关。该执行者被屏蔽后，由用户会话托盘用一个 message-only 窗口注册键盘 Raw Input（`RIDEV_INPUTSINK`，UsagePage/Usage=1/6）检测活动：只有内置键盘（设备名子串 `MSFT0001`，探针确认）算活动，鼠标与外接键盘忽略——这是对原厂 any-input 唤醒的刻意偏离。一次性 deadline 计时器到当前电源侧阈值发一次 `idle off=true`；内置按键即时恢复 owned cut（`off=false`）并重武装。托盘三路输入全为事件驱动、无轮询：活动来自 Raw Input；电源侧来自 `SystemEvents.PowerModeChanged`（框架托管的隐藏窗口；状态变化/恢复时重读 `GetSystemPowerStatus`，与 OSD 同源）；开关与空闲阈值来自状态管道 `watch` 推送，Core 在键盘开关/空闲定时器确认变化时推 config 帧，重连即重推当前值。手动关、开关/亮度/电源未知、定时 0 都不熄灭。配置推送把空闲改为不超时、或把阈值抬到剩余时间大于 0 时，托盘释放 owned cut 并发一次 `off=false`，不按键也立即重亮。UI 应用新的开关/颜色/效果/亮度时，厂商在写入中重应用档案、键盘重新亮起；watch 帧的 `keyboardLightSeq` 变化让托盘放弃 owned cut、发一次幂等 `off=false` 并重启空闲时钟，超时随即继续生效（厂商已重亮时这次恢复只是把 profile 亮度再写一遍，同时闭合「灯光写先落地、熄灭意图后执行」的顺序盲区）。开关或任一侧空闲档位在两帧已知的配置之间发生变化时，托盘同样重启空闲时钟：改设置的人在场，即使没敲内置键，剩余时间也不能按上一次按键算。AC/DC 切换时厂商重新应用 profile 亮度，托盘在电源侧真正变化时同样重启空闲时钟，并释放 owned cut、发一次幂等 `off=false`。托盘启动首个状态会话对账一次 `off=false`，覆盖 Core 与托盘一起重启后硬件仍停在 0；Core 记录自己最后一次写成过的 `off`，在服务停机、或托盘管道无会话超过 2s 宽限时补一次恢复，恢复因前提未知被跳过时在连上厂商后按 1s 补发。该写不进 `desired`/回放，也不改 `keyboardLedsEnabled`。
 
 ### 光条
 
@@ -425,7 +425,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 |---|---|
 | `build.cmd` | 全仓唯一构建入口：生成 Contracts、Patcher、Core、Tray、Ui、Osd、Installer 与 CoreCli、Inspector、ReproClient；Core 输出目录另含 `NUCFix.Tray.exe` 与 `NUCFix.Contracts.dll` 副本 |
 | `NUCFix.Core.exe --selftest` | 队列合并、停机清理、快照形状、写目录、回读确认、状态存储与回放状态机；状态管道帧、单客户端、诊断角色拒绝 `watch`/`idle`、四名字守卫与托盘命令行 |
-| `NUCFix.Tray.exe --selftest` | 图标尺寸、5 秒防抖、浅/深调色板、设备/后端文案与未知兜底、快照解析、键盘配置帧解析与「不超时/阈值增大重亮」判据、UI 路径解析 |
+| `NUCFix.Tray.exe --selftest` | 图标尺寸、5 秒防抖、浅/深调色板、设备/后端文案与未知兜底、快照解析、键盘配置帧解析、「不超时/阈值增大重亮」与「开关/档位变化重启计时」判据、UI 路径解析 |
 | `NUCFix.Core.exe --console` | 控制台模式 |
 | `CoreCli.exe status` / `watch` / `watchcancel` / `stall` / `busy` | 读快照、订阅、同连接取消、卡死写不占名额、第二客户端被拒 |
 | `CoreCli.exe set <item> <value> NUCFix.Core.v1` | 写入并回读确认，退出 0 表示 confirmed |
