@@ -252,7 +252,10 @@ internal static class Program
             IUniwillService proxy = factory.CreateChannel();
             proxy.StopMonitoring();
             Console.WriteLine("stopmon ok: monitoring stopped for every subscriber");
-            ((IClientChannel)proxy).Close();
+            // A vendor notification can arrive between the call returning and the close; abort
+            // instead of failing the fault injection on that benign channel race.
+            try { ((IClientChannel)proxy).Close(); }
+            catch { ((IClientChannel)proxy).Abort(); }
             return 0;
         }
         catch (Exception ex)
