@@ -225,6 +225,16 @@ namespace NUCFix.Tray
             return statusKnown && powerOn && (thresholdSeconds <= 0 || remainingMs > 0);
         }
 
+        // A switch or tier change is made from the console, so someone is at the machine although
+        // no built-in key was pressed: the stale remainder, often zero, must not dim a light that
+        // has just been switched on or given a timeout. A frame that only fills in a value that was
+        // unknown is not a change: the first frame after a (re)connect must not restart the clock.
+        internal static bool ConfigTouched(bool wasKnown, bool wasOn, int wasAc, int wasDc,
+            bool known, bool on, int ac, int dc)
+        {
+            return wasKnown && known && (on != wasOn || ac != wasAc || dc != wasDc);
+        }
+
         // Compare two light-application counters within one status-pipe session. The first frame
         // of a session (previous < 0) only establishes the baseline, never a change.
         internal static bool LightApplied(int previousSeq, int newSeq)
@@ -359,6 +369,11 @@ namespace NUCFix.Tray
         // Called under _gate.
         private void ApplyTarget(IdleChannel channel, TrayIdleTarget target, long now)
         {
+            bool wasKnown = channel.ConfigKnown;
+            bool wasOn = channel.On;
+            int wasAc = channel.IdleAc;
+            int wasDc = channel.IdleDc;
+
             channel.On = target.On;
             channel.ConfigKnown = target.Known && target.TimersKnown
                 && target.IdleAc >= 0 && target.IdleDc >= 0;
@@ -368,6 +383,10 @@ namespace NUCFix.Tray
                 channel.IdleDc = target.IdleDc;
             }
             channel.StatusKnown = channel.ConfigKnown && _powerKnown;
+
+            if (ConfigTouched(wasKnown, wasOn, wasAc, wasDc, channel.ConfigKnown, channel.On,
+                channel.IdleAc, channel.IdleDc))
+                _lastActivityTicks = now;
 
             // A switch/color/effect/brightness write makes the vendor re-apply the profile,
             // which re-lights whatever this monitor had dimmed. The owned cut no longer holds:
@@ -397,8 +416,9 @@ namespace NUCFix.Tray
                 DisarmDeadline(channel);
         }
 
-        // SystemEvents thread. Re-reads the AC line; a real side change invalidates an owned cut
-        // (the vendor re-lit the lights), so release ownership and restart the clock.
+        // SystemEvents thread. Re-reads the AC line; a real side change means the vendor re-applies
+        // the other side's brightness and someone is at the machine, so the clock restarts and an
+        // owned cut no longer holds.
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode != PowerModes.StatusChange && e.Mode != PowerModes.Resume) return;
@@ -419,12 +439,14 @@ namespace NUCFix.Tray
                 if (known) _pluggedIn = pluggedIn;
                 RefreshStatus();
 
+                bool sideChanged = PowerSideChanged(hadPower, _powerKnown, oldPlugged, _pluggedIn);
+                if (sideChanged) _lastActivityTicks = now;
+
                 foreach (IdleChannel channel in Channels())
                 {
-                    if (channel.Cut && PowerSideChanged(hadPower, _powerKnown, oldPlugged, _pluggedIn))
+                    if (channel.Cut && sideChanged)
                     {
                         channel.Cut = false;
-                        _lastActivityTicks = now;
                         EnqueueSend(channel, false);
                     }
 

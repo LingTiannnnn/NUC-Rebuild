@@ -356,6 +356,21 @@ namespace NUCFix.Tray
             Record(lines, ref failures, ok,
                 "idle: a config push releases an owned cut when the timer is gone or now exceeds the idle");
 
+            ok = IdleMonitor.ConfigTouched(true, false, 0, 0, true, true, 0, 0);
+            Record(lines, ref failures, ok,
+                "idle: a known switch change restarts the clock");
+
+            ok = IdleMonitor.ConfigTouched(true, true, 0, 0, true, true, 5, 0)
+                && IdleMonitor.ConfigTouched(true, true, 5, 30, true, true, 5, 60);
+            Record(lines, ref failures, ok,
+                "idle: a known tier change on either side restarts the clock");
+
+            ok = !IdleMonitor.ConfigTouched(true, true, 5, 30, true, true, 5, 30)
+                && !IdleMonitor.ConfigTouched(false, false, -1, -1, true, true, 5, 30)
+                && !IdleMonitor.ConfigTouched(true, true, 5, 30, false, false, 5, 30);
+            Record(lines, ref failures, ok,
+                "idle: an unchanged frame or one filling in an unknown value keeps the clock");
+
             ok = !IdleMonitor.LightApplied(-1, 4)
                 && !IdleMonitor.LightApplied(0, -1)
                 && !IdleMonitor.LightApplied(4, 4)
