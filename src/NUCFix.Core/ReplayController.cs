@@ -252,6 +252,33 @@ namespace NUCFix.Core
             }
         }
 
+        // Drops a persisted key by name rather than by write item. A display mode recover is
+        // transient, but the stale displayModeConfig.<mode> entry must not replay the pre-recover
+        // edit on the next process, so the caller removes that key explicitly.
+        public bool NoteManualRemovedKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+
+            lock (_gate)
+            {
+                bool removed = _values.Remove(key);
+
+                foreach (ReplayItem replay in _items)
+                {
+                    if (replay.Key != key) continue;
+                    if (_scheduledKey == key) { _scheduledKey = ""; removed = true; }
+                    if (replay.Status == "pending" || replay.Status == "writing" || replay.Status == "skipped")
+                    {
+                        replay.Status = "done";
+                        removed = true;
+                    }
+                }
+
+                if (!_roundDone && AllSettledLocked()) FinishLocked(_clock());
+                return removed;
+            }
+        }
+
         public DesiredState ValuesState()
         {
             lock (_gate)

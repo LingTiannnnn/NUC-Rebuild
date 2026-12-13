@@ -1327,6 +1327,19 @@ namespace NUCFix.Core
                 && replay.ValuesState().Items.ContainsKey("profileConfig.Performance"),
                 "replay: a manual configuration is kept for the next process");
 
+            // A mode recover is transient, but it must drop the persisted custom color key so the
+            // next process cannot replay the pre-recover edit over the factory restore.
+            ReplayController recover = new ReplayController(
+                ReplayState("displayModeConfig.Custom", "Custom|50|50|50|6500|128|128|128",
+                    "displayModeConfig.Gaming", "Gaming|50|50|60|6500|100|90|110"),
+                "", delegate { return now; }, null);
+            Check(recover.NoteManualRemovedKey(ReplayItems.DisplayModeConfigPrefix + "Custom")
+                && !recover.ValuesState().Items.ContainsKey("displayModeConfig.Custom")
+                && recover.ValuesState().Items.ContainsKey("displayModeConfig.Gaming"),
+                "replay: a mode recover drops only that mode's persisted color key");
+            Check(!recover.NoteManualRemovedKey(ReplayItems.DisplayModeConfigPrefix + "Custom"),
+                "replay: dropping an already-removed color key is a no-op");
+
             ReplayItem item = replay.Tick(now, true, true, false);
             Check(item != null && item.Key == "passiveCooling",
                 "replay: a manual write does not reapply its item");

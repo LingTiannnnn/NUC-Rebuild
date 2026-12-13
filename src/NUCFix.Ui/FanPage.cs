@@ -1102,14 +1102,43 @@ namespace NUCFix.Ui
 
         private static string FormatCurve(CurveEdit edit)
         {
+            return FormatTable(edit.Mode, edit.Type, edit.Up, edit.Down, edit.Duty);
+        }
+
+        private static string FormatTable(int mode, string type, int[] up, int[] down, int[] duty)
+        {
             string[] rows = new string[16];
             for (int i = 0; i < 16; i++)
             {
-                rows[i] = edit.Up[i].ToString(CultureInfo.InvariantCulture) + "/"
-                    + edit.Down[i].ToString(CultureInfo.InvariantCulture) + "/"
-                    + edit.Duty[i].ToString(CultureInfo.InvariantCulture);
+                rows[i] = up[i].ToString(CultureInfo.InvariantCulture) + "/"
+                    + down[i].ToString(CultureInfo.InvariantCulture) + "/"
+                    + duty[i].ToString(CultureInfo.InvariantCulture);
             }
-            return ModeName(edit.Mode) + "|" + edit.Type + "|" + string.Join(";", rows);
+            return ModeName(mode) + "|" + type + "|" + string.Join(";", rows);
+        }
+
+        // Factory baseline curves for the home restore: every mode/fan table written back to the
+        // frozen baseline, which Core treats as non-custom and drops from the desired state.
+        internal static List<KeyValuePair<string, string>> BaselineWrites(Dictionary<string, object> snapshot)
+        {
+            List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
+            List<CurveTable> baseline = ParseCurveList(snapshot, "fanCurveBaseline");
+            for (int mode = 1; mode <= 3; mode++)
+            {
+                for (int t = 0; t < 2; t++)
+                {
+                    string type = t == 0 ? "Cpu" : "Gpu";
+                    CurveTable table = null;
+                    for (int i = 0; i < baseline.Count; i++)
+                    {
+                        if (baseline[i].Mode == mode && baseline[i].Type == type) { table = baseline[i]; break; }
+                    }
+                    if (table == null || table.Up.Length < 16 || table.Down.Length < 16 || table.Duty.Length < 16) continue;
+                    writes.Add(new KeyValuePair<string, string>("fanCurve",
+                        FormatTable(mode, type, table.Up, table.Down, table.Duty)));
+                }
+            }
+            return writes;
         }
 
         private static string ModeName(int mode)

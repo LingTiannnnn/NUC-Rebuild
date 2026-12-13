@@ -726,6 +726,35 @@ namespace NUCFix.Ui
             catch { return 0; }
         }
 
+        // Factory wall pairs for the home restore, read from the same snapshot defaults the page
+        // stages. CPU walls first then GPU, matching the replay order; a mode absent from the
+        // snapshot is skipped so an unknown blob never produces a write.
+        internal static List<KeyValuePair<string, string>> DefaultWrites(Dictionary<string, object> snapshot)
+        {
+            List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
+            Dictionary<string, int[]> cpu = ParseWalls(snapshot, "cpuPowerDefaults", "pl1", "pl2");
+            Dictionary<string, int[]> gpu = ParseWalls(snapshot, "gpuPowerDefaults", "tgp", "db");
+            for (int i = 0; i < ControlSpec.PowerWallModes.Length; i++)
+            {
+                string mode = ControlSpec.PowerWallModes[i];
+                int[] pair;
+                if (cpu.TryGetValue(mode, out pair))
+                    writes.Add(new KeyValuePair<string, string>("cpuPower",
+                        mode + "|" + pair[0].ToString(CultureInfo.InvariantCulture)
+                        + "|" + pair[1].ToString(CultureInfo.InvariantCulture)));
+            }
+            for (int i = 0; i < ControlSpec.PowerWallModes.Length; i++)
+            {
+                string mode = ControlSpec.PowerWallModes[i];
+                int[] pair;
+                if (gpu.TryGetValue(mode, out pair))
+                    writes.Add(new KeyValuePair<string, string>("gpuPower",
+                        mode + "|" + pair[0].ToString(CultureInfo.InvariantCulture)
+                        + "|" + pair[1].ToString(CultureInfo.InvariantCulture)));
+            }
+            return writes;
+        }
+
         private void RequestBack()
         {
             Action handler = BackRequested;

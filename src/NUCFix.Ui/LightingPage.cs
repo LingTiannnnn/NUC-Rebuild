@@ -119,8 +119,6 @@ namespace NUCFix.Ui
         private string _stagedLightbarDc = "";
         private string _stagedLightbarEffectAc = "";
         private string _stagedLightbarEffectDc = "";
-        private string _stagedLightbarResetAc = "";
-        private string _stagedLightbarResetDc = "";
         private string _stagedLightbarBreathing = "";
         private string _stagedLightbarIdleAc = "";
         private string _stagedLightbarIdleDc = "";
@@ -128,8 +126,6 @@ namespace NUCFix.Ui
         private readonly Dictionary<string, Button> _lightbarDcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarEffectAcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarEffectDcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
-        private Button _lightbarResetAcButton;
-        private Button _lightbarResetDcButton;
         private readonly Dictionary<string, Button> _lightbarBreathingButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarIdleAcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _lightbarIdleDcButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
@@ -205,8 +201,6 @@ namespace NUCFix.Ui
         public string StagedLightbarColorDc { get { return _stagedLightbarDc; } }
         public string StagedLightbarEffectAc { get { return _stagedLightbarEffectAc; } }
         public string StagedLightbarEffectDc { get { return _stagedLightbarEffectDc; } }
-        public string StagedLightbarResetAc { get { return _stagedLightbarResetAc; } }
-        public string StagedLightbarResetDc { get { return _stagedLightbarResetDc; } }
         public string StagedLightbarBreathing { get { return _stagedLightbarBreathing; } }
         public string StagedLightbarIdleTimerAc { get { return _stagedLightbarIdleAc; } }
         public string StagedLightbarIdleTimerDc { get { return _stagedLightbarIdleDc; } }
@@ -334,18 +328,7 @@ namespace NUCFix.Ui
             string item = ac ? "lightbarEffectAc" : "lightbarEffectDc";
             string canonical = ControlSpec.CanonicalValue(item, value);
             if (canonical == null) return false;
-            ClearLightbarReset(ac);
             SetLightbarEffectStage(ac, canonical);
-            Refresh();
-            return true;
-        }
-
-        public bool SelectLightbarReset(bool ac)
-        {
-            if (!CanEditLightbarProfile()) return false;
-            ClearLightbarSideStaged(ac);
-            if (ac) _stagedLightbarResetAc = "true";
-            else _stagedLightbarResetDc = "true";
             Refresh();
             return true;
         }
@@ -358,31 +341,6 @@ namespace NUCFix.Ui
             else _stagedLightbarEffectDc = staged;
         }
 
-        private void ClearLightbarReset(bool ac)
-        {
-            if (ac) _stagedLightbarResetAc = "";
-            else _stagedLightbarResetDc = "";
-        }
-
-        private void ClearLightbarSideStaged(bool ac)
-        {
-            if (ac)
-            {
-                _stagedLightbarAc = "";
-                _stagedLightbarEffectAc = "";
-                _stagedLightbarIdleAc = "";
-                _stagedLightbarResetAc = "";
-                _stagedLightbarBreathing = "";
-            }
-            else
-            {
-                _stagedLightbarDc = "";
-                _stagedLightbarEffectDc = "";
-                _stagedLightbarIdleDc = "";
-                _stagedLightbarResetDc = "";
-            }
-        }
-
         private void ClearLightbarDetailStaged()
         {
             _stagedLightbarAc = "";
@@ -392,8 +350,6 @@ namespace NUCFix.Ui
             _stagedLightbarBreathing = "";
             _stagedLightbarIdleAc = "";
             _stagedLightbarIdleDc = "";
-            _stagedLightbarResetAc = "";
-            _stagedLightbarResetDc = "";
         }
 
         private string LightbarMasterLive()
@@ -423,7 +379,6 @@ namespace NUCFix.Ui
             string staged = canonical == live ? "" : canonical;
             if (ac) _stagedLightbarAc = staged;
             else _stagedLightbarDc = staged;
-            ClearLightbarReset(ac);
             Refresh();
             return true;
         }
@@ -435,7 +390,6 @@ namespace NUCFix.Ui
             if (canonical == null) return false;
             string live = _lightbarProfileKnown ? (_liveLightbarBreathing ? "true" : "false") : "";
             _stagedLightbarBreathing = canonical == live ? "" : canonical;
-            ClearLightbarReset(true);
             Refresh();
             return true;
         }
@@ -449,7 +403,6 @@ namespace NUCFix.Ui
             string live = ac ? _liveLightbarIdleAc : _liveLightbarIdleDc;
             if (ac) _stagedLightbarIdleAc = canonical == live ? "" : canonical;
             else _stagedLightbarIdleDc = canonical == live ? "" : canonical;
-            ClearLightbarReset(ac);
             Refresh();
             return true;
         }
@@ -474,8 +427,6 @@ namespace NUCFix.Ui
             if (_stagedIdleAc.Length > 0) changes.Add(Change("keyboardIdleTimerAc", _stagedIdleAc));
             if (_stagedIdleDc.Length > 0) changes.Add(Change("keyboardIdleTimerDc", _stagedIdleDc));
             if (_stagedEnabled == "false") changes.Add(Change("keyboardLedsEnabled", "false"));
-            if (_stagedLightbarResetAc == "true") changes.Add(Change("lightbarResetAc", "true"));
-            if (_stagedLightbarResetDc == "true") changes.Add(Change("lightbarResetDc", "true"));
             if (_stagedLightbarAc.Length > 0) changes.Add(Change("lightbarColorAc", _stagedLightbarAc));
             if (_stagedLightbarDc.Length > 0) changes.Add(Change("lightbarColorDc", _stagedLightbarDc));
             if (_stagedLightbarEffectAc.Length > 0) changes.Add(Change("lightbarEffectAc", _stagedLightbarEffectAc));
@@ -745,16 +696,6 @@ namespace NUCFix.Ui
                 effectButtons[effect] = button;
                 actions.Children.Add(button);
             }
-
-            Button reset = Theme.OutlinedButton("恢复默认", delegate { SelectLightbarReset(ac); });
-            reset.MinWidth = 80;
-            reset.MinHeight = 28;
-            reset.Padding = new Thickness(10, 3, 10, 3);
-            reset.Margin = new Thickness(0, 0, 8, 4);
-            AutomationProperties.SetAutomationId(reset, ac ? "Setting.lightbarResetAc" : "Setting.lightbarResetDc");
-            if (ac) _lightbarResetAcButton = reset;
-            else _lightbarResetDcButton = reset;
-            actions.Children.Add(reset);
             column.Children.Add(actions);
 
             Grid.SetColumn(column, 1);
@@ -1323,7 +1264,6 @@ namespace NUCFix.Ui
             bool idle = row.Item == "lightbarIdleTimerAc" || row.Item == "lightbarIdleTimerDc";
             bool ac = row.Item == "lightbarEnabledAc" || row.Item == "lightbarColorAc"
                 || row.Item == "lightbarIdleTimerAc";
-            bool resetPending = ac ? _stagedLightbarResetAc.Length > 0 : _stagedLightbarResetDc.Length > 0;
             row.Supported = _lightbarSupported;
             row.Known = idle ? _lightbarIdleKnown : _lightbarProfileKnown;
             row.Enabled = row.Supported && row.Known && _connected && !_applying;
@@ -1338,13 +1278,13 @@ namespace NUCFix.Ui
             if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc")
             {
                 row.Live = SideSwitchState(liveColor, effect);
-                row.Staged = resetPending ? "" : StagedSideSwitchChange(ac);
+                row.Staged = StagedSideSwitchChange(ac);
                 row.Current.Text = "当前：" + (row.Known ? (row.Live == "true" ? "开" : "关") : "—");
             }
             else if (row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
             {
                 row.Live = liveColor;
-                row.Staged = resetPending ? "reset" : stagedColor;
+                row.Staged = stagedColor;
                 SetCurrentActive(row.Current, "当前：" + (row.Known
                         ? LevelsText(liveColor) + " · " + (effect.Length > 0 ? effect : "未知")
                         : "—"), _powerKnown && active);
@@ -1358,7 +1298,7 @@ namespace NUCFix.Ui
             else
             {
                 row.Live = ac ? _liveLightbarIdleAc : _liveLightbarIdleDc;
-                row.Staged = resetPending ? "" : (ac ? _stagedLightbarIdleAc : _stagedLightbarIdleDc);
+                row.Staged = ac ? _stagedLightbarIdleAc : _stagedLightbarIdleDc;
                 SetCurrentActive(row.Current, "当前：" + (row.Known ? UiState.IdleTimerText(row.Live) : "—"), _powerKnown && active);
             }
 
@@ -1377,10 +1317,6 @@ namespace NUCFix.Ui
             else if (!row.Enabled)
             {
                 row.Note.Text = _applying ? "正在应用…" : row.LockNote;
-            }
-            else if (resetPending)
-            {
-                row.Note.Text = "待应用：恢复默认";
             }
             else if (row.Staged.Length > 0)
             {
@@ -1548,8 +1484,6 @@ namespace NUCFix.Ui
             SyncLightbarSwitch(_lightbarDcButtons, StagedSideSwitchChange(false), SideSwitchLive(false), editable);
             SyncLightbarEffectButtons(_lightbarEffectAcButtons, _stagedLightbarEffectAc, _liveLightbarEffectAc, editable);
             SyncLightbarEffectButtons(_lightbarEffectDcButtons, _stagedLightbarEffectDc, _liveLightbarEffectDc, editable);
-            SyncLightbarResetButton(_lightbarResetAcButton, _stagedLightbarResetAc.Length > 0, editable);
-            SyncLightbarResetButton(_lightbarResetDcButton, _stagedLightbarResetDc.Length > 0, editable);
             string breathingLive = _lightbarProfileKnown ? (_liveLightbarBreathing ? "true" : "false") : "";
             SyncLightbarSwitch(_lightbarBreathingButtons, _stagedLightbarBreathing, breathingLive, editable);
             SyncIdleButtons(_lightbarIdleAcButtons,
@@ -1593,14 +1527,6 @@ namespace NUCFix.Ui
                 pair.Value.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
                 pair.Value.IsEnabled = editable;
             }
-        }
-
-        private static void SyncLightbarResetButton(Button button, bool staged, bool editable)
-        {
-            if (button == null) return;
-            button.IsEnabled = editable;
-            button.BorderThickness = new Thickness(staged ? 2 : 1);
-            button.BorderBrush = staged ? Theme.Ink : Theme.Line;
         }
 
         private void SyncLightbarSliders(bool ac)

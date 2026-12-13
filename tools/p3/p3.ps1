@@ -1043,6 +1043,36 @@ function Invoke-UiElement([int]$processId, [string]$automationId) {
     }
 }
 
+# The home-restore confirm dialog is a separate top-level window; the main-window handle used
+# by Invoke-UiElement may not contain it. Walk every top-level window the process owns.
+function Invoke-UiElementAnyWindow([int]$processId, [string]$automationId) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $condition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $automationId)
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        for ($i = 0; $i -lt 40; $i++) {
+            $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($window in $windows) {
+                try {
+                    if ($window.Current.ProcessId -ne $processId) { continue }
+                    $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                    if ($element -eq $null) { continue }
+                    $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    if ($pattern -ne $null) { $pattern.Invoke(); return $true }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        return $false
+    } catch {
+        Write-Host ('ui automation (any window) failed: ' + $_.Exception.Message)
+        return $false
+    }
+}
+
 function Scroll-UiToBottom([int]$processId) {
     try {
         Add-Type -AssemblyName UIAutomationClient
@@ -4003,6 +4033,196 @@ try {
         }
         else {
             Remove-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue
+        }
+    }
+
+    Step 'home restore defaults drives every domain through one button'
+    $dumpHr = Join-Path $staging 'p3-home-restore.json'
+    if (Test-Path $dumpHr) { Remove-Item $dumpHr -Force }
+    $uiHr = $null
+    $hrConsoleOriginal = Get-ConsoleState
+    $residentRoot = 'HKCU:\Software\NUCFix'
+    $hrResidentOriginal = (Get-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue).UiResident
+    $hrOk = $true
+    $hrFanRow = -1
+    $hrBase1 = $null
+    try {
+        $uiHr = Start-Process -FilePath $ui -ArgumentList ('--dump-state "' + $dumpHr + '"') -PassThru
+        $hrReady = Wait-Dump $dumpHr { param($d) $d.phase -eq 'watching' -and $d.connected -eq $true -and $d.page -eq 'control' } 30
+        if ($hrReady -eq $null) {
+            Fail ('home restore ui did not attach: ' + [string](Read-Dump $dumpHr).phase)
+            $hrOk = $false
+        }
+        # Plant non-native walls and a custom fan row behind the running ui so every domain
+        # starts away from its factory value; the ui learns them only on its next refresh.
+        Set-PowerWallBlob ([byte[]]@(55, 85, 45, 65, 30, 60, 100, 110))
+        Set-GpuPowerWallBlob ([byte[]]@(35, 15, 0, 20, 0, 0, 45, 20))
+        $hrBase = Get-FanCurveBaselineBlob
+        $hrBase1 = Get-FanCurveBlobTable $hrBase 1 'Cpu'
+        if ($hrBase1 -ne $null) {
+            for ($i = 1; $i -lt 16; $i++) {
+                if ([int]$hrBase1.up[$i] -ne 255 -and [int]$hrBase1.duty[$i] -lt 200) { $hrFanRow = $i; break }
+            }
+        }
+        if ($hrBase -eq $null -or $hrBase1 -eq $null -or $hrFanRow -lt 0) {
+            Fail ('home restore fixture unavailable: base=' + ($hrBase -ne $null) + ' row=' + $hrFanRow)
+            $hrOk = $false
+        }
+        else {
+            # The gate's cleanup deletes Curves when the start state carried none, so build
+            # the custom blob from the frozen baseline instead of a live value.
+            $hrCustom = New-Object byte[] 290
+            $hrCustom[0] = 1
+            $hrCustom[1] = 1
+            [Array]::Copy($hrBase, 0, $hrCustom, 2, 288)
+            $hrCustom[2 + $hrFanRow * 3 + 2] = [byte]([int]$hrBase1.duty[$hrFanRow] + 1)
+            Set-FanCurveBlob $hrCustom
+        }
+
+        if ($hrOk -and -not (Invoke-UiElement $uiHr.Id 'RestoreDefaultsButton')) {
+            Fail 'could not invoke the home restore button'
+            $hrOk = $false
+        }
+        if ($hrOk -and -not (Invoke-UiElementAnyWindow $uiHr.Id 'ConfirmDefaults')) {
+            # Dismiss a dialog that appeared without an invokable confirm button so the modal
+            # cannot block the remaining steps.
+            $null = Invoke-UiElementAnyWindow $uiHr.Id 'CancelDefaults'
+            Fail 'home restore confirm dialog did not accept the click'
+            $hrOk = $false
+        }
+        if ($hrOk) {
+            $hrDone = Wait-Dump $dumpHr {
+                param($d) $d.writeSource -eq 'defaults' -and $d.writeState -eq 'done' -and
+                    [int]$d.defaultsFailed -eq 0 -and [int]$d.defaultsApplied -ge 30
+            } 150
+            if ($hrDone -eq $null) {
+                $hrLast = Read-Dump $dumpHr
+                Fail ('home restore did not finish cleanly: state=' + [string]$hrLast.writeState +
+                    ' source=' + [string]$hrLast.writeSource + ' applied=' + [string]$hrLast.defaultsApplied +
+                    ' failed=' + [string]$hrLast.defaultsFailed + ' current=' + [string]$hrLast.writeCurrentItem +
+                    ' error=' + [string]$hrLast.defaultsLastError)
+                $hrOk = $false
+            }
+            else {
+                Pass ('home restore applied ' + [string]$hrDone.defaultsApplied + ' items and skipped ' +
+                    [string]$hrDone.defaultsSkipped)
+            }
+        }
+
+        if ($hrOk) {
+            $hrCpu = Format-PowerWallBlob (Get-PowerWallBlob)
+            if ($hrCpu -eq (Format-PowerWallBlob ([byte[]]@(65, 90, 45, 65, 30, 60, 100, 110)))) {
+                Pass 'home restore returns the CPU wall blob to the factory pairs'
+            }
+            else { Fail ('home restore cpu wall blob: ' + $hrCpu) }
+            $hrGpu = Format-PowerWallBlob (Get-GpuPowerWallBlob)
+            if ($hrGpu -eq (Format-PowerWallBlob ([byte[]]@(25, 20, 0, 20, 0, 0, 45, 20)))) {
+                Pass 'home restore returns the GPU wall blob to the factory pairs'
+            }
+            else { Fail ('home restore gpu wall blob: ' + $hrGpu) }
+
+            $hrFan = Get-FanCurveBlob
+            $hrFan1 = Get-FanCurveBlobTable $hrFan 1 'Cpu'
+            $hrFanMask = '<absent>'
+            $hrFanDuty = '<absent>'
+            if ($hrFan -ne $null) {
+                $hrFanMask = [string]$hrFan[1]
+                if ($hrFan1 -ne $null) { $hrFanDuty = [string]$hrFan1.duty[$hrFanRow] }
+            }
+            if ($hrFan -ne $null -and ($hrFan[1] -band 1) -eq 0 -and $hrFan1 -ne $null -and
+                [int]$hrFan1.duty[$hrFanRow] -eq [int]$hrBase1.duty[$hrFanRow]) {
+                Pass ('home restore writes the factory curve and clears the custom mask: row=' + $hrFanRow +
+                    ' duty=' + $hrFanDuty)
+            }
+            else { Fail ('home restore fan curve: mask=' + $hrFanMask + ' duty=' + $hrFanDuty +
+                ' expected=' + [string]$hrBase1.duty[$hrFanRow]) }
+
+            $hrState = Get-Content -Raw $stateMain | ConvertFrom-Json
+            $hrKeys = @($hrState.items | ForEach-Object { [string]$_.key })
+            $hrFanKeys = @($hrKeys | Where-Object { $_ -like 'fanCurve.*' })
+            if ($hrFanKeys.Count -eq 0) {
+                Pass 'the factory tables leave no fan curve keys in the desired state'
+            }
+            else { Fail ('desired fan curve keys remain: ' + ($hrFanKeys -join ',')) }
+            $hrColorsLeft = @('Gaming', 'Video', 'Reading', 'Custom' | Where-Object { $hrKeys -contains ('displayModeConfig.' + $_) })
+            if ($hrColorsLeft.Count -eq 0) {
+                Pass 'the recovered modes drop their persisted color keys from the desired state'
+            }
+            else { Fail ('recovered modes still persisted: ' + ($hrColorsLeft -join ',')) }
+
+            $hrLive = Wait-Dump $dumpHr {
+                param($d) (Normalize-Bool $d.keyWinLock) -eq 'false' -and
+                    (Normalize-Bool $d.keyFnLock) -eq 'true' -and
+                    (Normalize-Bool $d.keyOsd) -eq 'false' -and
+                    (Normalize-Bool $d.displayVendorConsole) -eq 'false' -and
+                    (Normalize-Bool $d.displayManagement) -eq 'false' -and
+                    [string]$d.displayMode -eq 'Video' -and
+                    (Normalize-Bool $d.keyboardLedsEnabled) -eq 'true' -and
+                    [string]$d.keyboardColorRequested -eq 'FF0000' -and
+                    [int]$d.keyboardBrightnessAc -eq 50 -and [int]$d.keyboardBrightnessDc -eq 50 -and
+                    [int]$d.keyboardIdleTimerAc -eq 0 -and [int]$d.keyboardIdleTimerDc -eq 0 -and
+                    [string]$d.lightbarEffectAc -eq 'Rainbow' -and [string]$d.lightbarColorAc -eq '100|100|100' -and
+                    [string]$d.lightbarEffectDc -eq 'Rainbow' -and [string]$d.lightbarColorDc -eq '100|100|100' -and
+                    (Normalize-Bool $d.lightbarBreathing) -eq 'false' -and
+                    [int]$d.lightbarIdleTimerAc -eq 0 -and [int]$d.lightbarIdleTimerDc -eq 0 -and
+                    (Normalize-Bool $d.osdShowInFullscreen) -eq 'false'
+            } 20
+            if ($hrLive -ne $null) {
+                Pass ('home restore settles keys, display, keyboard and lightbar on the factory defaults; last=' +
+                    [string]$hrLive.lastMessage)
+            }
+            else {
+                $hrLive = Read-Dump $dumpHr
+                Fail ('home restore live state: win=' + [string]$hrLive.keyWinLock + ' fn=' + [string]$hrLive.keyFnLock +
+                    ' osd=' + [string]$hrLive.keyOsd + ' console=' + [string]$hrLive.displayVendorConsole +
+                    ' mgmt=' + [string]$hrLive.displayManagement + ' mode=' + [string]$hrLive.displayMode +
+                    ' kbd=' + [string]$hrLive.keyboardLedsEnabled +
+                    '/' + [string]$hrLive.keyboardColorRequested + '/' + [string]$hrLive.keyboardBrightnessAc +
+                    '/' + [string]$hrLive.keyboardBrightnessDc + ' idle=' + [string]$hrLive.keyboardIdleTimerAc +
+                    '/' + [string]$hrLive.keyboardIdleTimerDc + ' lb=' + [string]$hrLive.lightbarColorAc +
+                    '/' + [string]$hrLive.lightbarEffectAc + '/' + [string]$hrLive.lightbarColorDc +
+                    '/' + [string]$hrLive.lightbarEffectDc + ' breathe=' + [string]$hrLive.lightbarBreathing)
+            }
+
+            $hrHotkey = (Get-ItemProperty -Path $residentRoot -Name HotkeyEnabled -ErrorAction SilentlyContinue).HotkeyEnabled
+            if ($hrHotkey -ne $null -and [int]$hrHotkey -eq 0) {
+                Pass 'home restore disables the global hotkeys'
+            }
+            else { Fail ('HotkeyEnabled after home restore: ' + [string]$hrHotkey) }
+            $hrResident = (Get-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue).UiResident
+            if ($hrResident -ne $null -and [int]$hrResident -eq 0) {
+                Pass 'home restore turns the console residency boost off'
+            }
+            else { Fail ('UiResident after home restore: ' + [string]$hrResident) }
+        }
+    }
+    finally {
+        Stop-Proc $uiHr
+        # The replay section needs the gate-start live state (its target profile must differ),
+        # and Restore-Perf owns walls, curves, profile, keys, display, keyboard and lightbar.
+        $null = Wait-CoreConnected 10
+        if (-not (Restore-Perf)) { Fail 'home restore left the performance state unrestored' }
+        if ($hrResidentOriginal -eq $null) {
+            Remove-ItemProperty -Path $residentRoot -Name UiResident -ErrorAction SilentlyContinue
+        }
+        else {
+            Set-ItemProperty -Path $residentRoot -Name UiResident -Value $hrResidentOriginal -Type DWord
+        }
+        $hrConsoleNow = Get-ConsoleState
+        $hrPaths = Get-ConsolePaths
+        if ($hrConsoleOriginal.EnabledPresent -ne $hrConsoleNow.EnabledPresent) {
+            if ($hrConsoleOriginal.EnabledPresent) {
+                if ((Test-Path -LiteralPath $hrPaths.Blocked) -and -not (Test-Path -LiteralPath $hrPaths.Enabled)) {
+                    try { Move-Item -LiteralPath $hrPaths.Blocked -Destination $hrPaths.Enabled -Force }
+                    catch { Fail ('console rename restore failed: ' + $_.Exception.Message) }
+                }
+            }
+            else {
+                if ((Test-Path -LiteralPath $hrPaths.Enabled) -and -not (Test-Path -LiteralPath $hrPaths.Blocked)) {
+                    try { Move-Item -LiteralPath $hrPaths.Enabled -Destination $hrPaths.Blocked -Force }
+                    catch { Fail ('console rename restore failed: ' + $_.Exception.Message) }
+                }
+            }
         }
     }
 

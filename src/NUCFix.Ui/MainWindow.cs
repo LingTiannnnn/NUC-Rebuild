@@ -1009,7 +1009,8 @@ namespace NUCFix.Ui
                 return;
             }
 
-            string body = "是否要全部恢复默认值？\n" + DefaultsSummary() +
+            List<RestoreEntry> entries = RestoreEntries();
+            string body = "是否要全部恢复默认值？\n" + DefaultsSummary(entries) +
                 "\n不适用项会跳过；其余项按顺序逐项写入，失败项会继续并汇报。";
             bool confirmed = _confirmPrompt("恢复默认值", body, "恢复默认值", "取消");
             if (!confirmed)
@@ -1023,26 +1024,14 @@ namespace NUCFix.Ui
             _lastDefaultsUtc = DateTime.UtcNow;
             List<KeyValuePair<string, string>> writes = new List<KeyValuePair<string, string>>();
             _defaultsSkipped = 0;
-            // Benchmark mode gates every other performance write, so it goes first even
-            // though the defaults file stays in its readable order.
-            List<DefaultsEntry> ordered = new List<DefaultsEntry>();
-            for (int i = 0; i < _defaults.Items.Count; i++)
+            for (int i = 0; i < entries.Count; i++)
             {
-                if (_defaults.Items[i].Item == "benchmarkMode") ordered.Add(_defaults.Items[i]);
-            }
-            for (int i = 0; i < _defaults.Items.Count; i++)
-            {
-                if (_defaults.Items[i].Item != "benchmarkMode") ordered.Add(_defaults.Items[i]);
-            }
-            for (int i = 0; i < ordered.Count; i++)
-            {
-                DefaultsEntry entry = ordered[i];
-                if (DefaultsSkipReason(entry).Length > 0)
+                if (entries[i].Skip.Length > 0)
                 {
                     _defaultsSkipped++;
                     continue;
                 }
-                writes.Add(new KeyValuePair<string, string>(entry.Item, entry.Value));
+                writes.Add(new KeyValuePair<string, string>(entries[i].Item, entries[i].Value));
             }
 
             string error;
@@ -1381,6 +1370,18 @@ namespace NUCFix.Ui
                 if (wallPage) RequestRefresh();
             }
 
+            // The home restore also resets the local preferences the settings page owns. They
+            // are HKCU/session state, not Core writes, so they land once the sequence finishes;
+            // NumLock only injects a press when it is currently on.
+            if (_writeSource == "defaults")
+            {
+                SettingsPage.WriteFullscreenFlag(false);
+                SettingsPage.WriteHotkeyEnabledFlag(false);
+                UiResidency.Write(false);
+                SystemNumLock.Set(false);
+                RequestRefresh();
+            }
+
             if (_writeSource == "defaults")
             {
                 _defaultsApplied = _writeConfirmed;
@@ -1467,20 +1468,61 @@ namespace NUCFix.Ui
                 _fanPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
         }
 
-        private string DefaultsSummary()
+        private string DefaultsSummary(List<RestoreEntry> entries)
         {
             StringBuilder text = new StringBuilder();
-            for (int i = 0; i < _defaults.Items.Count; i++)
+            for (int i = 0; i < entries.Count; i++)
             {
-                DefaultsEntry entry = _defaults.Items[i];
+                RestoreEntry entry = entries[i];
+                if (entry.Extended) continue;
                 ControlSpec spec = ControlSpec.FindForDefaults(entry.Item);
                 if (spec == null) continue;
                 if (text.Length > 0) text.Append("\n");
                 text.Append(spec.Label).Append("：").Append(spec.Labeler(entry.Value));
-                string skip = DefaultsSkipReason(entry);
-                if (skip.Length > 0) text.Append("（不适用：").Append(skip).Append("）");
+                if (entry.Skip.Length > 0) text.Append("（不适用：").Append(entry.Skip).Append("）");
+            }
+            string extended = ExtendedSummary(entries);
+            if (extended.Length > 0)
+            {
+                if (text.Length > 0) text.Append("\n");
+                text.Append(extended);
             }
             return text.ToString();
+        }
+
+        // The extended targets are summarized per domain rather than per write so the confirm
+        // dialog stays readable; local preferences are listed even though they land at finish.
+        private string ExtendedSummary(List<RestoreEntry> entries)
+        {
+            StringBuilder text = new StringBuilder();
+            AddGroupLine(text, entries, "功耗墙", "cpuPower", "恢复 CPU/GPU 各 4 档原厂值", "快照缺失");
+            AddGroupLine(text, entries, "风扇曲线", "fanCurve", "恢复原厂 6 张曲线表", "基线未知");
+            AddGroupLine(text, entries, "快捷开关", "keyWinLock", "Windows 键 开 · Fn 锁定 · 屏显 关", "无目录项");
+            AddGroupLine(text, entries, "显示", "vendorConsole", "颜色服务 屏蔽 · 色彩管理 关 · 模式 视频 · 恢复 4 模式色彩", "无目录项");
+            AddGroupLine(text, entries, "键盘背光", "keyboardLedsEnabled", "开 · #FF0000 · 外接/电池 50 不超时", "无目录项");
+            AddGroupLine(text, entries, "灯条", "lightbarResetAc", "外接/电池 彩虹 白 不超时 · 呼吸 关", "无目录项");
+            if (text.Length > 0) text.Append("\n");
+            text.Append("本地偏好：全屏屏显 关 · 全局快捷键 关 · 控制台增强 关 · 数字键盘 关");
+            return text.ToString();
+        }
+
+        private void AddGroupLine(StringBuilder text, List<RestoreEntry> entries, string label,
+            string probeItem, string detail, string notFound)
+        {
+            bool found = false;
+            string skip = "";
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (entries[i].Item != probeItem) continue;
+                found = true;
+                if (entries[i].Skip.Length == 0) { skip = ""; break; }
+                skip = entries[i].Skip;
+            }
+            if (text.Length > 0) text.Append("\n");
+            text.Append(label).Append("：");
+            if (!found) text.Append("（不适用：").Append(notFound).Append("）");
+            else if (skip.Length > 0) text.Append("（不适用：").Append(skip).Append("）");
+            else text.Append(detail);
         }
 
         private string DefaultsSkipReason(DefaultsEntry entry)
@@ -1552,6 +1594,121 @@ namespace NUCFix.Ui
                 if (items[i].Id == id && items[i].TakenOver) return items[i];
             }
             return null;
+        }
+
+        // One restore target. Group/CatalogId drive the per-item capability check for the
+        // extended (non-file) items; file entries leave Group null and use DefaultsSkipReason.
+        private sealed class RestoreEntry
+        {
+            public string Item;
+            public string Value;
+            public string Group;
+            public string CatalogId;
+            public bool Extended;
+            public bool CheckCapability;
+            public string Skip = "";
+        }
+
+        // The full home-restore sequence. Guard unlockers (benchmark, whisper) lead, then the
+        // snapshot-driven wall/curve blobs before any profile write, then the remaining file
+        // items, then the extended static defaults. Local preferences are applied at finish.
+        private List<RestoreEntry> RestoreEntries()
+        {
+            List<RestoreEntry> entries = new List<RestoreEntry>();
+            AddFileEntry(entries, "benchmarkMode");
+            AddFileEntry(entries, "whisperMode");
+            // The wall and curve helpers already return nothing when the snapshot has no
+            // restorable defaults/baseline, and the pages themselves do not gate these on the
+            // capability catalog, so they skip the catalog check here too.
+            AddSnapshotEntries(entries, PowerWallPage.DefaultWrites(_snapshot), false);
+            AddSnapshotEntries(entries, FanPage.BaselineWrites(_snapshot), false);
+            for (int i = 0; i < _defaults.Items.Count; i++)
+            {
+                DefaultsEntry fileEntry = _defaults.Items[i];
+                if (fileEntry.Item == "benchmarkMode" || fileEntry.Item == "whisperMode") continue;
+                AddFileEntry(entries, fileEntry);
+            }
+            AddStaticEntry(entries, "keyWinLock", "false", "shortcuts", null);
+            AddStaticEntry(entries, "keyFnLock", "true", "shortcuts", null);
+            AddStaticEntry(entries, "keyOsd", "false", "shortcuts", null);
+            AddStaticEntry(entries, "vendorConsole", "false", "display", null);
+            AddStaticEntry(entries, "displayModeManagement", "false", "display", "displaySettings");
+            AddStaticEntry(entries, "displayModeRecover", "Gaming", "display", "displaySettings");
+            AddStaticEntry(entries, "displayModeRecover", "Video", "display", "displaySettings");
+            AddStaticEntry(entries, "displayModeRecover", "Reading", "display", "displaySettings");
+            AddStaticEntry(entries, "displayModeRecover", "Custom", "display", "displaySettings");
+            AddStaticEntry(entries, "displayMode", "Video", "display", "displaySettings");
+            AddStaticEntry(entries, "keyboardLedsEnabled", "true", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "keyboardColor", "FF0000", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "keyboardBrightnessAc", "50", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "keyboardBrightnessDc", "50", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "keyboardIdleTimerAc", "0", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "keyboardIdleTimerDc", "0", "lighting", "keyboardLed");
+            AddStaticEntry(entries, "lightbarResetAc", "true", "lighting", "lightbarSingleColor");
+            AddStaticEntry(entries, "lightbarColorDc", "100|100|100", "lighting", "lightbarSingleColor");
+            AddStaticEntry(entries, "lightbarEffectDc", "Rainbow", "lighting", "lightbarSingleColor");
+            AddStaticEntry(entries, "lightbarIdleTimerDc", "0", "lighting", "lightbarSingleColor");
+            return entries;
+        }
+
+        private void AddFileEntry(List<RestoreEntry> entries, string item)
+        {
+            string value = DefaultValue(item);
+            if (value.Length == 0) return;
+            AddFileEntry(entries, new DefaultsEntry(item, value));
+        }
+
+        // Take the item's own value: profileConfig appears once per profile and a name lookup
+        // would hand every entry the first profile's numbers.
+        private void AddFileEntry(List<RestoreEntry> entries, DefaultsEntry fileEntry)
+        {
+            RestoreEntry entry = new RestoreEntry();
+            entry.Item = fileEntry.Item;
+            entry.Value = fileEntry.Value;
+            entry.Skip = DefaultsSkipReason(fileEntry);
+            entries.Add(entry);
+        }
+
+        private void AddSnapshotEntries(List<RestoreEntry> entries,
+            List<KeyValuePair<string, string>> writes, bool checkCapability)
+        {
+            for (int i = 0; i < writes.Count; i++)
+            {
+                RestoreEntry entry = new RestoreEntry();
+                entry.Item = writes[i].Key;
+                entry.Value = writes[i].Value;
+                entry.Extended = true;
+                entry.CheckCapability = checkCapability;
+                entry.Skip = ExtendedSkipReason(entry);
+                entries.Add(entry);
+            }
+        }
+
+        private void AddStaticEntry(List<RestoreEntry> entries, string item, string value,
+            string group, string catalogId)
+        {
+            RestoreEntry entry = new RestoreEntry();
+            entry.Item = item;
+            entry.Value = value;
+            entry.Group = group;
+            entry.CatalogId = catalogId;
+            entry.Extended = true;
+            entry.CheckCapability = true;
+            entry.Skip = ExtendedSkipReason(entry);
+            entries.Add(entry);
+        }
+
+        // Extended items skip individually (unlike the file's whole-batch gate) so a machine
+        // missing one capability still restores everything else.
+        private string ExtendedSkipReason(RestoreEntry entry)
+        {
+            if (!entry.CheckCapability) return "";
+            if (_catalog == null || !_catalog.Present) return "能力目录不可用";
+            string id = entry.CatalogId ?? entry.Item;
+            CatalogItem item = FindTakenOverItem(_catalog.Items(entry.Group), id);
+            if (item == null) return "未接管";
+            if (!_catalog.Supports(item, _features, true)) return _featuresKnown ? "本机不支持" : "特性未知";
+            return "";
         }
 
         private void AppendMessage(StatusLevel level, string text)
@@ -1726,8 +1883,6 @@ namespace NUCFix.Ui
                 state["lightingStagedLightbarColorDc"] = _lightingPage.StagedLightbarColorDc;
                 state["lightingStagedLightbarEffectAc"] = _lightingPage.StagedLightbarEffectAc;
                 state["lightingStagedLightbarEffectDc"] = _lightingPage.StagedLightbarEffectDc;
-                state["lightingStagedLightbarResetAc"] = _lightingPage.StagedLightbarResetAc;
-                state["lightingStagedLightbarResetDc"] = _lightingPage.StagedLightbarResetDc;
                 state["lightingStagedLightbarBreathing"] = _lightingPage.StagedLightbarBreathing;
                 state["lightingStagedLightbarIdleTimerAc"] = _lightingPage.StagedLightbarIdleTimerAc;
                 state["lightingStagedLightbarIdleTimerDc"] = _lightingPage.StagedLightbarIdleTimerDc;

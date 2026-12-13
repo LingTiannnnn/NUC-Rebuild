@@ -751,6 +751,14 @@ namespace NUCFix.Ui
             }
         }
 
+        internal static void WriteHotkeyEnabledFlag(bool enabled)
+        {
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+            {
+                key.SetValue("HotkeyEnabled", enabled ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+        }
+
         internal static string ReadHotkeyBinding(string item)
         {
             bool profileNext = item == "hotkeyProfileNext";
@@ -772,11 +780,7 @@ namespace NUCFix.Ui
         {
             if (_pendingHotkeyEnabled.Length > 0)
             {
-                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
-                {
-                    key.SetValue("HotkeyEnabled", _pendingHotkeyEnabled == "true" ? 1 : 0,
-                        Microsoft.Win32.RegistryValueKind.DWord);
-                }
+                WriteHotkeyEnabledFlag(_pendingHotkeyEnabled == "true");
                 RemoveStaged("hotkeyEnabled");
             }
             _pendingHotkeyEnabled = "";

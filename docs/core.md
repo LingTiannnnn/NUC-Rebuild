@@ -195,7 +195,7 @@ u/d ∈ 0–255（255 是无阈值哨兵），f ∈ 0–200（EC 原始 Duty）
 | `displayMode` | `Standard`/`Gaming`/`Video`/`Reading`/`Custom` | 写入已保存模式，回读依赖 `Current=true` 回调 |
 | `vendorConsole` | `true`/`false` | `true`＝厂商色彩组件在位；`false`＝改名屏蔽；入参只有布尔 |
 | `displayModeConfig` | 八段规范串，见下 | 按模式读改写七字段 |
-| `displayModeRecover` | 模式名 | 瞬时项，不进状态文件、不回放 |
+| `displayModeRecover` | 模式名 | 瞬时项，不进状态文件、不回放；确认后移除该模式已持久化的 `displayModeConfig.<模式>` 期望键，避免下次启动回放覆盖恢复结果 |
 | `displayModeManagement` | `true`/`false` | 色彩管理总开关；进回放，排在模式配置之前 |
 
 ```text

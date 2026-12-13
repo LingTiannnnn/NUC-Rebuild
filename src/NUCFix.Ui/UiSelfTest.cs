@@ -2365,13 +2365,6 @@ namespace NUCFix.Ui
                 changes[4].Key == "lightbarIdleTimerDc" && changes[4].Value == "60",
                 "lightbar: pending changes follow colors, effects, breathing then timers");
 
-            page.Show(snapshot, true, true, true);
-            Check(report, ref failures, page.SelectLightbarReset(true) &&
-                page.StagedLightbarResetAc == "true" &&
-                page.PendingChanges().Count == 1 &&
-                page.PendingChanges()[0].Key == "lightbarResetAc",
-                "lightbar: a side reset stages one command");
-
             Dictionary<string, object> remembered = LightbarSnapshot("0|0|0", "0|0|0", "Monocolor",
                 false, 0, 30, "100|0|0", "");
             LightingPage offPage = new LightingPage();
@@ -3852,8 +3845,19 @@ namespace NUCFix.Ui
             string failPath = dumpPath + ".fail";
             string lockPath = dumpPath + ".locked";
             string unknownPath = dumpPath + ".unknown";
+            object origFullscreen = null, origHotkey = null, origResident = null;
+            bool origNumLock = SystemNumLock.IsOn();
             try
             {
+                using (RegistryKey prefs = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+                {
+                    if (prefs != null)
+                    {
+                        origFullscreen = prefs.GetValue("OsdShowInFullscreen");
+                        origHotkey = prefs.GetValue("HotkeyEnabled");
+                        origResident = prefs.GetValue("UiResident");
+                    }
+                }
                 MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
                 FakeWriteClient client = new FakeWriteClient();
                 window.SetWriteClientForTest(client);
@@ -3868,28 +3872,49 @@ namespace NUCFix.Ui
                 CallWindow(window, "OnRestoreDefaults");
 
                 Dictionary<string, object> dump = ReadDump(dumpPath);
-                Check(report, ref failures, client.Requests.Count == 8 &&
+                Check(report, ref failures, client.Requests.Count == 42 &&
                     client.Requests[0].Key == "benchmarkMode" && client.Requests[0].Value == "false" &&
-                    client.Requests[1].Key == "profileConfig" && client.Requests[1].Value == "Performance|1|1|1|1" &&
-                    client.Requests[2].Key == "profileConfig" && client.Requests[2].Value == "Balanced|2|2|2|2" &&
-                    client.Requests[3].Key == "profileConfig" && client.Requests[3].Value == "BatterySaver|3|3|3|3" &&
-                    client.Requests[4].Key == "profile" && client.Requests[4].Value == "Balanced" &&
-                    client.Requests[5].Key == "passiveCooling" && client.Requests[5].Value == "false" &&
-                    client.Requests[6].Key == "whisperMode" && client.Requests[6].Value == "Off" &&
-                    client.Requests[7].Key == "batteryMode" && client.Requests[7].Value == "AcMode",
-                    "defaults: benchmark mode leads, then the remaining applicable items in file order");
+                    client.Requests[1].Key == "whisperMode" && client.Requests[1].Value == "Off" &&
+                    client.Requests[2].Key == "cpuPower" && client.Requests[2].Value == "Performance|65|90" &&
+                    client.Requests[6].Key == "gpuPower" && client.Requests[6].Value == "Performance|25|20" &&
+                    client.Requests[10].Key == "fanCurve" &&
+                    client.Requests[16].Key == "profileConfig" && client.Requests[16].Value == "Performance|1|1|1|1" &&
+                    client.Requests[17].Key == "profileConfig" && client.Requests[17].Value == "Balanced|2|2|2|2" &&
+                    client.Requests[18].Key == "profileConfig" && client.Requests[18].Value == "BatterySaver|3|3|3|3" &&
+                    client.Requests[19].Key == "profile" && client.Requests[19].Value == "Balanced" &&
+                    client.Requests[20].Key == "passiveCooling" && client.Requests[20].Value == "false" &&
+                    client.Requests[21].Key == "batteryMode" && client.Requests[21].Value == "AcMode" &&
+                    client.Requests[22].Key == "keyWinLock" && client.Requests[22].Value == "false" &&
+                    client.Requests[23].Key == "keyFnLock" && client.Requests[23].Value == "true" &&
+                    client.Requests[24].Key == "keyOsd" && client.Requests[24].Value == "false" &&
+                    client.Requests[25].Key == "vendorConsole" && client.Requests[25].Value == "false" &&
+                    client.Requests[26].Key == "displayModeManagement" && client.Requests[26].Value == "false" &&
+                    client.Requests[27].Key == "displayModeRecover" && client.Requests[27].Value == "Gaming" &&
+                    client.Requests[30].Key == "displayModeRecover" && client.Requests[30].Value == "Custom" &&
+                    client.Requests[31].Key == "displayMode" && client.Requests[31].Value == "Video" &&
+                    client.Requests[32].Key == "keyboardLedsEnabled" && client.Requests[32].Value == "true" &&
+                    client.Requests[33].Key == "keyboardColor" && client.Requests[33].Value.ToUpperInvariant() == "FF0000" &&
+                    client.Requests[38].Key == "lightbarResetAc" && client.Requests[38].Value == "true" &&
+                    client.Requests[39].Key == "lightbarColorDc" && client.Requests[39].Value == "100|100|100" &&
+                    client.Requests[41].Key == "lightbarIdleTimerDc" && client.Requests[41].Value == "0",
+                    "defaults: guard unlockers lead, then wall/curve blobs, file items, and extended defaults");
                 Check(report, ref failures, UiState.GetInt(dump, "defaultsConfirmations") == 1 &&
                     UiState.GetString(dump, "lastDefaultsUtc").Length > 0 &&
                     UiState.GetString(dump, "defaultsState") == "done" &&
-                    UiState.GetInt(dump, "defaultsApplied") == 8 &&
+                    UiState.GetInt(dump, "defaultsApplied") == 42 &&
                     UiState.GetInt(dump, "defaultsFailed") == 0 &&
                     UiState.GetInt(dump, "defaultsSkipped") == 2 &&
-                    UiState.GetInt(dump, "writeConfirmed") == 8 &&
-                    UiState.GetString(dump, "lastMessage").IndexOf("8 成功", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetInt(dump, "writeConfirmed") == 42 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("42 成功", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("平衡", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("关闭", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("100%", StringComparison.Ordinal) >= 0 &&
-                    promptBody.IndexOf("不适用", StringComparison.Ordinal) >= 0,
+                    promptBody.IndexOf("不适用", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("功耗墙", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("风扇曲线", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("键盘背光", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("灯条", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("本地偏好", StringComparison.Ordinal) >= 0,
                     "defaults: confirm applies all applicable items and reports the summary");
 
                 MainWindow cancelled = new MainWindow("NUCFix.UiSelftest.Unused", 1000, cancelPath, false);
@@ -3921,10 +3946,10 @@ namespace NUCFix.Ui
                 CallWindow(failed, "OnSnapshot", DefaultsSnapshot(), false, false);
                 CallWindow(failed, "OnRestoreDefaults");
                 Dictionary<string, object> failDump = ReadDump(failPath);
-                Check(report, ref failures, failClient.Requests.Count == 8 &&
+                Check(report, ref failures, failClient.Requests.Count == 42 &&
                     UiState.GetString(failDump, "defaultsState") == "failed" &&
-                    UiState.GetInt(failDump, "defaultsFailed") == 8 &&
-                    UiState.GetString(failDump, "lastMessage").IndexOf("8 失败", StringComparison.Ordinal) >= 0,
+                    UiState.GetInt(failDump, "defaultsFailed") == 42 &&
+                    UiState.GetString(failDump, "lastMessage").IndexOf("42 失败", StringComparison.Ordinal) >= 0,
                     "defaults: a failing item does not stop the remaining writes");
 
                 MainWindow locked = new MainWindow("NUCFix.UiSelftest.Unused", 1000, lockPath, false);
@@ -3942,11 +3967,11 @@ namespace NUCFix.Ui
                 CallWindow(locked, "OnSnapshot", lockedSnapshot, false, false);
                 CallWindow(locked, "OnRestoreDefaults");
                 Dictionary<string, object> lockDump = ReadDump(lockPath);
-                Check(report, ref failures, guardClient.Requests.Count == 8 &&
+                Check(report, ref failures, guardClient.Requests.Count == 42 &&
                     guardClient.Requests[0].Key == "benchmarkMode" &&
                     guardClient.GuardedFailures == 0 &&
                     UiState.GetString(lockDump, "defaultsState") == "done" &&
-                    UiState.GetInt(lockDump, "defaultsApplied") == 8 &&
+                    UiState.GetInt(lockDump, "defaultsApplied") == 42 &&
                     UiState.GetInt(lockDump, "defaultsFailed") == 0,
                     "defaults: a benchmark-on machine clears the gate before the guarded items");
 
@@ -3972,12 +3997,41 @@ namespace NUCFix.Ui
             }
             finally
             {
+                RestoreDefaultsLocals(origFullscreen, origHotkey, origResident, origNumLock);
                 try { File.Delete(dumpPath); } catch { }
                 try { File.Delete(cancelPath); } catch { }
                 try { File.Delete(failPath); } catch { }
                 try { File.Delete(lockPath); } catch { }
                 try { File.Delete(unknownPath); } catch { }
             }
+        }
+
+        // The home restore lands HKCU preferences and a NumLock press at finish; put the machine
+        // back exactly as found, deleting values (and an emptied key) that did not exist before.
+        private static void RestoreDefaultsLocals(object fullscreen, object hotkey, object resident, bool numLock)
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix", true))
+            {
+                if (key != null)
+                {
+                    RestoreRegValue(key, "OsdShowInFullscreen", fullscreen);
+                    RestoreRegValue(key, "HotkeyEnabled", hotkey);
+                    RestoreRegValue(key, "UiResident", resident);
+                }
+            }
+            bool empty = false;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                empty = key != null && key.ValueCount == 0 && key.SubKeyCount == 0;
+            }
+            if (empty) Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix", false);
+            if (SystemNumLock.IsOn() != numLock) SystemNumLock.Set(numLock);
+        }
+
+        private static void RestoreRegValue(RegistryKey key, string name, object original)
+        {
+            if (original == null) key.DeleteValue(name, false);
+            else key.SetValue(name, original);
         }
 
         private static void MessageEventTest(StringBuilder report, ref int failures)
@@ -4085,7 +4139,8 @@ namespace NUCFix.Ui
                 // Mirrors PerformanceControls.Validate: these items require benchmark mode off.
                 string error = "";
                 if (BenchmarkOn && (item == "profile" || item == "passiveCooling"
-                    || item == "whisperMode" || item == "whisperFps" || item == "profileConfig"))
+                    || item == "whisperMode" || item == "whisperFps" || item == "profileConfig"
+                    || item == "cpuPower" || item == "gpuPower" || item == "fanCurve"))
                 {
                     error = "benchmark mode is on";
                     GuardedFailures++;
@@ -4133,8 +4188,8 @@ namespace NUCFix.Ui
         private static Dictionary<string, object> DefaultsSnapshot()
         {
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
-            snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit";
-            snapshot["featureCount"] = 3;
+            snapshot["features"] = "WhisperMode,CpuPowerMode,BatteryChargeLimit,GpuPowerMode,FanPowerMode,KeyWinLock,KeyFnLock,KeyOSD,DisplaySettings,KeyboardLedIndividualKeyControl,LightbarSingleColor";
+            snapshot["featureCount"] = 11;
             snapshot["catalog"] = DefaultsCatalog();
             snapshot["lastReadUtc"] = "2026-01-01T00:00:00Z";
             snapshot["profile"] = "BatterySaver";
@@ -4147,7 +4202,34 @@ namespace NUCFix.Ui
             snapshot["batteryMode"] = "AcMode";
             snapshot["batteryCharge"] = 80;
             snapshot["profiles"] = DefaultProfiles();
+            snapshot["cpuPowerKnown"] = true;
+            snapshot["gpuPowerKnown"] = true;
+            snapshot["cpuPowerDefaults"] = new List<object>
+            {
+                WallEntry("Performance", "pl1", 65, "pl2", 90),
+                WallEntry("Balanced", "pl1", 45, "pl2", 65),
+                WallEntry("BatterySaver", "pl1", 30, "pl2", 60),
+                WallEntry("Benchmark", "pl1", 100, "pl2", 110)
+            };
+            snapshot["gpuPowerDefaults"] = new List<object>
+            {
+                WallEntry("Performance", "tgp", 25, "db", 20),
+                WallEntry("Balanced", "tgp", 0, "db", 20),
+                WallEntry("BatterySaver", "tgp", 0, "db", 0),
+                WallEntry("Benchmark", "tgp", 45, "db", 20)
+            };
+            snapshot["fanCurveKnown"] = true;
+            snapshot["fanCurveBaseline"] = RealCurveTables();
             return snapshot;
+        }
+
+        private static Dictionary<string, object> WallEntry(string mode, string keyA, int a, string keyB, int b)
+        {
+            Dictionary<string, object> entry = new Dictionary<string, object>();
+            entry["mode"] = mode;
+            entry[keyA] = a;
+            entry[keyB] = b;
+            return entry;
         }
 
         private static List<object> DefaultProfiles()
@@ -4327,7 +4409,30 @@ namespace NUCFix.Ui
                 FakeCatalogItem("passiveCooling", "", true),
                 FakeCatalogItem("whisperMode", "WhisperMode", true),
                 FakeCatalogItem("whisperFps", "WhisperMode", true),
-                FakeCatalogItem("profileConfig", "CpuPowerMode", true)
+                FakeCatalogItem("profileConfig", "CpuPowerMode", true),
+                FakeCatalogItem("cpuPower", "CpuPowerMode", true),
+                FakeCatalogItem("gpuPower", "GpuPowerMode", true)
+            }));
+            groups.Add(FakeCatalogGroup("fan", new object[]
+            {
+                FakeCatalogItem("fanPower", "FanPowerMode", true)
+            }));
+            groups.Add(FakeCatalogGroup("shortcuts", new object[]
+            {
+                FakeCatalogItem("keyWinLock", "KeyWinLock", true),
+                FakeCatalogItem("keyFnLock", "KeyFnLock", true),
+                FakeCatalogItem("keyOsd", "KeyOSD", true)
+            }));
+            groups.Add(FakeCatalogGroup("display", new object[]
+            {
+                FakeCatalogItem("displayMode", "DisplaySettings", true),
+                FakeCatalogItem("displaySettings", "DisplaySettings", true),
+                FakeCatalogItem("vendorConsole", "", true)
+            }));
+            groups.Add(FakeCatalogGroup("lighting", new object[]
+            {
+                FakeCatalogItem("keyboardLed", "KeyboardLedIndividualKeyControl", true),
+                FakeCatalogItem("lightbarSingleColor", "LightbarSingleColor", true)
             }));
             groups.Add(FakeCatalogGroup("battery", new object[]
             {

@@ -1136,6 +1136,12 @@ namespace NUCFix.Core
             bool noted = removed
                 ? replay.NoteManualRemoved(item, canonical)
                 : replay.NoteManualConfirmed(item, canonical);
+            // A confirmed mode recover restores the vendor archive, but a persisted custom color
+            // key would replay the pre-recover edit on the next process. Drop it so the factory
+            // restore sticks; the recover command itself stays transient.
+            if (item == "displayModeRecover"
+                && replay.NoteManualRemovedKey(ReplayItems.DisplayModeConfigPrefix + canonical))
+                noted = true;
             if (noted)
             {
                 DesiredState state = replay.ValuesState();
