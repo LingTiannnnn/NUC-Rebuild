@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace NUCFix.Ui
 {
@@ -530,10 +531,10 @@ namespace NUCFix.Ui
                 {
                     WallRow row = _rows[i];
                     bool locked = RowLocked(i);
-                    row.Pl1Slider.IsEnabled = !locked;
-                    row.Pl2Slider.IsEnabled = !locked;
-                    row.TgpSlider.IsEnabled = !locked && !KnobLocked(row.Mode, false);
-                    row.DbSlider.IsEnabled = !locked && !KnobLocked(row.Mode, true);
+                    SetKnobEnabled(row.Pl1Slider, !locked);
+                    SetKnobEnabled(row.Pl2Slider, !locked);
+                    SetKnobEnabled(row.TgpSlider, !locked && !KnobLocked(row.Mode, false));
+                    SetKnobEnabled(row.DbSlider, !locked && !KnobLocked(row.Mode, true));
                     row.Pl1Slider.Value = row.Pl1;
                     row.Pl2Slider.Value = row.Pl2;
                     row.TgpSlider.Value = row.Tgp;
@@ -558,6 +559,15 @@ namespace NUCFix.Ui
             {
                 _syncing = false;
             }
+        }
+
+        // A knob reads as fixed only when its whole line fades: the slider template has no disabled
+        // look, while the footer buttons already fade when disabled.
+        private static void SetKnobEnabled(Slider slider, bool enabled)
+        {
+            slider.IsEnabled = enabled;
+            FrameworkElement line = VisualTreeHelper.GetParent(slider) as FrameworkElement;
+            if (line != null) line.Opacity = enabled ? 1.0 : 0.45;
         }
 
         private void UpdateStatus()
