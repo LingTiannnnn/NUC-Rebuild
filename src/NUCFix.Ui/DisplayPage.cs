@@ -19,6 +19,7 @@ namespace NUCFix.Ui
             public int Step;
             public Slider Slider;
             public TextBlock Value;
+            public StackPanel Line;
         }
 
         private TextBlock _title;
@@ -181,7 +182,7 @@ namespace NUCFix.Ui
 
         public bool SetField(string field, int value)
         {
-            if (!_connected || _editMode.Length == 0) return false;
+            if (!_connected || _editMode.Length == 0 || FieldLocked(_editMode, field)) return false;
             SliderRow row = FindSlider(field);
             if (row == null || value < row.Min || value > row.Max) return false;
             if ((value - row.Min) % row.Step != 0) return false;
@@ -207,7 +208,7 @@ namespace NUCFix.Ui
 
         public void StageRecover()
         {
-            if (!_connected || _editMode.Length == 0) return;
+            if (!_connected || _editMode.Length == 0 || _editMode == "Standard") return;
             _stagedFields.Remove(_editMode);
             _stagedRecover[_editMode] = true;
             Refresh();
@@ -349,6 +350,15 @@ namespace NUCFix.Ui
                 + "|" + fields[6].ToString(CultureInfo.InvariantCulture);
         }
 
+        // Per-mode locking follows the vendor console: Standard is fixed, Video and Reading
+        // expose only some fields. UI only: Core still accepts every field for every mode.
+        private static bool FieldLocked(string mode, string field)
+        {
+            if (mode == "Standard") return true;
+            if (mode != "Video" && mode != "Reading") return false;
+            return field == "Contrast" || field == "R" || field == "G" || (field == "B" && mode == "Video");
+        }
+
         private static int FieldIndex(string field)
         {
             if (field == "BrightnessAc") return 0;
@@ -408,9 +418,11 @@ namespace NUCFix.Ui
             for (int i = 0; i < _sliders.Count; i++)
             {
                 SliderRow row = _sliders[i];
+                bool locked = FieldLocked(_editMode, row.Field);
                 row.Slider.Value = fields[i];
                 row.Value.Text = fields[i].ToString(CultureInfo.InvariantCulture);
-                row.Slider.IsEnabled = _connected && _editMode.Length > 0 && !_applying;
+                row.Slider.IsEnabled = _connected && _editMode.Length > 0 && !_applying && !locked;
+                row.Line.Opacity = locked ? 0.45 : 1.0;
             }
             _syncing = false;
             _preview.Background = Theme.Brush((byte)fields[4], (byte)fields[5], (byte)fields[6]);
@@ -418,7 +430,7 @@ namespace NUCFix.Ui
 
             bool recoverStaged;
             bool hasRecover = _stagedRecover.TryGetValue(_editMode, out recoverStaged) && recoverStaged;
-            _recoverButton.IsEnabled = _connected && _editMode.Length > 0 && !_applying;
+            _recoverButton.IsEnabled = _connected && _editMode.Length > 0 && !_applying && _editMode != "Standard";
             _recoverNote.Text = hasRecover ? "待应用：恢复默认" : "";
 
             _applyButton.IsEnabled = !_applying && _connected && PendingChanges().Count > 0;
@@ -661,6 +673,7 @@ namespace NUCFix.Ui
             StackPanel line = new StackPanel();
             line.Orientation = Orientation.Horizontal;
             line.Margin = new Thickness(0, 0, 0, 4);
+            row.Line = line;
             TextBlock name = new TextBlock();
             name.Text = label;
             name.FontSize = 12;
@@ -718,7 +731,7 @@ namespace NUCFix.Ui
 
         private void RequestRecover()
         {
-            if (!_connected || _editMode.Length == 0 || _applying) return;
+            if (!_connected || _editMode.Length == 0 || _applying || _editMode == "Standard") return;
             if (RecoverRequested != null) RecoverRequested();
         }
     }
