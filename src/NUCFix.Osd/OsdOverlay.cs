@@ -102,16 +102,21 @@ namespace NUCFix.Osd
             };
         }
 
-        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        internal static bool IsPowerBroadcastTrigger(int msg, IntPtr wParam)
         {
             const int WmPowerBroadcast = 0x0218;
             const int PbtApmPowerStatusChange = 0x000A;
             const int PbtApmResumeAutomatic = 0x0012;
-            int code = wParam.ToInt32();
+            if (msg != WmPowerBroadcast) return false;
+            long code = wParam.ToInt64();
+            return code == PbtApmPowerStatusChange || code == PbtApmResumeAutomatic;
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
             // A resume does not always come with a status change, so both are read the same way:
             // an AC side that moved during sleep toasts, an unchanged one does not.
-            if (msg == WmPowerBroadcast
-                && (code == PbtApmPowerStatusChange || code == PbtApmResumeAutomatic))
+            if (IsPowerBroadcastTrigger(msg, wParam))
             {
                 byte acLine;
                 if (OsdPower.TryRead(out acLine))

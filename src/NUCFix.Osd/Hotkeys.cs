@@ -281,7 +281,7 @@ namespace NUCFix.Osd
             }
             if (msg == WmHotkey)
             {
-                int id = wParam.ToInt32();
+                long id = wParam.ToInt64();
                 string item = id == ProfileNextId ? "profileNext"
                     : id == BenchmarkId ? "benchmarkToggle" : null;
                 if (item != null)

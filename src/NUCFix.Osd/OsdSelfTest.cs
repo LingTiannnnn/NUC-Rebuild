@@ -621,6 +621,13 @@ namespace NUCFix.Osd
             Check(transition, "osd power: the first real AC transition after startup toasts once");
             Check(hookToasts, "osd power: a real power broadcast reaches the hook and toasts");
             Check(stylesKept, "osd power: presenting keeps the non-activating extended styles");
+            IntPtr bigWParam = IntPtr.Size == 8 ? new IntPtr(0x00007FFF00000001L) : new IntPtr(1);
+            Check(OsdOverlay.IsPowerBroadcastTrigger(WmPowerBroadcast, new IntPtr(PbtApmPowerStatusChange))
+                && OsdOverlay.IsPowerBroadcastTrigger(WmPowerBroadcast, new IntPtr(0x0012))
+                && !OsdOverlay.IsPowerBroadcastTrigger(WmPowerBroadcast, new IntPtr(0x0004))
+                && !OsdOverlay.IsPowerBroadcastTrigger(0x0010, bigWParam)
+                && !OsdOverlay.IsPowerBroadcastTrigger(WmPowerBroadcast, bigWParam),
+                "osd power: power broadcast filter handles 64-bit wParam without overflow");
         }
 
         private const int GwlExStyle = -20;
