@@ -204,6 +204,7 @@ namespace NUCFix.Ui
                 if (_fanPageStore == null)
                 {
                     _fanPageStore = new FanPage();
+                    _fanPageStore.SetRecommendedPreset(_defaults.RecommendedFanCurves, _defaults.RecommendedError);
                     _fanPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
                     _fanPageStore.BackRequested += delegate { BackToControl(); };
                 }
@@ -1923,6 +1924,8 @@ namespace NUCFix.Ui
                 state["fanCurveStaged"] = _fanPage.CurveStagedCount;
                 state["fanCurveLocked"] = _fanPage.CurveLocked;
                 state["fanCurveNote"] = _fanPage.CurveNote;
+                state["fanCurvePresetReady"] = _fanPage.CurvePresetReady;
+                state["fanCurvePresetNote"] = _fanPage.CurvePresetNote;
 
                 List<Dictionary<string, object>> fanRows = new List<Dictionary<string, object>>();
                 for (int i = 0; i < _fanPage.RowCount; i++)

@@ -90,7 +90,10 @@ namespace NUCFix.Ui
         private Button _curveDownDec;
         private Button _curveDutyInc;
         private Button _curveDutyDec;
+        private Button _curvePreset;
         private Button _curveRestore;
+        private List<CurveTable> _presetTables = new List<CurveTable>();
+        private string _presetError = "未配置推荐预设";
 
         private Dictionary<string, object> _snapshot;
         private bool _connected;
@@ -123,6 +126,8 @@ namespace NUCFix.Ui
         public string CurveType { get { return _curveType; } }
         public string CurveNote { get { return _curveNote.Text; } }
         public int SelectedCurveRow { get { return _selectedCurveRow; } }
+        public bool CurvePresetReady { get { return !CurveLocked && !_applying && PresetProblem() == null; } }
+        public string CurvePresetNote { get { return PresetProblem() ?? ""; } }
         public int CurveStagedCount { get { int count = 0; foreach (CurveEdit edit in _edits) if (edit.Changed) count++; return count; } }
         public bool CurveCustom
         {
@@ -333,6 +338,65 @@ namespace NUCFix.Ui
             if (live != null && live.Custom) edit.Changed = true;
             RenderCurve();
             UpdateStatus();
+            return true;
+        }
+
+        public void SetRecommendedPreset(List<string> curves, string error)
+        {
+            List<CurveTable> parsed = new List<CurveTable>();
+            string nextError = error ?? "";
+            if (nextError.Length == 0 && curves != null)
+            {
+                bool hasCpu = false;
+                bool hasGpu = false;
+                for (int i = 0; i < curves.Count; i++)
+                {
+                    CurveTable table = ParsePresetTable(curves[i]);
+                    if (table == null || (table.Type == "Cpu" && hasCpu) || (table.Type == "Gpu" && hasGpu))
+                    {
+                        parsed.Clear();
+                        nextError = "推荐预设曲线格式无效";
+                        break;
+                    }
+                    if (table.Type == "Cpu") hasCpu = true;
+                    else if (table.Type == "Gpu") hasGpu = true;
+                    parsed.Add(table);
+                }
+                if (nextError.Length == 0 && (!hasCpu || !hasGpu || parsed.Count != 2))
+                {
+                    parsed.Clear();
+                    nextError = "未配置推荐预设";
+                }
+            }
+            if (nextError.Length == 0 && parsed.Count != 2) nextError = "未配置推荐预设";
+
+            _presetTables = parsed;
+            _presetError = nextError;
+            RenderCurve();
+            if (_status != null) UpdateStatus();
+        }
+
+        public bool ApplyRecommendedPreset()
+        {
+            if (CurveLocked || _applying || PresetProblem() != null) return false;
+            CurveEdit cpuEdit = FindEdit(1, "Cpu");
+            CurveEdit gpuEdit = FindEdit(1, "Gpu");
+            CurveTable cpuTable = FindTable(_presetTables, 1, "Cpu");
+            CurveTable gpuTable = FindTable(_presetTables, 1, "Gpu");
+            if (cpuEdit == null || gpuEdit == null || cpuTable == null || gpuTable == null) return false;
+
+            ApplyPresetTable(cpuEdit, cpuTable);
+            ApplyPresetTable(gpuEdit, gpuTable);
+
+            _curveMode = 1;
+            CurveEdit current = CurrentEdit();
+            if (current == null || _selectedCurveRow < 1 || _selectedCurveRow >= current.ValidRows)
+                _selectedCurveRow = FirstValidRow(current);
+
+            RenderCurve();
+            UpdateStatus();
+            if (!cpuEdit.Changed && !gpuEdit.Changed && PendingChanges().Count == 0)
+                _status.Text = "已是推荐预设";
             return true;
         }
 
@@ -663,6 +727,7 @@ namespace NUCFix.Ui
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _curvePointLabel = new TextBlock();
             _curvePointLabel.FontSize = 11;
@@ -677,12 +742,21 @@ namespace NUCFix.Ui
             _curveDownDec = AddCurveStepper(grid, 2, "降温阈值", "Fan.Curve.Down", "down", out _curveDownValue);
             _curveDutyDec = AddCurveStepper(grid, 3, "风扇转速", "Fan.Curve.Duty", "duty", out _curveDutyValue);
 
+            _curvePreset = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
+            _curvePreset.MinWidth = 110;
+            _curvePreset.MinHeight = 28;
+            _curvePreset.Padding = new Thickness(10, 2, 10, 2);
+            _curvePreset.Margin = new Thickness(0, 0, 8, 0);
+            AutomationProperties.SetAutomationId(_curvePreset, "Fan.Curve.Preset");
+            Grid.SetColumn(_curvePreset, 4);
+            grid.Children.Add(_curvePreset);
+
             _curveRestore = Theme.OutlinedButton("恢复该表默认", delegate { RestoreCurveTable(); });
             _curveRestore.MinWidth = 110;
             _curveRestore.MinHeight = 28;
             _curveRestore.Padding = new Thickness(10, 2, 10, 2);
             AutomationProperties.SetAutomationId(_curveRestore, "Fan.Curve.Restore");
-            Grid.SetColumn(_curveRestore, 4);
+            Grid.SetColumn(_curveRestore, 5);
             grid.Children.Add(_curveRestore);
             return grid;
         }
@@ -893,12 +967,18 @@ namespace NUCFix.Ui
                 return;
             }
 
-            _curveNote.Text = CurveLocked
+            string note = CurveLocked
                 ? (_whisperOn ? "Whisper 已开启，风扇曲线由厂商接管。"
                     : _benchmarkOn ? "狂暴模式已开启，无法调整风扇曲线。"
                     : "控制服务未连接。")
                 : "拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。"
                     + "AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。";
+            if (!CurveLocked)
+            {
+                string presetProblem = PresetProblem();
+                if (presetProblem != null) note += " 推荐预设不可用：" + presetProblem + "。";
+            }
+            _curveNote.Text = note;
 
             _chart.SetEnabled(!CurveLocked && !_applying);
             _chart.SetCurve(edit.Up, edit.Down, edit.Duty,
@@ -918,10 +998,10 @@ namespace NUCFix.Ui
             _curveUpValue.Text = "—";
             _curveDownValue.Text = "—";
             _curveDutyValue.Text = "—";
-            SetCurveButtonsEnabled(false, false);
+            SetCurveButtonsEnabled(false, false, false);
         }
 
-        private void SetCurveButtonsEnabled(bool pointEnabled, bool restoreEnabled)
+        private void SetCurveButtonsEnabled(bool pointEnabled, bool restoreEnabled, bool presetEnabled)
         {
             _curveUpInc.IsEnabled = pointEnabled;
             _curveUpDec.IsEnabled = pointEnabled;
@@ -930,6 +1010,7 @@ namespace NUCFix.Ui
             _curveDutyInc.IsEnabled = pointEnabled;
             _curveDutyDec.IsEnabled = pointEnabled;
             _curveRestore.IsEnabled = restoreEnabled;
+            _curvePreset.IsEnabled = presetEnabled;
         }
 
         private void RenderCurveTable(CurveEdit edit)
@@ -984,7 +1065,105 @@ namespace NUCFix.Ui
             _curveDownValue.Text = valid ? Threshold(edit.Down[_selectedCurveRow]) : "—";
             _curveDutyValue.Text = valid
                 ? UiState.DutyPercentText(edit.Duty[_selectedCurveRow]) : "—";
-            SetCurveButtonsEnabled(enabled, !CurveLocked && !_applying);
+            SetCurveButtonsEnabled(enabled, !CurveLocked && !_applying, CurvePresetReady);
+        }
+
+        private string PresetProblem()
+        {
+            if (!string.IsNullOrEmpty(_presetError)) return _presetError;
+            if (_presetTables.Count != 2) return "未配置推荐预设";
+            if (!_fanCurveKnown || !_curveDefaultsKnown) return "自定义曲线状态不可用";
+
+            for (int i = 0; i < _presetTables.Count; i++)
+            {
+                CurveTable table = _presetTables[i];
+                CurveEdit edit = FindEdit(1, table.Type);
+                if (!IsPresetCompatible(edit, table)) return "与本机原厂安全下限冲突";
+            }
+            return null;
+        }
+
+        private static bool IsPresetCompatible(CurveEdit edit, CurveTable table)
+        {
+            if (edit == null || table == null || edit.ValidRows <= 1) return false;
+            if (table.Up.Length != 16 || table.Down.Length != 16 || table.Duty.Length != 16) return false;
+
+            CurveEdit check = new CurveEdit();
+            check.ValidRows = edit.ValidRows;
+            Array.Copy(edit.BaseUp, check.BaseUp, 16);
+            Array.Copy(edit.BaseDown, check.BaseDown, 16);
+            Array.Copy(edit.BaseDuty, check.BaseDuty, 16);
+            Array.Copy(table.Up, check.Up, 16);
+            Array.Copy(table.Down, check.Down, 16);
+            Array.Copy(table.Duty, check.Duty, 16);
+
+            if (check.Up[0] > check.Up[1] || check.Up[0] > check.BaseUp[0]
+                || check.Down[0] != check.BaseDown[0] || check.Duty[0] != check.BaseDuty[0])
+            {
+                return false;
+            }
+
+            for (int r = 1; r < check.ValidRows; r++)
+            {
+                if (ClampUp(check, r, check.Up[r]) != check.Up[r]
+                    || ClampDown(check, r, check.Down[r]) != check.Down[r]
+                    || ClampDuty(check, r, check.Duty[r]) != check.Duty[r])
+                {
+                    return false;
+                }
+            }
+
+            for (int r = check.ValidRows; r < 16; r++)
+            {
+                if (check.Up[r] != check.BaseUp[r]
+                    || check.Down[r] != check.BaseDown[r]
+                    || check.Duty[r] != check.BaseDuty[r])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static void ApplyPresetTable(CurveEdit edit, CurveTable table)
+        {
+            Array.Copy(table.Up, edit.Up, 16);
+            Array.Copy(table.Down, edit.Down, 16);
+            Array.Copy(table.Duty, edit.Duty, 16);
+            MarkCurveChanged(edit);
+        }
+
+        private static CurveTable ParsePresetTable(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            string[] parts = value.Split('|');
+            if (parts.Length != 3 || parts[0] != "Performance") return null;
+            if (parts[1] != "Cpu" && parts[1] != "Gpu") return null;
+            string[] rows = parts[2].Split(';');
+            if (rows.Length != 16) return null;
+
+            CurveTable table = new CurveTable();
+            table.Mode = 1;
+            table.Type = parts[1];
+            table.Up = new int[16];
+            table.Down = new int[16];
+            table.Duty = new int[16];
+            for (int i = 0; i < 16; i++)
+            {
+                string[] cells = rows[i].Split('/');
+                if (cells.Length != 3) return null;
+                int up, down, duty;
+                if (!int.TryParse(cells[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out up)
+                    || !int.TryParse(cells[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out down)
+                    || !int.TryParse(cells[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out duty))
+                {
+                    return null;
+                }
+                table.Up[i] = up;
+                table.Down[i] = down;
+                table.Duty[i] = duty;
+            }
+            return table;
         }
 
         private CurveEdit CurrentEdit()

@@ -97,7 +97,8 @@
 - CPU=1 时该侧「静音」锁灰，选择被拒绝并回到当前值。
 - 暂存只改风扇列；应用按性能→平衡→省电为每个有暂存的档位写 `profileConfig`，CPU 段从 live `profiles[]` 原样保留。
 - 锁灰：狂暴开启、断连、`profiles` 不可用时整页只读；断连保留暂存，狂暴开启时清空暂存。
-- 曲线区：模式（1/2/3）与 CPU/GPU 两个选择器（灰字「目标档位」「目标风扇」），没有 AC/DC 选择器——AC/DC 共用同一张表。选择器下方是左右两列：左侧自绘曲线图，右侧点表格（点/升温阈值 °C/降温阈值 °C/风扇转速，行间 1px 浅线、表头下列一条线）；两列下方是整行的选中点精确编辑（升温阈值/降温阈值/风扇转速各一组「− 值 +」阶梯按钮，步长 1）加「恢复该表默认」。
+- 曲线区：模式（1/2/3）与 CPU/GPU 两个选择器（灰字「目标档位」「目标风扇」），没有 AC/DC 选择器——AC/DC 共用同一张表。选择器下方是左右两列：左侧自绘曲线图，右侧点表格（点/升温阈值 °C/降温阈值 °C/风扇转速，行间 1px 浅线、表头下列一条线）；两列下方是整行的选中点精确编辑（升温阈值/降温阈值/风扇转速各一组「− 值 +」阶梯按钮，步长 1）加「应用推荐预设」与「恢复该表默认」。
+- 推荐预设：从 `console-defaults.json` 的 `recommendedFanCurves` 读取，只涵盖性能档 CPU 与 GPU 两张表。点击「应用推荐预设」仅把这两张表暂存到对应编辑缓冲区并把「目标档位」切到「性能」，仍由底栏「应用更改」提交；若当前值已等于推荐预设则清空对应暂存并提示「已是推荐预设」。点击前对照本机原厂基线逐行校验（沿用 UI 钳制下限、第 0 行与尾部过渡/填充行不偏离基线），文件无效或与基线冲突时不自动修正，直接置灰并在曲线说明末尾追加原因。
 - 曲线图横轴 40–100 °C，纵轴 0%–100%（EC duty 0–200 的显示换算）；虚线是原厂基线，实线是当前值；每点两个把手：实心圆点是升温阈值，空心圆点是降温阈值，纵向位置是该点风扇转速；粗体点是选中点，拖动与点击都会选中。
 - 第 0 点（原厂零占空边界行）与纯填充行不显示：表格从第 1 点到最后一个带值行（up 或 down 非 255），曲线也不画第 0 点；尾部过渡行（up=255、down/duty 有值）照常显示，保持只读。数据仍按 16 行整表提交。
 - 拖拽与阶梯按钮都先本地钳制：升温阈值只能提前（不小于 40，不晚于原厂与前后相邻点）、降温阈值不高于原厂且不递减、风扇转速 ≥ ceil(原厂×0.8)（原厂升温阈值 ≥ 80 °C 的行不低于原厂）、≤ 200，且不低于前一点、不高于后一点（允许相邻相等；这条跨点规则只在 UI 侧，Core 校验不含它）；「后一点」只比较可编辑行，最后一个可编辑点只受 200 上限约束，不受尾部过渡行 duty 限制；最终以 Core 的校验为准，拒绝信息显示在页内。
@@ -108,7 +109,7 @@
 - 进页时发一次 `refresh`：曲线 blob 只在刷新或曲线写入后重读，watch 帧只服务缓存。
 - 提示：可编辑时「拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。」；`fanCurveDefaultsKnown=false`「厂商默认曲线不可用。」；`fanCurveKnown=false`「自定义曲线状态不可用。」；锁灰原因显示「Whisper 已开启，风扇曲线由厂商接管。」/「狂暴模式已开启，无法调整风扇曲线。」/「控制服务未连接。」。
 - 曲线区没有 UIA 拖拽通道：门禁用行按钮与阶梯按钮驱动，拖拽算法由 UiSelfTest 直调 `DragCurve` 覆盖。
-- AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.AcFan.<档位>.<1|2|3>`、`Fan.DcFan.<档位>.<1|2|3>`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
+- AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.AcFan.<档位>.<1|2|3>`、`Fan.DcFan.<档位>.<1|2|3>`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Preset`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
 
 ## 灯效页
 
@@ -264,6 +265,7 @@ batteryChargeLimit=80
 - 确认弹窗列出文件项目标值与按域分组的追加摘要，并标注不适用项；确认后逐项发送，失败项继续并汇报，超时或断连停止并重读状态。
 - Whisper 关闭时跳过 `whisperFps`，充电上限非自定义时跳过 `batteryChargeLimit`；两项仍保留在文件中。
 - 文件缺失、版本/条目/值非法或含本机不支持项时不写硬件。
+- 可选顶层键 `recommendedFanCurves`（数组，仅含两条 `Performance|Cpu|...` 与 `Performance|Gpu|...` 规范串）仅供风扇页「应用推荐预设」使用，不影响主页恢复默认值；该段缺失或格式非法只禁用预设按钮，不影响 `IsValid`。
 
 ## 启动参数
 

@@ -25,13 +25,23 @@ namespace NUCFix.Ui
         public readonly bool FileExists;
         public readonly string Error;
         public readonly List<DefaultsEntry> Items;
+        public readonly List<string> RecommendedFanCurves;
+        public readonly string RecommendedError;
 
         public DefaultsDocument(string path, bool fileExists, string error, List<DefaultsEntry> items)
+            : this(path, fileExists, error, items, null, string.IsNullOrEmpty(error) ? "未配置推荐预设" : error)
+        {
+        }
+
+        public DefaultsDocument(string path, bool fileExists, string error, List<DefaultsEntry> items,
+            List<string> recommendedFanCurves, string recommendedError)
         {
             Path = path;
             FileExists = fileExists;
             Error = error ?? "";
             Items = items ?? new List<DefaultsEntry>();
+            RecommendedFanCurves = recommendedFanCurves ?? new List<string>();
+            RecommendedError = recommendedError ?? "";
         }
 
         public bool IsValid
@@ -146,7 +156,69 @@ namespace NUCFix.Ui
             {
                 return new DefaultsDocument(path, true, "默认配置必须覆盖三个性能档位", items);
             }
-            return new DefaultsDocument(path, true, "", items);
+            List<string> recCurves;
+            string recError;
+            ParseRecommendedFanCurves(root, out recCurves, out recError);
+            return new DefaultsDocument(path, true, "", items, recCurves, recError);
+        }
+
+        private static void ParseRecommendedFanCurves(Dictionary<string, object> root,
+            out List<string> curves, out string error)
+        {
+            curves = new List<string>();
+            object raw;
+            if (!root.TryGetValue("recommendedFanCurves", out raw))
+            {
+                error = "未配置推荐预设";
+                return;
+            }
+            IList list = raw as IList;
+            if (list == null)
+            {
+                error = "推荐预设不是数组";
+                return;
+            }
+
+            HashSet<string> seenTypes = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
+            {
+                string value = list[i] as string;
+                if (string.IsNullOrEmpty(value))
+                {
+                    curves.Clear();
+                    error = "推荐预设包含空条目";
+                    return;
+                }
+                string canonical = ControlSpec.CanonicalFanCurve(value);
+                if (canonical == null)
+                {
+                    curves.Clear();
+                    error = "推荐预设曲线格式无效";
+                    return;
+                }
+                string[] parts = canonical.Split('|');
+                if (parts[0] != "Performance")
+                {
+                    curves.Clear();
+                    error = "推荐预设仅限性能档位";
+                    return;
+                }
+                if (!seenTypes.Add(parts[1]))
+                {
+                    curves.Clear();
+                    error = "推荐预设风扇类型重复：" + parts[1];
+                    return;
+                }
+                curves.Add(canonical);
+            }
+
+            if (!seenTypes.Contains("Cpu") || !seenTypes.Contains("Gpu"))
+            {
+                curves.Clear();
+                error = "推荐预设必须包含 CPU 与 GPU 两条曲线";
+                return;
+            }
+            error = "";
         }
     }
 }

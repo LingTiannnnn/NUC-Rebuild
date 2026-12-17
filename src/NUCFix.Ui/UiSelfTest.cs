@@ -3111,6 +3111,58 @@ namespace NUCFix.Ui
                     fanCurveText.Substring(0, fanCurveText.LastIndexOf(';')) + ";100/50/40;100/60/40") == null
                 && ControlSpec.CanonicalValue("fanCurve", fanCurveText.Replace("/200;", "/201;")) == null,
                 "fan: the console canonicalizer mirrors the Core curve structure");
+
+            string baseCpu = FanCurveText();
+            string presetCpu = baseCpu.Replace("71/41/60;", "71/41/70;");
+            string presetGpu = presetCpu.Replace("|Cpu|", "|Gpu|");
+            List<string> validPreset = new List<string> { presetCpu, presetGpu };
+
+            FanPage presetPage = new FanPage();
+            presetPage.Show(FanSnapshot(), true, false, false);
+            Check(report, ref failures, !presetPage.CurvePresetReady &&
+                presetPage.CurvePresetNote == "未配置推荐预设" &&
+                !presetPage.ApplyRecommendedPreset(),
+                "fan: an unconfigured preset stays disabled with a note");
+
+            presetPage.SetRecommendedPreset(validPreset, "");
+            presetPage.SelectCurveMode(2);
+            Check(report, ref failures, presetPage.CurvePresetReady &&
+                presetPage.ApplyRecommendedPreset() &&
+                presetPage.CurveMode == 1 &&
+                presetPage.PendingChanges().Count == 2 &&
+                presetPage.PendingChanges()[0].Key == "fanCurve" &&
+                presetPage.PendingChanges()[0].Value.StartsWith("Performance|Cpu|", StringComparison.Ordinal) &&
+                presetPage.PendingChanges()[1].Key == "fanCurve" &&
+                presetPage.PendingChanges()[1].Value.StartsWith("Performance|Gpu|", StringComparison.Ordinal),
+                "fan: recommended preset switches to performance and stages cpu+gpu tables");
+
+            FanPage alreadyPage = new FanPage();
+            alreadyPage.SetRecommendedPreset(new List<string> { baseCpu, baseCpu.Replace("|Cpu|", "|Gpu|") }, "");
+            alreadyPage.Show(FanSnapshot(), true, false, false);
+            Check(report, ref failures, alreadyPage.CurvePresetReady &&
+                alreadyPage.ApplyRecommendedPreset() &&
+                alreadyPage.PendingChanges().Count == 0 &&
+                alreadyPage.StatusText == "已是推荐预设",
+                "fan: applying a preset that already matches live leaves nothing staged");
+
+            string lowDutyCpu = baseCpu.Replace("71/41/60;", "71/41/20;");
+            presetPage.SetRecommendedPreset(new List<string> { lowDutyCpu, presetGpu }, "");
+            Check(report, ref failures, !presetPage.CurvePresetReady &&
+                !presetPage.ApplyRecommendedPreset() &&
+                presetPage.CurvePresetNote.IndexOf("原厂安全下限", StringComparison.Ordinal) >= 0 &&
+                presetPage.CurveNote.IndexOf("原厂安全下限", StringComparison.Ordinal) >= 0,
+                "fan: an incompatible preset disables the button and reports the conflict");
+
+            presetPage.SetRecommendedPreset(validPreset, "");
+            presetPage.Show(FanSnapshot(), true, false, true);
+            Check(report, ref failures, !presetPage.CurvePresetReady && !presetPage.ApplyRecommendedPreset(),
+                "fan: whisper locks out the recommended preset");
+            presetPage.Show(FanSnapshot(), true, true, false);
+            Check(report, ref failures, !presetPage.CurvePresetReady && !presetPage.ApplyRecommendedPreset(),
+                "fan: benchmark locks out the recommended preset");
+            presetPage.Show(FanSnapshot(), false, false, false);
+            Check(report, ref failures, !presetPage.CurvePresetReady && !presetPage.ApplyRecommendedPreset(),
+                "fan: disconnect locks out the recommended preset");
         }
 
         private static void FanNavigationTest(StringBuilder report, ref int failures)
@@ -3138,6 +3190,8 @@ namespace NUCFix.Ui
                     UiState.GetBool(dump, "fanCurveKnown") &&
                     UiState.GetInt(dump, "fanCurveMode") == 1 &&
                     UiState.GetString(dump, "fanCurveType") == "Cpu" &&
+                    UiState.GetBool(dump, "fanCurvePresetReady") == false &&
+                    UiState.GetString(dump, "fanCurvePresetNote").Length > 0 &&
                     UiState.GetInt(dump, "fanCurveSelectedRow") == 1 &&
                     UiState.GetInt(dump, "fanCurveStaged") == 0 &&
                     !UiState.GetBool(dump, "fanCurveLocked") &&
@@ -3814,6 +3868,11 @@ namespace NUCFix.Ui
                 shipped.Items[8].Item == "batteryMode" && shipped.Items[8].Value == "AcMode" &&
                 shipped.Items[9].Item == "batteryChargeLimit" && shipped.Items[9].Value == "80",
                 "defaults: the shipped file has the ordered ten targets");
+            Check(report, ref failures, shipped.RecommendedFanCurves.Count == 2 &&
+                shipped.RecommendedError.Length == 0 &&
+                shipped.RecommendedFanCurves[0].StartsWith("Performance|Cpu|", StringComparison.Ordinal) &&
+                shipped.RecommendedFanCurves[1].StartsWith("Performance|Gpu|", StringComparison.Ordinal),
+                "defaults: the shipped file carries valid cpu and gpu recommended fan curves");
 
             string missing = Path.Combine(Path.GetTempPath(), "NUCFix.Defaults." + Guid.NewGuid().ToString("N") + ".json");
             DefaultsDocument absent = DefaultsFile.Load(missing);
@@ -3831,6 +3890,45 @@ namespace NUCFix.Ui
                 Check(report, ref failures, bad.FileExists && !bad.IsValid &&
                     bad.Error.IndexOf("fanTable", StringComparison.Ordinal) >= 0,
                     "defaults: unknown items are rejected");
+
+                string validItems = "\"version\":2,\"items\":["
+                    + "{\"item\":\"profileConfig\",\"value\":\"Performance|1|1|1|1\"},"
+                    + "{\"item\":\"profileConfig\",\"value\":\"Balanced|2|2|2|2\"},"
+                    + "{\"item\":\"profileConfig\",\"value\":\"BatterySaver|3|3|3|3\"},"
+                    + "{\"item\":\"profile\",\"value\":\"Balanced\"},"
+                    + "{\"item\":\"benchmarkMode\",\"value\":\"false\"},"
+                    + "{\"item\":\"passiveCooling\",\"value\":\"false\"},"
+                    + "{\"item\":\"whisperMode\",\"value\":\"Off\"},"
+                    + "{\"item\":\"whisperFps\",\"value\":\"60\"},"
+                    + "{\"item\":\"batteryMode\",\"value\":\"AcMode\"},"
+                    + "{\"item\":\"batteryChargeLimit\",\"value\":\"80\"}"
+                    + "]";
+                string cpuCurve = FanCurveText();
+                string gpuCurve = cpuCurve.Replace("|Cpu|", "|Gpu|");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedFanCurves\":[\"" + cpuCurve.Replace("Performance", "Standard") + "\",\"" + gpuCurve + "\"]}",
+                    new UTF8Encoding(false));
+                DefaultsDocument badMode = DefaultsFile.Load(invalid);
+                Check(report, ref failures, badMode.IsValid && badMode.RecommendedFanCurves.Count == 0 &&
+                    badMode.RecommendedError.IndexOf("性能档位", StringComparison.Ordinal) >= 0,
+                    "defaults: non-performance recommended preset does not break home defaults");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedFanCurves\":[\"" + cpuCurve + "\"]}",
+                    new UTF8Encoding(false));
+                DefaultsDocument missingGpu = DefaultsFile.Load(invalid);
+                Check(report, ref failures, missingGpu.IsValid && missingGpu.RecommendedFanCurves.Count == 0 &&
+                    missingGpu.RecommendedError.IndexOf("GPU", StringComparison.Ordinal) >= 0,
+                    "defaults: incomplete recommended preset reports an error without failing items");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedFanCurves\":[\"bad-curve\"]}",
+                    new UTF8Encoding(false));
+                DefaultsDocument badFormat = DefaultsFile.Load(invalid);
+                Check(report, ref failures, badFormat.IsValid && badFormat.RecommendedFanCurves.Count == 0 &&
+                    badFormat.RecommendedError.Length > 0,
+                    "defaults: malformed recommended preset reports an error without failing items");
             }
             finally
             {
