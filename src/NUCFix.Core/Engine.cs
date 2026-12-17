@@ -331,7 +331,7 @@ namespace NUCFix.Core
         public void EnsureTray(int sessionId)
         {
             TrayLauncher tray = _tray;
-            if (tray != null) tray.Ensure(sessionId);
+            if (tray != null) tray.Ensure(sessionId, true);
         }
 
         public Dictionary<string, object> Status()
@@ -628,6 +628,8 @@ namespace NUCFix.Core
             if (connected) TickKeyboardPower();
             if (connected) TickSysMonWatchdog();
             TickIdleOwner();
+            TrayLauncher tray = _tray;
+            if (tray != null) tray.Tick();
             TickIdleRestore();
             _lightbarIdle.Tick(connected);
 

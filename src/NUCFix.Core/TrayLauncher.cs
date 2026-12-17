@@ -27,6 +27,8 @@ namespace NUCFix.Core
 
         private const int SecurityImpersonation = 2;
         private const int TokenPrimary = 1;
+        private const int TickIntervalSeconds = 5;
+        private const int FailureCooldownSeconds = 5;
 
         private readonly Logger _log;
         private readonly string _exePath;
@@ -34,7 +36,9 @@ namespace NUCFix.Core
         private readonly object _gate = new object();
         private readonly Dictionary<int, int> _pids = new Dictionary<int, int>();
         private readonly HashSet<int> _pending = new HashSet<int>();
+        private readonly HashSet<int> _recheck = new HashSet<int>();
         private readonly Dictionary<int, DateTime> _failedAt = new Dictionary<int, DateTime>();
+        private DateTime _lastTickUtc = DateTime.MinValue;
         private IntPtr _job;
         private bool _missingLogged;
         private bool _disposed;
@@ -83,6 +87,11 @@ namespace NUCFix.Core
 
         public void Ensure(int sessionId)
         {
+            Ensure(sessionId, false);
+        }
+
+        public void Ensure(int sessionId, bool force)
+        {
             if (sessionId <= 0) return;
 
             lock (_gate)
@@ -91,16 +100,60 @@ namespace NUCFix.Core
 
                 int pid;
                 if (_pids.TryGetValue(sessionId, out pid) && IsAlive(pid)) return;
-                if (_pending.Contains(sessionId)) return;
+                if (_pending.Contains(sessionId))
+                {
+                    if (force) _recheck.Add(sessionId);
+                    return;
+                }
 
                 DateTime failedAt;
-                if (_failedAt.TryGetValue(sessionId, out failedAt)
-                    && (DateTime.UtcNow - failedAt).TotalSeconds < 5) return;
+                bool hasFailure = _failedAt.TryGetValue(sessionId, out failedAt);
+                if (ShouldSkipForCooldown(force, hasFailure, failedAt, DateTime.UtcNow)) return;
 
+                _failedAt.Remove(sessionId);
+                _recheck.Remove(sessionId);
                 _pending.Add(sessionId);
             }
 
             ThreadPool.QueueUserWorkItem(delegate { LaunchWithRetry(sessionId); });
+        }
+
+        public void Tick()
+        {
+            if (Environment.UserInteractive) return;
+
+            DateTime now = DateTime.UtcNow;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (_lastTickUtc != DateTime.MinValue
+                    && (now - _lastTickUtc).TotalSeconds < TickIntervalSeconds)
+                {
+                    return;
+                }
+                _lastTickUtc = now;
+            }
+
+            int sessionId = unchecked((int)NativeMethods.WTSGetActiveConsoleSessionId());
+            if (sessionId <= 0) return;
+
+            lock (_gate)
+            {
+                if (_disposed) return;
+                int pid;
+                if (_pids.TryGetValue(sessionId, out pid) && IsAlive(pid)) return;
+                if (_pending.Contains(sessionId)) return;
+            }
+
+            if (!HasActiveInteractiveUser(sessionId)) return;
+            Ensure(sessionId, false);
+        }
+
+        internal static bool ShouldSkipForCooldown(
+            bool force, bool hasFailure, DateTime failedAtUtc, DateTime nowUtc)
+        {
+            if (force || !hasFailure) return false;
+            return (nowUtc - failedAtUtc).TotalSeconds < FailureCooldownSeconds;
         }
 
         public void Dispose()
@@ -180,6 +233,7 @@ namespace NUCFix.Core
                         {
                             _pids[sessionId] = pid;
                             _pending.Remove(sessionId);
+                            _recheck.Remove(sessionId);
                             _failedAt.Remove(sessionId);
                         }
                         _log.Write("tray: started pid=" + pid + " session=" + sessionId);
@@ -187,18 +241,46 @@ namespace NUCFix.Core
                     }
                 }
 
+                bool recheck = false;
                 lock (_gate)
                 {
                     _pending.Remove(sessionId);
-                    _failedAt[sessionId] = DateTime.UtcNow;
+                    if (_recheck.Remove(sessionId) && !_disposed)
+                    {
+                        _pending.Add(sessionId);
+                        recheck = true;
+                    }
+                    else
+                    {
+                        _failedAt[sessionId] = DateTime.UtcNow;
+                    }
+                }
+                if (recheck)
+                {
+                    ThreadPool.QueueUserWorkItem(delegate { LaunchWithRetry(sessionId); });
+                    return;
                 }
                 _log.Write("tray: launch failed session=" + sessionId + " error=" + error);
             }
             catch (Exception ex)
             {
-                lock (_gate) _pending.Remove(sessionId);
+                lock (_gate)
+                {
+                    _pending.Remove(sessionId);
+                    _recheck.Remove(sessionId);
+                }
                 _log.Error("tray launch", ex);
             }
+        }
+
+        private bool HasActiveInteractiveUser(int sessionId)
+        {
+            string error;
+            string user = QueryString(sessionId, WtsUserName, out error);
+            if (error != null || string.IsNullOrEmpty(user)) return false;
+
+            int state = QueryInt32(sessionId, WtsConnectState, out error);
+            return error == null && state == WtsActive;
         }
 
         private bool TryLaunchInSession(int sessionId, out int pid, out string error)
@@ -463,7 +545,7 @@ namespace NUCFix.Core
             [DllImport("kernel32.dll")]
             public static extern uint WTSGetActiveConsoleSessionId();
 
-            [DllImport("wtsapi32.dll", SetLastError = true)]
+            [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             public static extern bool WTSQuerySessionInformation(IntPtr server, int sessionId,
                 int infoClass, out IntPtr buffer, out int bytes);
 

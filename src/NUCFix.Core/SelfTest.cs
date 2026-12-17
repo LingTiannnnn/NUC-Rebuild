@@ -2495,6 +2495,16 @@ namespace NUCFix.Core
             Check(line.StartsWith("\"C:\\Program Files\\NUCFix\\NUCFix.Tray.exe\" ", StringComparison.Ordinal)
                 && line.Contains("--tray-pipe \"NUCFix.Status.Watch.v1\""),
                 "tray command line: the exe path stays one quoted token");
+
+            DateTime now = new DateTime(2026, 12, 17, 0, 0, 10, DateTimeKind.Utc);
+            Check(TrayLauncher.ShouldSkipForCooldown(false, true, now.AddSeconds(-1), now),
+                "tray cooldown: skips unforced retry within cooldown");
+            Check(!TrayLauncher.ShouldSkipForCooldown(true, true, now.AddSeconds(-1), now),
+                "tray cooldown: forced session event bypasses cooldown");
+            Check(!TrayLauncher.ShouldSkipForCooldown(false, true, now.AddSeconds(-6), now),
+                "tray cooldown: allows retry after cooldown expires");
+            Check(!TrayLauncher.ShouldSkipForCooldown(false, false, DateTime.MinValue, now),
+                "tray cooldown: allows launch when no prior failure recorded");
         }
 
         private static void WritePipeLine(Stream stream, string line)
