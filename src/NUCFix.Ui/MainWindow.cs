@@ -176,6 +176,10 @@ namespace NUCFix.Ui
                 if (_powerWallPageStore == null)
                 {
                     _powerWallPageStore = new PowerWallPage();
+                    _powerWallPageStore.SetRecommendedPreset(
+                        _defaults.RecommendedCpuPowerWalls,
+                        _defaults.RecommendedGpuPowerWalls,
+                        _defaults.RecommendedPowerWallError);
                     _powerWallPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartPowerWallApply(writes); };
                     _powerWallPageStore.BackRequested += delegate { BackToSettings(); };
                 }
@@ -1893,6 +1897,8 @@ namespace NUCFix.Ui
                 state["powerWallRows"] = _powerWallPage.RowCount;
                 state["powerWallStaged"] = _powerWallPage.PendingChanges().Count;
                 state["powerWallLocked"] = _powerWallPage.IsLocked;
+                state["powerWallPresetReady"] = _powerWallPage.PresetReady;
+                state["powerWallPresetNote"] = _powerWallPage.PresetNote;
                 List<object> wallRows = new List<object>();
                 for (int i = 0; i < _powerWallPage.RowCount; i++)
                 {

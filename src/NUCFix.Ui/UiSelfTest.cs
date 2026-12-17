@@ -2944,6 +2944,72 @@ namespace NUCFix.Ui
                 && ControlSpec.CanonicalValue("gpuPower", "Performance|25|21") == null
                 && ControlSpec.CanonicalValue("gpuPower", "Performance|-1|10") == null,
                 "gpu wall: the console canonicalizer mirrors the Core GPU bounds");
+
+            PowerWallPage presetPage = new PowerWallPage();
+            presetPage.Show(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, !presetPage.PresetReady &&
+                presetPage.PresetNote == "未配置推荐预设" &&
+                !presetPage.PresetButton.IsEnabled &&
+                !presetPage.ApplyRecommendedPreset(),
+                "power wall: an unconfigured preset keeps the preset button disabled");
+
+            List<string> recCpu = new List<string>
+            {
+                "Performance|65|90", "Balanced|45|65", "BatterySaver|30|60", "Benchmark|100|110"
+            };
+            List<string> recGpu = new List<string>
+            {
+                "Performance|25|0", "Balanced|0|20", "BatterySaver|0|0", "Benchmark|25|10"
+            };
+            List<KeyValuePair<string, string>> presetApplied = new List<KeyValuePair<string, string>>();
+            presetPage.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { presetApplied = writes; };
+            presetPage.SetRecommendedPreset(recCpu, recGpu, "");
+            Check(report, ref failures, presetPage.PresetReady &&
+                presetPage.PresetButton.IsEnabled &&
+                presetPage.ApplyRecommendedPreset() &&
+                presetPage.RowGpuValues(0) == "25/0" &&
+                presetPage.RowGpuValues(3) == "25/10" &&
+                presetPage.PendingChanges().Count == 2 &&
+                presetPage.PendingChanges()[0].Key == "gpuPower" &&
+                presetPage.PendingChanges()[0].Value == "Performance|25|0" &&
+                presetPage.PendingChanges()[1].Key == "gpuPower" &&
+                presetPage.PendingChanges()[1].Value == "Benchmark|25|10",
+                "power wall: recommended preset stages only changed cpu/gpu pairs");
+            presetPage.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, presetApplied.Count == 2 &&
+                presetApplied[0].Value == "Performance|25|0" &&
+                presetApplied[1].Value == "Benchmark|25|10",
+                "power wall: apply dispatches the staged recommended preset writes");
+            presetPage.ApplyCompleted(2, 0, false, "");
+
+            Dictionary<string, object> alreadyPreset = PowerWallSnapshot();
+            alreadyPreset["gpuPower"] = GpuWallList(25, 0, 0, 20, 0, 0, 25, 10);
+            presetPage.Show(alreadyPreset, true, false, false);
+            Check(report, ref failures, presetPage.ApplyRecommendedPreset() &&
+                presetPage.PendingChanges().Count == 0 &&
+                presetPage.StatusText == "已是推荐预设",
+                "power wall: applying a preset that matches live shows already-preset status");
+
+            presetPage.Show(PowerWallSnapshot(), true, true, false);
+            Check(report, ref failures, presetPage.PresetReady &&
+                presetPage.ApplyRecommendedPreset() &&
+                presetPage.PendingChanges().Count == 1 &&
+                presetPage.PendingChanges()[0].Key == "gpuPower" &&
+                presetPage.PendingChanges()[0].Value == "Benchmark|25|10" &&
+                presetPage.RowGpuValues(0) == "25/20",
+                "power wall: benchmark mode limits recommended preset staging to benchmark row");
+
+            presetPage.Show(PowerWallSnapshot(), true, false, true);
+            Check(report, ref failures, !presetPage.PresetReady && !presetPage.ApplyRecommendedPreset(),
+                "power wall: whisper locks out the recommended preset");
+            presetPage.Show(PowerWallSnapshot(), false, false, false);
+            Check(report, ref failures, !presetPage.PresetReady && !presetPage.ApplyRecommendedPreset(),
+                "power wall: disconnect locks out the recommended preset");
+            Dictionary<string, object> unknownWall = PowerWallSnapshot();
+            unknownWall["gpuPowerKnown"] = false;
+            presetPage.Show(unknownWall, true, false, false);
+            Check(report, ref failures, !presetPage.PresetReady && !presetPage.ApplyRecommendedPreset(),
+                "power wall: unknown blobs lock out the recommended preset");
         }
 
         private static void FanPageTest(StringBuilder report, ref int failures)
@@ -3873,6 +3939,12 @@ namespace NUCFix.Ui
                 shipped.RecommendedFanCurves[0].StartsWith("Performance|Cpu|", StringComparison.Ordinal) &&
                 shipped.RecommendedFanCurves[1].StartsWith("Performance|Gpu|", StringComparison.Ordinal),
                 "defaults: the shipped file carries valid cpu and gpu recommended fan curves");
+            Check(report, ref failures, shipped.RecommendedCpuPowerWalls.Count == 4 &&
+                shipped.RecommendedGpuPowerWalls.Count == 4 &&
+                shipped.RecommendedPowerWallError.Length == 0 &&
+                shipped.RecommendedGpuPowerWalls[0] == "Performance|25|0" &&
+                shipped.RecommendedGpuPowerWalls[3] == "Benchmark|25|10",
+                "defaults: the shipped file carries valid recommended power walls");
 
             string missing = Path.Combine(Path.GetTempPath(), "NUCFix.Defaults." + Guid.NewGuid().ToString("N") + ".json");
             DefaultsDocument absent = DefaultsFile.Load(missing);
@@ -3929,6 +4001,34 @@ namespace NUCFix.Ui
                 Check(report, ref failures, badFormat.IsValid && badFormat.RecommendedFanCurves.Count == 0 &&
                     badFormat.RecommendedError.Length > 0,
                     "defaults: malformed recommended preset reports an error without failing items");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedPowerWalls\":{\"cpu\":[\"Performance|65|90\",\"Balanced|45|65\",\"BatterySaver|30|60\"],\"gpu\":[\"Performance|25|0\",\"Balanced|0|20\",\"BatterySaver|0|0\",\"Benchmark|25|10\"]}}",
+                    new UTF8Encoding(false));
+                DefaultsDocument missingWallMode = DefaultsFile.Load(invalid);
+                Check(report, ref failures, missingWallMode.IsValid &&
+                    missingWallMode.RecommendedCpuPowerWalls.Count == 0 &&
+                    missingWallMode.RecommendedGpuPowerWalls.Count == 0 &&
+                    missingWallMode.RecommendedPowerWallError.IndexOf("Benchmark", StringComparison.Ordinal) >= 0,
+                    "defaults: incomplete recommended power walls do not break home defaults");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedPowerWalls\":{\"cpu\":[\"Performance|90|65\",\"Balanced|45|65\",\"BatterySaver|30|60\",\"Benchmark|100|110\"],\"gpu\":[\"Performance|25|0\",\"Balanced|0|20\",\"BatterySaver|0|0\",\"Benchmark|25|10\"]}}",
+                    new UTF8Encoding(false));
+                DefaultsDocument invertedPl = DefaultsFile.Load(invalid);
+                Check(report, ref failures, invertedPl.IsValid &&
+                    invertedPl.RecommendedCpuPowerWalls.Count == 0 &&
+                    invertedPl.RecommendedPowerWallError.Length > 0,
+                    "defaults: invalid recommended cpu power bounds do not break home defaults");
+
+                File.WriteAllText(invalid,
+                    "{" + validItems + ",\"recommendedPowerWalls\":{\"cpu\":[\"Performance|65|90\",\"Balanced|45|65\",\"BatterySaver|30|60\",\"Benchmark|100|110\"],\"gpu\":[\"Performance|25|0\",\"Balanced|10|20\",\"BatterySaver|0|0\",\"Benchmark|25|10\"]}}",
+                    new UTF8Encoding(false));
+                DefaultsDocument lockedKnobWall = DefaultsFile.Load(invalid);
+                Check(report, ref failures, lockedKnobWall.IsValid &&
+                    lockedKnobWall.RecommendedGpuPowerWalls.Count == 0 &&
+                    lockedKnobWall.RecommendedPowerWallError.IndexOf("固定旋钮", StringComparison.Ordinal) >= 0,
+                    "defaults: non-zero locked gpu knob in recommended power walls is rejected without breaking home defaults");
             }
             finally
             {

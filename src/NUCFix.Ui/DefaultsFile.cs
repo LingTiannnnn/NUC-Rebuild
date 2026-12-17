@@ -27,14 +27,26 @@ namespace NUCFix.Ui
         public readonly List<DefaultsEntry> Items;
         public readonly List<string> RecommendedFanCurves;
         public readonly string RecommendedError;
+        public readonly List<string> RecommendedCpuPowerWalls;
+        public readonly List<string> RecommendedGpuPowerWalls;
+        public readonly string RecommendedPowerWallError;
 
         public DefaultsDocument(string path, bool fileExists, string error, List<DefaultsEntry> items)
-            : this(path, fileExists, error, items, null, string.IsNullOrEmpty(error) ? "未配置推荐预设" : error)
+            : this(path, fileExists, error, items, null, string.IsNullOrEmpty(error) ? "未配置推荐预设" : error,
+                null, null, string.IsNullOrEmpty(error) ? "未配置推荐预设" : error)
         {
         }
 
         public DefaultsDocument(string path, bool fileExists, string error, List<DefaultsEntry> items,
             List<string> recommendedFanCurves, string recommendedError)
+            : this(path, fileExists, error, items, recommendedFanCurves, recommendedError,
+                null, null, string.IsNullOrEmpty(error) ? "未配置推荐预设" : error)
+        {
+        }
+
+        public DefaultsDocument(string path, bool fileExists, string error, List<DefaultsEntry> items,
+            List<string> recommendedFanCurves, string recommendedError,
+            List<string> recommendedCpuPowerWalls, List<string> recommendedGpuPowerWalls, string recommendedPowerWallError)
         {
             Path = path;
             FileExists = fileExists;
@@ -42,6 +54,9 @@ namespace NUCFix.Ui
             Items = items ?? new List<DefaultsEntry>();
             RecommendedFanCurves = recommendedFanCurves ?? new List<string>();
             RecommendedError = recommendedError ?? "";
+            RecommendedCpuPowerWalls = recommendedCpuPowerWalls ?? new List<string>();
+            RecommendedGpuPowerWalls = recommendedGpuPowerWalls ?? new List<string>();
+            RecommendedPowerWallError = recommendedPowerWallError ?? "";
         }
 
         public bool IsValid
@@ -159,7 +174,12 @@ namespace NUCFix.Ui
             List<string> recCurves;
             string recError;
             ParseRecommendedFanCurves(root, out recCurves, out recError);
-            return new DefaultsDocument(path, true, "", items, recCurves, recError);
+            List<string> recCpuWalls;
+            List<string> recGpuWalls;
+            string recWallError;
+            ParseRecommendedPowerWalls(root, out recCpuWalls, out recGpuWalls, out recWallError);
+            return new DefaultsDocument(path, true, "", items, recCurves, recError,
+                recCpuWalls, recGpuWalls, recWallError);
         }
 
         private static void ParseRecommendedFanCurves(Dictionary<string, object> root,
@@ -219,6 +239,100 @@ namespace NUCFix.Ui
                 return;
             }
             error = "";
+        }
+
+        private static void ParseRecommendedPowerWalls(Dictionary<string, object> root,
+            out List<string> cpu, out List<string> gpu, out string error)
+        {
+            cpu = new List<string>();
+            gpu = new List<string>();
+            object raw;
+            if (!root.TryGetValue("recommendedPowerWalls", out raw))
+            {
+                error = "未配置推荐预设";
+                return;
+            }
+            Dictionary<string, object> map = raw as Dictionary<string, object>;
+            if (map == null)
+            {
+                error = "推荐预设不是 JSON 对象";
+                return;
+            }
+
+            if (!ParsePowerWallGroup(map, "cpu", true, cpu, out error)
+                || !ParsePowerWallGroup(map, "gpu", false, gpu, out error))
+            {
+                cpu.Clear();
+                gpu.Clear();
+                return;
+            }
+            error = "";
+        }
+
+        private static bool ParsePowerWallGroup(Dictionary<string, object> map, string key, bool isCpu,
+            List<string> target, out string error)
+        {
+            object raw;
+            if (!map.TryGetValue(key, out raw))
+            {
+                error = "推荐预设缺少 " + key;
+                return false;
+            }
+            IList list = raw as IList;
+            if (list == null)
+            {
+                error = "推荐预设 " + key + " 不是数组";
+                return false;
+            }
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
+            {
+                string value = list[i] as string;
+                if (string.IsNullOrEmpty(value))
+                {
+                    error = "推荐预设包含空条目";
+                    return false;
+                }
+                string canonical = isCpu
+                    ? ControlSpec.CanonicalCpuPower(value)
+                    : ControlSpec.CanonicalGpuPower(value);
+                if (canonical == null)
+                {
+                    error = "推荐预设功耗墙格式无效";
+                    return false;
+                }
+                string[] parts = canonical.Split('|');
+                if (!seen.Add(parts[0]))
+                {
+                    error = "推荐预设档位重复：" + parts[0];
+                    return false;
+                }
+                if (!isCpu)
+                {
+                    int tgp = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                    int db = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+                    if ((parts[0] == "Balanced" && tgp != 0)
+                        || (parts[0] == "BatterySaver" && (tgp != 0 || db != 0)))
+                    {
+                        error = "推荐预设包含厂商固定旋钮的非零值";
+                        return false;
+                    }
+                }
+                target.Add(canonical);
+            }
+
+            for (int i = 0; i < ControlSpec.PowerWallModes.Length; i++)
+            {
+                string mode = ControlSpec.PowerWallModes[i];
+                if (!seen.Contains(mode))
+                {
+                    error = "推荐预设缺少档位：" + mode;
+                    return false;
+                }
+            }
+            error = "";
+            return true;
         }
     }
 }

@@ -61,9 +61,13 @@ namespace NUCFix.Ui
         private TextBlock _title;
         private StackPanel _rowsPanel;
         private TextBlock _status;
+        private Button _presetButton;
         private Button _resetButton;
         private Button _applyButton;
         private readonly List<WallRow> _rows = new List<WallRow>();
+        private Dictionary<string, int[]> _presetCpu = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        private Dictionary<string, int[]> _presetGpu = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        private string _presetError = "未配置推荐预设";
         private Dictionary<string, object> _snapshot;
         private bool _connected;
         private bool _benchmarkOn;
@@ -80,6 +84,9 @@ namespace NUCFix.Ui
         public FrameworkElement Root { get; private set; }
         public Button ApplyButton { get { return _applyButton; } }
         public Button ResetButton { get { return _resetButton; } }
+        public Button PresetButton { get { return _presetButton; } }
+        public bool PresetReady { get { return !IsLocked && !_applying && PresetProblem() == null; } }
+        public string PresetNote { get { return PresetProblem() ?? ""; } }
         public int RowCount { get { return _rows.Count; } }
         public bool IsLocked { get { return _whisperOn || !_connected || !_wallsKnown || !_gpuWallsKnown; } }
         public string StatusText { get { return _status.Text; } }
@@ -235,6 +242,79 @@ namespace NUCFix.Ui
             return true;
         }
 
+        public void SetRecommendedPreset(List<string> cpu, List<string> gpu, string error)
+        {
+            Dictionary<string, int[]> parsedCpu = new Dictionary<string, int[]>(StringComparer.Ordinal);
+            Dictionary<string, int[]> parsedGpu = new Dictionary<string, int[]>(StringComparer.Ordinal);
+            string nextError = error ?? "";
+
+            if (nextError.Length == 0)
+            {
+                if (!ParsePresetPairs(cpu, true, parsedCpu) || !ParsePresetPairs(gpu, false, parsedGpu))
+                {
+                    parsedCpu.Clear();
+                    parsedGpu.Clear();
+                    nextError = "推荐预设功耗墙格式无效";
+                }
+                else
+                {
+                    for (int i = 0; i < Modes.Length; i++)
+                    {
+                        string mode = Modes[i];
+                        if (!parsedCpu.ContainsKey(mode) || !parsedGpu.ContainsKey(mode))
+                        {
+                            parsedCpu.Clear();
+                            parsedGpu.Clear();
+                            nextError = "未配置推荐预设";
+                            break;
+                        }
+                        int[] gpuPair = parsedGpu[mode];
+                        if ((KnobLocked(mode, false) && gpuPair[0] != 0)
+                            || (KnobLocked(mode, true) && gpuPair[1] != 0))
+                        {
+                            parsedCpu.Clear();
+                            parsedGpu.Clear();
+                            nextError = "推荐预设包含厂商固定旋钮的非零值";
+                            break;
+                        }
+                    }
+                }
+            }
+
+            _presetCpu = parsedCpu;
+            _presetGpu = parsedGpu;
+            _presetError = nextError;
+            if (_status != null) UpdateStatus();
+        }
+
+        public bool ApplyRecommendedPreset()
+        {
+            if (_applying || IsLocked || PresetProblem() != null) return false;
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                if (RowLocked(i)) continue;
+                WallRow row = _rows[i];
+                int[] cpuPair;
+                int[] gpuPair;
+                if (_presetCpu.TryGetValue(row.Mode, out cpuPair))
+                {
+                    row.Pl1 = cpuPair[0];
+                    row.Pl2 = cpuPair[1];
+                }
+                if (_presetGpu.TryGetValue(row.Mode, out gpuPair))
+                {
+                    if (!KnobLocked(row.Mode, false)) row.Tgp = gpuPair[0];
+                    if (!KnobLocked(row.Mode, true)) row.Db = gpuPair[1];
+                }
+                NormalizeRow(row);
+                UpdateChanged(row);
+            }
+            RenderRows();
+            UpdateStatus();
+            if (PendingChanges().Count == 0) _status.Text = "已是推荐预设";
+            return true;
+        }
+
         // Two GPU knobs are fixed by the vendor's own per-mode table, so the page shows them
         // read-only: Balanced ships cTGP off, BatterySaver ships both off. UI only.
         private static bool KnobLocked(string mode, bool db)
@@ -336,6 +416,7 @@ namespace NUCFix.Ui
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             Button back = Theme.OutlinedButton("返回性能", delegate { RequestBack(); });
             AutomationProperties.SetAutomationId(back, "PowerWallBack");
@@ -352,19 +433,27 @@ namespace NUCFix.Ui
             Grid.SetColumn(_status, 1);
             footer.Children.Add(_status);
 
+            _presetButton = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
+            _presetButton.MinWidth = 100;
+            _presetButton.Margin = new Thickness(0, 0, 8, 0);
+            _presetButton.IsEnabled = false;
+            AutomationProperties.SetAutomationId(_presetButton, "PowerWallPreset");
+            Grid.SetColumn(_presetButton, 2);
+            footer.Children.Add(_presetButton);
+
             _resetButton = Theme.OutlinedButton("恢复原厂默认", delegate { ResetToDefaults(); });
             _resetButton.MinWidth = 100;
             _resetButton.Margin = new Thickness(0, 0, 8, 0);
             _resetButton.IsEnabled = false;
             AutomationProperties.SetAutomationId(_resetButton, "PowerWallReset");
-            Grid.SetColumn(_resetButton, 2);
+            Grid.SetColumn(_resetButton, 3);
             footer.Children.Add(_resetButton);
 
             _applyButton = Theme.PrimaryButton("应用更改", delegate { Apply(); });
             _applyButton.MinWidth = 100;
             _applyButton.IsEnabled = false;
             AutomationProperties.SetAutomationId(_applyButton, "PowerWallApply");
-            Grid.SetColumn(_applyButton, 3);
+            Grid.SetColumn(_applyButton, 4);
             footer.Children.Add(_applyButton);
 
             Grid.SetRow(footer, 1);
@@ -576,6 +665,7 @@ namespace NUCFix.Ui
             {
                 _applyButton.IsEnabled = false;
                 _resetButton.IsEnabled = false;
+                _presetButton.IsEnabled = false;
                 if (!string.IsNullOrEmpty(_progressText)) _status.Text = _progressText;
                 return;
             }
@@ -583,6 +673,7 @@ namespace NUCFix.Ui
             int pending = PendingChanges().Count;
             _applyButton.IsEnabled = !IsLocked && pending > 0;
             _resetButton.IsEnabled = !IsLocked;
+            _presetButton.IsEnabled = PresetReady;
             if (!_connected)
             {
                 _status.Text = "控制服务未连接";
@@ -608,10 +699,15 @@ namespace NUCFix.Ui
             else if (string.IsNullOrEmpty(_status.Text)
                 || _status.Text.StartsWith("有 ", StringComparison.Ordinal)
                 || _status.Text.StartsWith("狂暴开启", StringComparison.Ordinal)
-                || _status.Text.StartsWith("Whisper 已开启", StringComparison.Ordinal))
+                || _status.Text.StartsWith("Whisper 已开启", StringComparison.Ordinal)
+                || _status.Text == "已是推荐预设"
+                || _status.Text.StartsWith("推荐预设不可用：", StringComparison.Ordinal))
             {
                 // Clearing benchmark or whisper must also clear the banner they left behind.
-                _status.Text = "调整后点击应用更改";
+                string problem = PresetProblem();
+                _status.Text = problem != null && _presetError != "未配置推荐预设"
+                    ? "推荐预设不可用：" + problem
+                    : "调整后点击应用更改";
             }
         }
 
@@ -625,6 +721,7 @@ namespace NUCFix.Ui
             _progressText = "正在应用…";
             _status.Text = _progressText;
             _applyButton.IsEnabled = false;
+            _presetButton.IsEnabled = false;
             Action<List<KeyValuePair<string, string>>> handler = ApplyRequested;
             if (handler != null) handler(changes);
         }
@@ -674,6 +771,33 @@ namespace NUCFix.Ui
         private static string GpuPair(int tgp, int db)
         {
             return UiState.TgpNumber(tgp) + "/" + db.ToString(CultureInfo.InvariantCulture) + " W";
+        }
+
+        private string PresetProblem()
+        {
+            if (!string.IsNullOrEmpty(_presetError)) return _presetError;
+            if (_presetCpu.Count != Modes.Length || _presetGpu.Count != Modes.Length) return "未配置推荐预设";
+            return null;
+        }
+
+        private static bool ParsePresetPairs(List<string> items, bool isCpu, Dictionary<string, int[]> target)
+        {
+            if (items == null) return false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                string value = items[i];
+                if (string.IsNullOrEmpty(value)) return false;
+                string canonical = isCpu
+                    ? ControlSpec.CanonicalCpuPower(value)
+                    : ControlSpec.CanonicalGpuPower(value);
+                if (canonical == null) return false;
+                string[] parts = canonical.Split('|');
+                if (target.ContainsKey(parts[0])) return false;
+                int a = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                int b = int.Parse(parts[2], CultureInfo.InvariantCulture);
+                target[parts[0]] = new int[] { a, b };
+            }
+            return target.Count == Modes.Length;
         }
 
         private static void NormalizeRow(WallRow row)

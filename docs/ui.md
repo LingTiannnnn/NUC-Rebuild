@@ -82,11 +82,12 @@
 - 页内强制 PL2 ≥ PL1：抬高 PL1 会把 PL2 顶上去，Core 写入口再拒一次。GPU 两个旋钮之间没有大小约束。
 - 值来自快照 `cpuPower` 与 `gpuPower`；进页时与本页写序列结束后各发一次 `refresh`，因为 watch 帧只服务缓存，可能落后于注册表里的墙值。
 - 「恢复原厂默认」把四行暂存到 `cpuPowerDefaults`（65/90、45/65、30/60、100/110）与 `gpuPowerDefaults`（25/20、0/20、0/0、45/20）并标记未应用，仍要点「应用更改」才写硬件——与显示页「恢复该模式出厂色彩」同为暂存式；锁灰行跳过。
+- 「应用推荐预设」位于底栏「恢复原厂默认」左侧，读取 `console-defaults.json` 的 `recommendedPowerWalls` 暂存四档 CPU/GPU 预设值（跳过锁灰行与厂商固定旋钮），仍要点「应用更改」提交；若未锁灰行已全部等于预设，提示「已是推荐预设」。配置缺失或非法时按钮置灰、非默认缺失场景在状态栏提示原因，不自动修正。
 - 应用完成后滑条停在刚提交的配对，不复位到写入前的值。
 - 锁灰：Whisper 开启、断连、任一 blob 未知时整页锁灰；狂暴开启时三档行锁灰、狂暴行可改。
 - 拖动只改本地暂存，CPU 与 GPU 各自记未应用标记：只动 GPU 就只发 `gpuPower`，不会顺带重提交 CPU 对；两者都动才发两条。走与设置页相同的写序列。
 - 摘要口径：墙跟随性能档位，AC/DC 共用同一组 EC 寄存器，Whisper 期间由厂商接管；应用确认表示注册表已提交，不是 EC 物理读数。
-- AutomationId：`PowerWall.<档位>.Pl1`/`.Pl2`/`.Tgp`/`.Db`/`.Title`/`.Note`、`PowerWallBack`/`PowerWallStatus`/`PowerWallReset`/`PowerWallApply`；设置页入口是 `Setting.cpuPower.Config` 与 `Setting.gpuPower.Config`。
+- AutomationId：`PowerWall.<档位>.Pl1`/`.Pl2`/`.Tgp`/`.Db`/`.Title`/`.Note`、`PowerWallBack`/`PowerWallStatus`/`PowerWallPreset`/`PowerWallReset`/`PowerWallApply`；设置页入口是 `Setting.cpuPower.Config` 与 `Setting.gpuPower.Config`。
 
 ## 风扇页
 
@@ -266,6 +267,7 @@ batteryChargeLimit=80
 - Whisper 关闭时跳过 `whisperFps`，充电上限非自定义时跳过 `batteryChargeLimit`；两项仍保留在文件中。
 - 文件缺失、版本/条目/值非法或含本机不支持项时不写硬件。
 - 可选顶层键 `recommendedFanCurves`（数组，仅含两条 `Performance|Cpu|...` 与 `Performance|Gpu|...` 规范串）仅供风扇页「应用推荐预设」使用，不影响主页恢复默认值；该段缺失或格式非法只禁用预设按钮，不影响 `IsValid`。
+- 可选顶层键 `recommendedPowerWalls`（对象，含 `cpu`/`gpu` 两个四档数组，固定旋钮 `Balanced` TGP 与 `BatterySaver` TGP/DB 必须为 0）仅供功耗墙页「应用推荐预设」使用，不影响主页恢复默认值；该段缺失或格式非法只禁用预设按钮，不影响 `IsValid`。
 
 ## 启动参数
 
