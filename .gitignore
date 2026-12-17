@@ -39,3 +39,6 @@ Thumbs.db
 
 # ZCode 本地工作目录
 /.zcode/
+
+# Antigravity 本地工作目录
+/.agents/

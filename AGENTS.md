@@ -23,9 +23,11 @@
 
 ## 改动流程
 
-- 动手前先交影响清单：改什么、涉及哪些文件、明确不改什么；等到「开始实施」再改代码。
+- 动手前先交影响清单：改什么、涉及哪些文件、明确不改什么；等到「开始实施」再改代码。小改动优先最小侵入方案；布尔极性以源码为准（如 `vendorConsole=false` 为屏蔽、`keyWinLock=true` 为锁定），不凭名称猜测。
+- 审查/扫描类请求全程只读：不跑构建、门、安装器与补丁器，不写项目与系统目录；`docs/review-deferred.md` 已覆盖项不重复报，文档审计按「不成立 / 过头 / 不完整」分级取证。
+- 删除本机文件一律走回收站（`Microsoft.VisualBasic.FileIO.FileSystem`），删前确认 `DriveType=3` 且 `$Recycle.Bin` 存在、删后核对，不用 `Remove-Item` / `rm -f` / `rd /s` 直删；外来 `TrustedInstaller` ACL 需先提权 `takeown` / `icacls`。
 - 阶段门一旦开始就整条跑完（含 UAC、强杀进程、临时装卸服务），不在门中间逐项停下确认。
-- 提交不等于推送；没有明确要求不推远端。
+- 提交用 Conventional Commits（`<type>(<scope>): <中文祈使 summary>`），按关注点拆分、不带 `Co-Authored-By`；文档除非重大更改不单独提交（随配套代码并入）。提交不等于推送；没有明确要求不推远端。
 
 ## 维护
 
