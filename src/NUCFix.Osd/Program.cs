@@ -142,6 +142,13 @@ namespace NUCFix.Osd
             };
 
             app.Exit += delegate { hotkeyPoll.Stop(); hotkeys.Stop(); client.Stop(); };
+            // Prewarm on idle so the first hotkey after logon skips WPF layered-window and font
+            // initialization without delaying pipe connect or hotkey registration.
+            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate
+            {
+                ShowInFullscreen();
+                overlay.WarmUp();
+            });
             client.Start();
             app.Run();
             return 0;

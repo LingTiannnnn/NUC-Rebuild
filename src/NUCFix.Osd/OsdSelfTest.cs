@@ -30,6 +30,7 @@ namespace NUCFix.Osd
             TextSegments();
             FullscreenGeometry();
             OverlayBehaviour();
+            WarmUpBehaviour();
             RowStack();
             PowerBaseline();
             PipeRead();
@@ -429,6 +430,52 @@ namespace NUCFix.Osd
             worker.Start();
             Check(worker.Join(15000), "osd overlay: window checks complete");
             Check(error == null, "osd overlay: window checks run without a window handle"
+                + (error == null ? "" : " (" + error.GetType().Name + ")"));
+        }
+
+        private static void WarmUpBehaviour()
+        {
+            Exception error = null;
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    OsdOverlay overlay = new OsdOverlay();
+                    Program.ArmOverlay(overlay);
+                    overlay.WarmUp();
+                    Check(overlay.IsWarmed && overlay.WarmUpActive && overlay.RowCount == 0 && overlay.Label == "",
+                        "osd warmup: warms outside the toast queue without setting a label");
+                    Check(!overlay.ShowActivated && !overlay.Focusable && !overlay.IsHitTestVisible,
+                        "osd warmup: never activates or steals focus");
+                    IntPtr handle = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+                    int exStyle = GetWindowLong(handle, -20);
+                    Check((exStyle & OsdOverlay.NonActivatingExStyles) == OsdOverlay.NonActivatingExStyles,
+                        "osd warmup: preserves non-activating extended styles");
+                    overlay.FinishWarmUp();
+                    Check(!overlay.WarmUpActive && !overlay.PanelVisible && overlay.ChildCount == 0,
+                        "osd warmup: finishing removes the panel and hides when idle");
+
+                    OsdOverlay racing = new OsdOverlay();
+                    Program.ArmOverlay(racing);
+                    racing.WarmUp();
+                    racing.Present("性能");
+                    Check(!racing.WarmUpActive && racing.ChildCount == 1 && racing.RowCount == 1
+                        && racing.Label == "性能" && racing.PanelVisible,
+                        "osd warmup: a real toast replaces the warmup panel immediately");
+                    racing.FinishWarmUp();
+                    Check(racing.PanelVisible && racing.RowCount == 1,
+                        "osd warmup: finishing does not hide a live toast");
+                    racing.HidePanel();
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            });
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            Check(worker.Join(15000), "osd warmup: checks complete");
+            Check(error == null, "osd warmup: completes without error"
                 + (error == null ? "" : " (" + error.GetType().Name + ")"));
         }
 

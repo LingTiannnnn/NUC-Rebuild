@@ -65,6 +65,9 @@ namespace NUCFix.Osd
         private readonly Canvas _stack;
         private readonly List<Toast> _toasts = new List<Toast>(); // oldest first
         private readonly DispatcherTimer _sweep;
+        private Border _warmupPanel;
+        private DispatcherTimer _warmupTimer;
+        private bool _warmed;
         private bool _shown;
         private byte _lastAcLine = OsdPower.UnknownAcLine;
 
@@ -184,6 +187,21 @@ namespace NUCFix.Osd
             get { return _toasts.Count; }
         }
 
+        internal bool IsWarmed
+        {
+            get { return _warmed; }
+        }
+
+        internal bool WarmUpActive
+        {
+            get { return _warmupPanel != null; }
+        }
+
+        internal int ChildCount
+        {
+            get { return _stack.Children.Count; }
+        }
+
         internal RowView Row(int index)
         {
             Toast toast = _toasts[_toasts.Count - 1 - index];
@@ -209,9 +227,83 @@ namespace NUCFix.Osd
 
         // nowMs is the caller's idea of the present, which lets the selftest lay toasts out on a
         // virtual timeline; the renderer always passes the tick count.
+        // Warms the layered-window surface, font shaping/glyph cache, animation pipeline, and
+        // stateless input/geometry helpers before the first real trigger. The panel is kept at
+        // zero opacity and outside _toasts so it never flashes, steals focus, or disturbs rows.
+        public void WarmUp()
+        {
+            if (_warmed) return;
+            _warmed = true;
+            WarmHelpers();
+            if (_shown) return;
+
+            TextBlock label;
+            TranslateTransform move;
+            Border panel = BuildToastPanel("Win 键已解锁", 0, out label, out move);
+            Run boldSample = new Run(" 性能 0123456789%");
+            boldSample.Foreground = BrushFor(OsdText.On);
+            boldSample.FontWeight = FontWeights.Bold;
+            label.Inlines.Add(boldSample);
+            panel.IsHitTestVisible = false;
+            _warmupPanel = panel;
+            _stack.Children.Add(panel);
+
+            Position();
+            Show();
+            _shown = true;
+            UpdateLayout();
+
+            move.BeginAnimation(TranslateTransform.YProperty,
+                Fade(0, 0, EasingMode.EaseOut, 1));
+            panel.BeginAnimation(UIElement.OpacityProperty,
+                Fade(0, 0, EasingMode.EaseOut, 1));
+
+            _warmupTimer = new DispatcherTimer();
+            _warmupTimer.Interval = TimeSpan.FromMilliseconds(60);
+            _warmupTimer.Tick += delegate { FinishWarmUp(); };
+            _warmupTimer.Start();
+        }
+
+        internal void FinishWarmUp()
+        {
+            ClearWarmUpPanel();
+            if (_toasts.Count == 0 && Visibility == Visibility.Visible)
+                Visibility = Visibility.Hidden;
+        }
+
+        private void ClearWarmUpPanel()
+        {
+            if (_warmupTimer != null)
+            {
+                _warmupTimer.Stop();
+                _warmupTimer = null;
+            }
+            if (_warmupPanel != null)
+            {
+                _warmupPanel.BeginAnimation(UIElement.OpacityProperty, null);
+                TranslateTransform move = _warmupPanel.RenderTransform as TranslateTransform;
+                if (move != null) move.BeginAnimation(TranslateTransform.YProperty, null);
+                _stack.Children.Remove(_warmupPanel);
+                _warmupPanel = null;
+            }
+        }
+
+        private static void WarmHelpers()
+        {
+            OsdText.Segment("Win 键已解锁");
+            OsdText.Segment("性能");
+            OsdCodes.Describe("WindowsKeyLock", 1);
+            OsdCodes.DescribeCaps(true);
+            OsdCodes.DescribeNumPad(false);
+            OsdKeyState.CapsOn();
+            OsdKeyState.NumPadOn();
+            FullscreenDetector.IsForegroundFullscreen();
+        }
+
         internal void PresentAt(string text, int nowMs)
         {
             if (string.IsNullOrEmpty(text)) return;
+            ClearWarmUpPanel();
 
             // Every row on screen steps up one slot: the current toast becomes the history row,
             // the history row leaves, and a row that is already fading keeps its own fade.
@@ -272,6 +364,7 @@ namespace NUCFix.Osd
         // waiting for the rest of an animation.
         public void HidePanel()
         {
+            ClearWarmUpPanel();
             _sweep.Stop();
             foreach (Toast toast in _toasts) Remove(toast);
             _toasts.Clear();
@@ -280,7 +373,25 @@ namespace NUCFix.Osd
 
         private Toast AddToast(string text)
         {
-            TextBlock label = new TextBlock();
+            TextBlock label;
+            TranslateTransform move;
+            Border panel = BuildToastPanel(text, 0, out label, out move);
+
+            // The bottom slot is where the single-row toast always sat, and a row only ever moves
+            // up from there. Opacity starts at 0 so nothing is drawn before the fade-in begins.
+            Toast toast = new Toast();
+            toast.Label = label;
+            toast.GoneMs = int.MaxValue;
+            toast.Panel = panel;
+            toast.Move = move;
+            _stack.Children.Add(panel);
+            _toasts.Add(toast);
+            return toast;
+        }
+
+        private static Border BuildToastPanel(string text, double opacity, out TextBlock label, out TranslateTransform move)
+        {
+            label = new TextBlock();
             label.FontFamily = new FontFamily("Microsoft YaHei UI");
             label.FontSize = 17;
             label.FontWeight = FontWeights.SemiBold;
@@ -296,11 +407,6 @@ namespace NUCFix.Osd
                 label.Inlines.Add(run);
             }
 
-            // The bottom slot is where the single-row toast always sat, and a row only ever moves
-            // up from there. Opacity starts at 0 so nothing is drawn before the fade-in begins.
-            Toast toast = new Toast();
-            toast.Label = label;
-            toast.GoneMs = int.MaxValue;
             Border panel = new Border();
             // A Canvas does not stretch its children, so the panel carries the single-row toast's
             // size itself; without it the box shrinks to the text plus padding.
@@ -309,16 +415,12 @@ namespace NUCFix.Osd
             panel.Background = new SolidColorBrush(Color.FromArgb(0xCE, 0x22, 0x26, 0x2E));
             panel.Padding = new Thickness(10, 0, 10, 0);
             panel.Child = label;
-            panel.Opacity = 0;
-            TranslateTransform move = new TranslateTransform();
+            panel.Opacity = opacity;
+            move = new TranslateTransform();
             panel.RenderTransform = move;
             Canvas.SetLeft(panel, 0);
             Canvas.SetTop(panel, WindowHeight - PanelHeight);
-            toast.Panel = panel;
-            toast.Move = move;
-            _stack.Children.Add(panel);
-            _toasts.Add(toast);
-            return toast;
+            return panel;
         }
 
         // Every change on screen takes FadeMs. Each animation starts from the value on screen
@@ -326,7 +428,12 @@ namespace NUCFix.Osd
         // 200ms) carries on instead of jumping.
         private static DoubleAnimation Fade(double from, double to, EasingMode ease)
         {
-            DoubleAnimation animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(FadeMs));
+            return Fade(from, to, ease, FadeMs);
+        }
+
+        private static DoubleAnimation Fade(double from, double to, EasingMode ease, int durationMs)
+        {
+            DoubleAnimation animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(durationMs));
             animation.EasingFunction = new CubicEase { EasingMode = ease };
             return animation;
         }
