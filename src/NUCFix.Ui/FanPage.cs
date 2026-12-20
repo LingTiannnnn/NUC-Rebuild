@@ -477,7 +477,7 @@ namespace NUCFix.Ui
             cardGrid.Children.Add(header);
 
             Grid info = new Grid();
-            info.Margin = new Thickness(0, 10, 0, 12);
+            info.Margin = new Thickness(0, 10, 0, 4);
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _powerText = new TextBlock();
@@ -510,6 +510,7 @@ namespace NUCFix.Ui
             _scroll = new ScrollViewer();
             _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            _scroll.Margin = new Thickness(0, 8, 0, 0);
             Theme.Chrome(_scroll);
             _scroll.Content = _body;
             Grid.SetRow(_scroll, 3);
@@ -743,18 +744,14 @@ namespace NUCFix.Ui
             _curveDutyDec = AddCurveStepper(grid, 3, "风扇转速", "Fan.Curve.Duty", "duty", out _curveDutyValue);
 
             _curvePreset = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
-            _curvePreset.MinWidth = 110;
-            _curvePreset.MinHeight = 28;
-            _curvePreset.Padding = new Thickness(10, 2, 10, 2);
+            _curvePreset.MinWidth = 100;
             _curvePreset.Margin = new Thickness(0, 0, 8, 0);
             AutomationProperties.SetAutomationId(_curvePreset, "Fan.Curve.Preset");
             Grid.SetColumn(_curvePreset, 4);
             grid.Children.Add(_curvePreset);
 
             _curveRestore = Theme.OutlinedButton("恢复该表默认", delegate { RestoreCurveTable(); });
-            _curveRestore.MinWidth = 110;
-            _curveRestore.MinHeight = 28;
-            _curveRestore.Padding = new Thickness(10, 2, 10, 2);
+            _curveRestore.MinWidth = 100;
             AutomationProperties.SetAutomationId(_curveRestore, "Fan.Curve.Restore");
             Grid.SetColumn(_curveRestore, 5);
             grid.Children.Add(_curveRestore);
@@ -777,7 +774,7 @@ namespace NUCFix.Ui
             panel.Children.Add(row);
 
             string captured = field;
-            Button dec = Theme.BarButton("−", delegate { NudgeCurve(captured, -1); });
+            Button dec = Theme.OutlinedButton("−", delegate { NudgeCurve(captured, -1); });
             dec.MinWidth = 26;
             dec.MinHeight = 26;
             dec.Padding = new Thickness(0);
@@ -795,7 +792,7 @@ namespace NUCFix.Ui
             AutomationProperties.SetAutomationId(value, idPrefix + ".Value");
             row.Children.Add(value);
 
-            Button inc = Theme.BarButton("+", delegate { NudgeCurve(captured, 1); });
+            Button inc = Theme.OutlinedButton("+", delegate { NudgeCurve(captured, 1); });
             inc.MinWidth = 26;
             inc.MinHeight = 26;
             inc.Padding = new Thickness(0);
@@ -1025,14 +1022,14 @@ namespace NUCFix.Ui
                 AddCurveRowLine(i);
 
                 int captured = i;
-                Button select = Theme.BarButton(i.ToString(CultureInfo.InvariantCulture),
+                Button select = Theme.OutlinedButton(i.ToString(CultureInfo.InvariantCulture),
                     delegate { SelectCurveRow(captured); });
                 select.MinWidth = 34;
                 select.MinHeight = 22;
                 select.Padding = new Thickness(0);
                 select.FontSize = 11;
                 select.IsEnabled = i < edit.ValidRows && !CurveLocked;
-                if (i == _selectedCurveRow) select.Background = Theme.BarHover;
+                Theme.SetOptionSelected(select, i == _selectedCurveRow);
                 AutomationProperties.SetAutomationId(select, "Fan.Curve.Row." + i.ToString(CultureInfo.InvariantCulture));
                 Grid.SetRow(select, i);
                 Grid.SetColumn(select, 0);

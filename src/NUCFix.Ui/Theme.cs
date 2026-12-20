@@ -229,6 +229,17 @@ namespace NUCFix.Ui
             button.SetValue(FocusBrushProperty, Ink);
         }
 
+        // Keeps option/toggle buttons aligned with PrimaryButton/OutlinedButton so selected
+        // buttons also switch border and hover/pressed state brushes without rebuilding them.
+        public static void SetOptionSelected(Button button, bool selected)
+        {
+            if (button == null) return;
+            button.Background = selected ? Ink : White;
+            button.Foreground = selected ? White : Ink;
+            button.BorderBrush = selected ? Ink : Line;
+            ApplyState(button, selected ? PrimaryHover : BarHover, selected ? PrimaryPressed : BarPressed);
+        }
+
         private static Button BaseButton(object content, SolidColorBrush background, SolidColorBrush border, SolidColorBrush foreground)
         {
             Button button = new Button();

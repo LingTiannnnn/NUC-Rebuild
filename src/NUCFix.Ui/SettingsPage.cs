@@ -988,7 +988,7 @@ namespace NUCFix.Ui
                 AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen" }, left);
                 AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark", "uiResident" }, right);
 
-                Button exit = Theme.BarButton("退出控制台", delegate { RequestExit(); });
+                Button exit = Theme.OutlinedButton("退出控制台", delegate { RequestExit(); });
                 exit.Width = 120;
                 exit.HorizontalAlignment = HorizontalAlignment.Left;
                 AutomationProperties.SetAutomationId(exit, "ExitConsoleButton");

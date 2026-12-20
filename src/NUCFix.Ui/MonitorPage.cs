@@ -332,9 +332,10 @@ namespace NUCFix.Ui
             title.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(title, Dock.Left);
 
-            _rawToggle = Theme.BarButton("展开", delegate { SetRawExpanded(!_rawExpanded); });
+            _rawToggle = Theme.OutlinedButton("展开", delegate { SetRawExpanded(!_rawExpanded); });
             _rawToggle.MinWidth = 56;
             _rawToggle.MinHeight = 26;
+            _rawToggle.Padding = new Thickness(8, 0, 8, 0);
             _rawToggle.HorizontalAlignment = HorizontalAlignment.Right;
             AutomationProperties.SetAutomationId(_rawToggle, "MonitorRawToggle");
             DockPanel.SetDock(_rawToggle, Dock.Right);
@@ -476,7 +477,7 @@ namespace NUCFix.Ui
         private DockPanel BuildFooter()
         {
             DockPanel footer = new DockPanel();
-            footer.Margin = new Thickness(18, 10, 18, 12);
+            footer.Margin = new Thickness(18, 10, 18, 14);
             footer.LastChildFill = false;
 
             Button refresh = Theme.OutlinedButton("刷新", delegate { RequestRefresh(); });

@@ -90,7 +90,7 @@ namespace NUCFix.Ui
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(24);
+            card.Padding = new Thickness(20);
 
             StackPanel content = new StackPanel();
 
@@ -150,7 +150,7 @@ namespace NUCFix.Ui
 
             Button back = Theme.OutlinedButton("返回控制台", delegate { RequestBack(); });
             AutomationProperties.SetAutomationId(back, "PlaceholderBack");
-            DockPanel.SetDock(back, Dock.Right);
+            DockPanel.SetDock(back, Dock.Left);
             footer.Children.Add(back);
 
             Grid.SetRow(footer, 1);

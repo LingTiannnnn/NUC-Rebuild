@@ -165,17 +165,109 @@ namespace NUCFix.Ui
                     new Point(upX, y), radius, radius);
                 dc.DrawEllipse(Theme.White, new Pen(Theme.Amber, selected ? 2.2 : 1.6),
                     new Point(downX, y), radius, radius);
+            }
 
-                if (selected)
-                {
-                    DrawText(dc, "#" + row.ToString(CultureInfo.InvariantCulture) + " "
-                        + _up[row].ToString(CultureInfo.InvariantCulture) + "°C/"
-                        + UiState.DutyPercentText(_duty[row]),
-                        new Point(upX + 7, y - 16), Theme.Ink, 10);
-                }
+            if (_selected >= _firstRow && _selected < _validRows)
+            {
+                DrawSelectedLabel(dc, _selected, width, height);
             }
 
             if (!_enabled) dc.Pop();
+        }
+
+        private void DrawSelectedLabel(DrawingContext dc, int row, double width, double height)
+        {
+            string text = "#" + row.ToString(CultureInfo.InvariantCulture) + " "
+                + _up[row].ToString(CultureInfo.InvariantCulture) + "°C/"
+                + UiState.DutyPercentText(_duty[row]);
+            FormattedText formatted = MakeText(text, Theme.Ink, 10);
+            double padX = 3;
+            double padY = 1;
+            double boxW = formatted.Width + padX * 2;
+            double boxH = formatted.Height + padY * 2;
+            double upX = XForTemp(_up[row], width);
+            double y = YForDuty(_duty[row], height);
+
+            Point[] candidates = new Point[]
+            {
+                new Point(upX + 8, y + 6),
+                new Point(upX - boxW - 8, y - boxH - 4),
+                new Point(upX - boxW / 2, y - boxH - 9),
+                new Point(upX + 8, y - boxH - 4),
+                new Point(upX - boxW - 8, y + 6),
+                new Point(upX - boxW / 2, y + 9)
+            };
+
+            double minX = LeftMargin + 2;
+            double maxX = Math.Max(minX, width - RightMargin - boxW - 2);
+            double minY = TopMargin + 2;
+            double maxY = Math.Max(minY, height - BottomMargin - boxH - 2);
+
+            Rect bestRect = new Rect(Clamp(candidates[0].X, minX, maxX), Clamp(candidates[0].Y, minY, maxY), boxW, boxH);
+            double bestScore = double.MaxValue;
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                double x = Clamp(candidates[i].X, minX, maxX);
+                double top = Clamp(candidates[i].Y, minY, maxY);
+                Rect rect = new Rect(x, top, boxW, boxH);
+                // Prefer unobstructed spots; add a tiny order bias so stable candidates win ties.
+                double score = LabelCollisionScore(rect, width, height) + i * 0.01;
+                if (x != candidates[i].X || top != candidates[i].Y) score += 2.0;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestRect = rect;
+                }
+            }
+
+            dc.DrawRectangle(Theme.White, null, bestRect);
+            dc.DrawText(formatted, new Point(bestRect.Left + padX, bestRect.Top + padY));
+        }
+
+        private double LabelCollisionScore(Rect rect, double width, double height)
+        {
+            double score = 0;
+            const double dotPad = 7;
+            for (int row = _firstRow; row < _validRows; row++)
+            {
+                double py = YForDuty(_duty[row], height);
+                if (PointHitsRect(XForTemp(_up[row], width), py, rect, dotPad)) score += 100;
+                if (PointHitsRect(XForTemp(_down[row], width), py, rect, dotPad)) score += 60;
+            }
+            int count = _firstRow;
+            while (count < RowCount && _up[count] <= MaxTemp) count++;
+            for (int i = _firstRow + 1; i < count; i++)
+            {
+                Point a = new Point(XForTemp(_up[i - 1], width), YForDuty(_duty[i - 1], height));
+                Point b = new Point(XForTemp(_up[i], width), YForDuty(_duty[i], height));
+                if (SegmentHitsRect(a, b, rect)) score += 20;
+            }
+            return score;
+        }
+
+        private static bool PointHitsRect(double px, double py, Rect rect, double pad)
+        {
+            return px >= rect.Left - pad && px <= rect.Right + pad
+                && py >= rect.Top - pad && py <= rect.Bottom + pad;
+        }
+
+        private static bool SegmentHitsRect(Point a, Point b, Rect rect)
+        {
+            for (int s = 0; s <= 6; s++)
+            {
+                double t = s / 6.0;
+                double x = a.X + (b.X - a.X) * t;
+                double y = a.Y + (b.Y - a.Y) * t;
+                if (PointHitsRect(x, y, rect, 2)) return true;
+            }
+            return false;
+        }
+
+        private static double Clamp(double value, double min, double max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
         }
 
         private void DrawSeries(DrawingContext dc, Pen pen, int[] temps, int[] duty)
@@ -191,14 +283,18 @@ namespace NUCFix.Ui
             }
         }
 
-        private void DrawText(DrawingContext dc, string text, Point origin, Brush brush, double size)
+        private FormattedText MakeText(string text, Brush brush, double size)
         {
             // The overload without a pixels-per-dip is obsolete; the scale comes from this
             // visual's place in the tree.
-            FormattedText formatted = new FormattedText(text, CultureInfo.InvariantCulture,
+            return new FormattedText(text, CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight, new Typeface(Theme.UiFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
                 size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            dc.DrawText(formatted, origin);
+        }
+
+        private void DrawText(DrawingContext dc, string text, Point origin, Brush brush, double size)
+        {
+            dc.DrawText(MakeText(text, brush, size), origin);
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

@@ -444,8 +444,7 @@ namespace NUCFix.Ui
             {
                 bool isSelected = pair.Key == selected;
                 pair.Value.IsEnabled = enabled;
-                pair.Value.Background = isSelected ? Theme.Ink : Theme.Paper;
-                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
+                Theme.SetOptionSelected(pair.Value, isSelected);
             }
         }
 
@@ -458,6 +457,10 @@ namespace NUCFix.Ui
             {
                 string captured = value;
                 Button button = Theme.OutlinedButton(UiState.DisplayModeText(value), delegate { onSelect(captured); });
+                button.MinWidth = 62;
+                button.MinHeight = 32;
+                button.Padding = new Thickness(8, 4, 8, 4);
+                button.Margin = new Thickness(0, 0, 6, 6);
                 AutomationProperties.SetAutomationId(button, idPrefix + value);
                 buttons[value] = button;
                 panel.Children.Add(button);
@@ -608,6 +611,7 @@ namespace NUCFix.Ui
             Grid.SetColumn(_status, 1);
             footer.Children.Add(_status);
             _applyButton = Theme.PrimaryButton("应用更改", delegate { RequestApply(); });
+            _applyButton.MinWidth = 100;
             AutomationProperties.SetAutomationId(_applyButton, "SettingsApply");
             Grid.SetColumn(_applyButton, 2);
             footer.Children.Add(_applyButton);
@@ -628,6 +632,10 @@ namespace NUCFix.Ui
             {
                 string captured = value;
                 Button button = Theme.OutlinedButton(labeler(value), delegate { onSelect(captured); });
+                button.MinWidth = 80;
+                button.MinHeight = 32;
+                button.Padding = new Thickness(12, 5, 12, 5);
+                button.Margin = new Thickness(0, 0, 8, 6);
                 AutomationProperties.SetAutomationId(button, idPrefix + value);
                 buttons[value] = button;
                 options.Children.Add(button);

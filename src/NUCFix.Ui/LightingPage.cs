@@ -566,7 +566,7 @@ namespace NUCFix.Ui
             header.Text = text;
             header.FontSize = 13;
             header.FontWeight = FontWeights.Bold;
-            header.Foreground = Theme.Muted;
+            header.Foreground = Theme.Ink;
             header.Margin = new Thickness(0, 10, 0, 8);
             AutomationProperties.SetAutomationId(header, "Lighting.Section." + id);
             _rowsPanel.Children.Add(header);
@@ -1459,20 +1459,14 @@ namespace NUCFix.Ui
         private void SetEnabledButtonState(string value, string selected)
         {
             Button button = _enabledButtons[value];
-            bool isSelected = value == selected;
-            button.Background = isSelected ? Theme.Ink : Theme.White;
-            button.Foreground = isSelected ? Theme.White : Theme.Ink;
-            button.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
+            Theme.SetOptionSelected(button, value == selected);
         }
 
         private void SyncIdleButtons(Dictionary<string, Button> buttons, string selected, bool editable)
         {
             foreach (KeyValuePair<string, Button> pair in buttons)
             {
-                bool isSelected = pair.Key == selected;
-                pair.Value.Background = isSelected ? Theme.Ink : Theme.White;
-                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
-                pair.Value.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
+                Theme.SetOptionSelected(pair.Value, pair.Key == selected);
                 pair.Value.IsEnabled = editable;
             }
         }
@@ -1508,10 +1502,7 @@ namespace NUCFix.Ui
             string selected = staged.Length > 0 ? staged : live;
             foreach (KeyValuePair<string, Button> pair in buttons)
             {
-                bool isSelected = pair.Key == selected;
-                pair.Value.Background = isSelected ? Theme.Ink : Theme.White;
-                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
-                pair.Value.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
+                Theme.SetOptionSelected(pair.Value, pair.Key == selected);
                 pair.Value.IsEnabled = editable;
             }
         }
@@ -1521,10 +1512,7 @@ namespace NUCFix.Ui
             string selected = staged.Length > 0 ? staged : live;
             foreach (KeyValuePair<string, Button> pair in buttons)
             {
-                bool isSelected = pair.Key == selected;
-                pair.Value.Background = isSelected ? Theme.Ink : Theme.White;
-                pair.Value.Foreground = isSelected ? Theme.White : Theme.Ink;
-                pair.Value.BorderBrush = isSelected ? Theme.Ink : Theme.Line;
+                Theme.SetOptionSelected(pair.Value, pair.Key == selected);
                 pair.Value.IsEnabled = editable;
             }
         }

@@ -870,6 +870,21 @@ namespace NUCFix.Ui
                 Check(report, ref failures, !ReferenceEquals(Theme.White, Brushes.White),
                     "theme: White is a mutable instance, not the frozen Brushes.White");
 
+                Theme.SetOptionSelected(probe, true);
+                Check(report, ref failures, ReferenceEquals(probe.Background, Theme.Ink)
+                    && ReferenceEquals(probe.Foreground, Theme.White)
+                    && ReferenceEquals(probe.BorderBrush, Theme.Ink)
+                    && ReferenceEquals(probe.GetValue(Theme.HoverBrushProperty), Theme.PrimaryHover)
+                    && ReferenceEquals(probe.GetValue(Theme.PressedBrushProperty), Theme.PrimaryPressed),
+                    "theme: selecting an option switches border and hover/pressed brushes");
+                Theme.SetOptionSelected(probe, false);
+                Check(report, ref failures, ReferenceEquals(probe.Background, Theme.White)
+                    && ReferenceEquals(probe.Foreground, Theme.Ink)
+                    && ReferenceEquals(probe.BorderBrush, Theme.Line)
+                    && ReferenceEquals(probe.GetValue(Theme.HoverBrushProperty), Theme.BarHover)
+                    && ReferenceEquals(probe.GetValue(Theme.PressedBrushProperty), Theme.BarPressed),
+                    "theme: unselecting an option restores outlined brushes");
+
                 // Chrome templates must survive ApplyTemplate (triggered by Measure), not just
                 // XamlReader.Parse, which accepts members the loader later rejects.
                 bool chromeLoads = true;
@@ -1988,8 +2003,11 @@ namespace NUCFix.Ui
                     .GetProperty("_settingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
                 Check(report, ref failures, shortcutsPage != null && shortcutsPage.ExitButton != null
                     && "退出控制台".Equals(shortcutsPage.ExitButton.Content as string)
-                    && shortcutsPage.ExitButton.Width == 120,
-                    "shortcuts: the page offers an explicit exit button");
+                    && shortcutsPage.ExitButton.Width == 120
+                    && ReferenceEquals(shortcutsPage.ExitButton.Background, Theme.White)
+                    && ReferenceEquals(shortcutsPage.ExitButton.BorderBrush, Theme.Line)
+                    && shortcutsPage.ExitButton.MinHeight == 32,
+                    "shortcuts: the page offers an outlined exit button");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&
