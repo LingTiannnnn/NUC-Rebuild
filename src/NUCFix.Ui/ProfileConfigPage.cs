@@ -24,6 +24,7 @@ namespace NUCFix.Ui
             public int DcFan;
             public bool Changed;
             public string RenderKey = "";
+            public TextBlock ActiveBadge;
             public TextBlock Note;
             public WrapPanel AcCpuOptions;
             public WrapPanel AcFanOptions;
@@ -231,8 +232,10 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -243,7 +246,7 @@ namespace NUCFix.Ui
             header.LastChildFill = false;
             _title = new TextBlock();
             _title.Text = "性能档位高级设置";
-            _title.FontSize = 20;
+            _title.FontSize = 18;
             _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
             _title.VerticalAlignment = VerticalAlignment.Center;
@@ -258,7 +261,7 @@ namespace NUCFix.Ui
             subtitle.FontSize = 11;
             subtitle.Foreground = Theme.Muted;
             subtitle.TextWrapping = TextWrapping.Wrap;
-            subtitle.Margin = new Thickness(0, 10, 0, 0);
+            subtitle.Margin = new Thickness(0, 6, 0, 0);
             Grid.SetRow(subtitle, 1);
             cardGrid.Children.Add(subtitle);
 
@@ -330,40 +333,44 @@ namespace NUCFix.Ui
                 return;
             }
 
-            AddHeaderRow();
+            StackPanel tableBody = new StackPanel();
+            AddHeaderRow(tableBody);
             for (int i = 0; i < parsed.Count; i++)
             {
                 ProfileRow row = parsed[i];
-                BuildRowView(row);
+                BuildRowView(tableBody, row, i == parsed.Count - 1);
                 _rows.Add(row);
             }
+            Border tableCard = Theme.SubtleCard(tableBody);
+            tableCard.Padding = new Thickness(16, 12, 16, 12);
+            _rowsPanel.Children.Add(tableCard);
             UpdatePowerBadges();
             RenderRows();
         }
 
-        private void AddHeaderRow()
+        private void AddHeaderRow(Panel target)
         {
             Grid header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             AddHeaderCell(header, 0, "档位", 0);
             _acActiveBadge = AddPowerHeaderCell(header, 1, "外接电源", 0);
-            _dcActiveBadge = AddPowerHeaderCell(header, 2, "电池", 24);
+            _dcActiveBadge = AddPowerHeaderCell(header, 2, "电池", 18);
 
             Border border = new Border();
-            border.BorderBrush = Theme.Line;
+            border.BorderBrush = Theme.LineSubtle;
             border.BorderThickness = new Thickness(0, 0, 0, 1);
             border.Padding = new Thickness(0, 0, 0, 8);
             border.Child = header;
-            _rowsPanel.Children.Add(border);
+            target.Children.Add(border);
         }
 
         private static void AddHeaderCell(Grid grid, int column, string text, double left)
         {
             TextBlock block = new TextBlock();
             block.Text = text;
-            block.FontSize = 11;
+            block.FontSize = 12;
             block.FontWeight = FontWeights.Bold;
             block.Foreground = Theme.Ink;
             block.Margin = new Thickness(left, 0, 10, 0);
@@ -379,17 +386,17 @@ namespace NUCFix.Ui
 
             TextBlock block = new TextBlock();
             block.Text = text;
-            block.FontSize = 11;
+            block.FontSize = 12;
             block.FontWeight = FontWeights.Bold;
             block.Foreground = Theme.Ink;
-            block.VerticalAlignment = VerticalAlignment.Bottom;
+            block.VerticalAlignment = VerticalAlignment.Center;
             panel.Children.Add(block);
 
             TextBlock badge = new TextBlock();
             badge.Text = " · 生效中";
-            badge.FontSize = 10;
+            badge.FontSize = 11;
             badge.Foreground = Theme.Green;
-            badge.VerticalAlignment = VerticalAlignment.Bottom;
+            badge.VerticalAlignment = VerticalAlignment.Center;
             badge.Visibility = Visibility.Collapsed;
             panel.Children.Add(badge);
 
@@ -407,55 +414,70 @@ namespace NUCFix.Ui
             _dcActiveBadge.Visibility = powerKnown && !pluggedIn ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        private void BuildRowView(ProfileRow row)
+        private void BuildRowView(Panel target, ProfileRow row, bool isLast)
         {
             Border block = new Border();
-            block.BorderBrush = Theme.Line;
-            block.BorderThickness = new Thickness(0, 0, 0, 1);
-            block.Padding = new Thickness(0, 12, 0, 12);
+            block.BorderBrush = Theme.LineSubtle;
+            block.BorderThickness = isLast ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+            block.Padding = isLast ? new Thickness(0, 12, 0, 4) : new Thickness(0, 12, 0, 12);
 
             Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             StackPanel label = new StackPanel();
             label.VerticalAlignment = VerticalAlignment.Center;
+            label.Margin = new Thickness(0, 0, 8, 0);
+
+            StackPanel titleLine = new StackPanel();
+            titleLine.Orientation = Orientation.Horizontal;
             TextBlock title = new TextBlock();
             title.Text = row.Title;
-            title.FontSize = 14;
+            title.FontSize = 13;
             title.FontWeight = FontWeights.Bold;
             title.Foreground = Theme.Ink;
-            label.Children.Add(title);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            titleLine.Children.Add(title);
+
+            row.ActiveBadge = new TextBlock();
+            row.ActiveBadge.Text = " · 当前";
+            row.ActiveBadge.FontSize = 11;
+            row.ActiveBadge.Foreground = Theme.Green;
+            row.ActiveBadge.VerticalAlignment = VerticalAlignment.Center;
+            row.ActiveBadge.Visibility = Visibility.Collapsed;
+            titleLine.Children.Add(row.ActiveBadge);
+            label.Children.Add(titleLine);
 
             row.Note = new TextBlock();
-            row.Note.FontSize = 10;
-            row.Note.Foreground = Theme.Muted;
-            row.Note.Margin = new Thickness(0, 4, 0, 0);
+            row.Note.FontSize = 11;
+            row.Note.Foreground = Theme.Amber;
+            row.Note.Margin = new Thickness(0, 3, 0, 0);
+            row.Note.Visibility = Visibility.Collapsed;
             label.Children.Add(row.Note);
             Grid.SetColumn(label, 0);
             grid.Children.Add(label);
 
             StackPanel ac = new StackPanel();
-            ac.Margin = new Thickness(0, 0, 24, 0);
+            ac.Margin = new Thickness(0, 0, 18, 0);
             row.AcCpuOptions = AddModeLine(ac, "电源模式", 0);
-            row.AcFanOptions = AddModeLine(ac, "风扇模式", 6);
+            row.AcFanOptions = AddModeLine(ac, "风扇模式", 8);
             Grid.SetColumn(ac, 1);
             grid.Children.Add(ac);
 
             Border divider = new Border();
-            divider.BorderBrush = Theme.Line;
+            divider.BorderBrush = Theme.LineSubtle;
             divider.BorderThickness = new Thickness(1, 0, 0, 0);
-            divider.Padding = new Thickness(24, 0, 0, 0);
+            divider.Padding = new Thickness(18, 0, 0, 0);
             StackPanel dc = new StackPanel();
             row.DcCpuOptions = AddModeLine(dc, "电源模式", 0);
-            row.DcFanOptions = AddModeLine(dc, "风扇模式", 6);
+            row.DcFanOptions = AddModeLine(dc, "风扇模式", 8);
             divider.Child = dc;
             Grid.SetColumn(divider, 2);
             grid.Children.Add(divider);
 
             block.Child = grid;
-            _rowsPanel.Children.Add(block);
+            target.Children.Add(block);
         }
 
         private static WrapPanel AddModeLine(StackPanel column, string label, double topMargin)
@@ -467,7 +489,7 @@ namespace NUCFix.Ui
 
             TextBlock text = new TextBlock();
             text.Text = label;
-            text.FontSize = 10;
+            text.FontSize = 11;
             text.Foreground = Theme.Muted;
             text.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(text, 0);
@@ -484,10 +506,17 @@ namespace NUCFix.Ui
 
         private void RenderRows()
         {
+            string activeProfile = _snapshot != null ? UiState.GetString(_snapshot, "profile") : "";
             for (int i = 0; i < _rows.Count; i++)
             {
                 ProfileRow row = _rows[i];
+                if (row.ActiveBadge != null)
+                {
+                    bool isActive = !_benchmarkOn && activeProfile == row.Index;
+                    row.ActiveBadge.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+                }
                 row.Note.Text = row.Changed ? "待应用" : "";
+                row.Note.Visibility = row.Changed ? Visibility.Visible : Visibility.Collapsed;
                 string renderKey = (IsLocked ? "1" : "0") + (_applying ? "1" : "0") + "|" +
                     row.AcCpu.ToString(CultureInfo.InvariantCulture) + "/" + row.AcFan.ToString(CultureInfo.InvariantCulture)
                     + "/" + row.DcCpu.ToString(CultureInfo.InvariantCulture) + "/" + row.DcFan.ToString(CultureInfo.InvariantCulture);
@@ -509,13 +538,12 @@ namespace NUCFix.Ui
                 bool isAc = ac;
                 bool isFan = fan;
                 string profileIndex = index;
-                Button option = value == selected
-                    ? Theme.PrimaryButton(labels[i], delegate { SelectMode(profileIndex, isAc, isFan, value); })
-                    : Theme.OutlinedButton(labels[i], delegate { SelectMode(profileIndex, isAc, isFan, value); });
+                Button option = Theme.OptionButton(labels[i], delegate { SelectMode(profileIndex, isAc, isFan, value); });
+                Theme.SetOptionSelected(option, value == selected);
                 option.MinWidth = 62;
                 option.MinHeight = 30;
-                option.Padding = new Thickness(10, 3, 10, 3);
-                option.Margin = new Thickness(0, 0, 6, 4);
+                option.Padding = new Thickness(10, 4, 10, 4);
+                option.Margin = i == labels.Length - 1 ? new Thickness(0) : new Thickness(0, 0, 6, 0);
                 option.IsEnabled = !IsLocked && !_applying && !(fan && value == 3 && cpuMode == 1);
                 AutomationProperties.SetAutomationId(option,
                     "ProfileConfig." + (ac ? "Ac" : "Dc") + (fan ? "Fan" : "Cpu") + "." + index + "." +
@@ -582,6 +610,7 @@ namespace NUCFix.Ui
                 row.DcFan = row.LiveDcFan;
                 row.Changed = false;
                 row.Note.Text = "";
+                row.Note.Visibility = Visibility.Collapsed;
                 row.RenderKey = "";
             }
         }

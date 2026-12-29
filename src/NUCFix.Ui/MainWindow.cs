@@ -871,6 +871,8 @@ namespace NUCFix.Ui
 
                     _phase = phase;
                     _phaseDetail = detail;
+                    if (phase == "disconnected" || phase == "timeout")
+                        _controlPage.UpdateSnapshot(null, false);
                     LogPhase(phase, detail);
                     UpdateStatus();
                     Dump();
@@ -1022,6 +1024,7 @@ namespace NUCFix.Ui
             _features = CatalogModel.FeatureSet(snapshot);
             _featuresKnown = CatalogModel.FeaturesKnown(snapshot);
             _controlPage.SetCatalog(_catalog, _features, connected, _featuresKnown);
+            _controlPage.UpdateSnapshot(snapshot, connected);
             if (_settingsPageStore != null && _settingsPageStore.CurrentGroup.Length > 0)
             {
                 _settingsPageStore.Update(snapshot, _catalog.Items(_settingsPageStore.CurrentGroup), _features, connected);
@@ -1632,27 +1635,29 @@ namespace NUCFix.Ui
             // The reply snapshot already carries the confirmed desired state; use it for the
             // page and dump instead of waiting for the next watch frame.
             _snapshot = snapshot;
+            bool connected = UiState.GetBool(snapshot, "connected");
+            _controlPage.UpdateSnapshot(snapshot, connected);
             if (_settingsPageStore != null && _settingsPageStore.CurrentGroup.Length > 0)
             {
                 List<CatalogItem> items = _catalog != null
                     ? _catalog.Items(_settingsPageStore.CurrentGroup)
                     : new List<CatalogItem>();
-                _settingsPageStore.Update(snapshot, items, _features, UiState.GetBool(snapshot, "connected"));
+                _settingsPageStore.Update(snapshot, items, _features, connected);
             }
             if (_lightingPageStore != null)
-                _lightingPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), LightingSupported(), LightbarSupported());
+                _lightingPageStore.Update(snapshot, connected, LightingSupported(), LightbarSupported());
             bool benchmarkOn = UiState.GetBool(snapshot, "benchmarkModeKnown")
                 && UiState.GetBool(snapshot, "benchmarkMode");
             if (_profileConfigPageStore != null)
-                _profileConfigPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn);
+                _profileConfigPageStore.Update(snapshot, connected, benchmarkOn);
             object whisperValue;
             string whisperText = snapshot != null && snapshot.TryGetValue("whisperMode", out whisperValue)
                 ? Convert.ToString(whisperValue) : "";
             bool whisperOn = whisperText.Length > 0 && whisperText != "Off" && whisperText != "Unknown";
             if (_powerWallPageStore != null)
-                _powerWallPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
+                _powerWallPageStore.Update(snapshot, connected, benchmarkOn, whisperOn);
             if (_fanPageStore != null)
-                _fanPageStore.Update(snapshot, UiState.GetBool(snapshot, "connected"), benchmarkOn, whisperOn);
+                _fanPageStore.Update(snapshot, connected, benchmarkOn, whisperOn);
         }
 
         private string DefaultsSummary(List<RestoreEntry> entries)

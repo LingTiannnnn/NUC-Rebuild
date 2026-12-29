@@ -44,14 +44,16 @@ namespace NUCFix.Ui
             public readonly Button Button;
             public readonly Border Badge;
             public readonly TextBlock BadgeText;
-            public readonly TextBlock Enter;
+            public readonly TextBlock Chevron;
+            public readonly TextBlock LiveText;
 
-            public TileView(Button button, Border badge, TextBlock badgeText, TextBlock enter)
+            public TileView(Button button, Border badge, TextBlock badgeText, TextBlock chevron, TextBlock liveText)
             {
                 Button = button;
                 Badge = badge;
                 BadgeText = badgeText;
-                Enter = enter;
+                Chevron = chevron;
+                LiveText = liveText;
             }
         }
 
@@ -155,6 +157,186 @@ namespace NUCFix.Ui
             return _tileViews.TryGetValue(Groups[index].Key, out view) ? view.BadgeText.Text : "";
         }
 
+        public string TileLiveSummary(string key)
+        {
+            TileView view;
+            return _tileViews.TryGetValue(key, out view) ? view.LiveText.Text : "—";
+        }
+
+        public void SetLiveSummaries(Dictionary<string, string> summaries)
+        {
+            for (int i = 0; i < Groups.Length; i++)
+            {
+                string key = Groups[i].Key;
+                TileView view;
+                if (!_tileViews.TryGetValue(key, out view)) continue;
+                string text = null;
+                if (summaries != null) summaries.TryGetValue(key, out text);
+                if (string.IsNullOrEmpty(text)) text = "—";
+                view.LiveText.Text = text;
+                view.LiveText.Foreground = text == "—" ? Theme.Muted : Theme.Ink;
+            }
+        }
+
+        public void UpdateSnapshot(Dictionary<string, object> snapshot, bool connected)
+        {
+            if (!connected || snapshot == null)
+            {
+                SetLiveSummaries(null);
+                return;
+            }
+
+            Dictionary<string, string> summaries = new Dictionary<string, string>(StringComparer.Ordinal);
+            summaries["performance"] = FormatPerformanceSummary(snapshot);
+            summaries["fan"] = FormatFanSummary(snapshot);
+            summaries["lighting"] = FormatLightingSummary(snapshot);
+            summaries["shortcuts"] = FormatShortcutsSummary(snapshot);
+            summaries["display"] = FormatDisplaySummary(snapshot);
+            summaries["battery"] = FormatBatterySummary(snapshot);
+            SetLiveSummaries(summaries);
+        }
+
+        private static string FormatPerformanceSummary(Dictionary<string, object> snapshot)
+        {
+            if (UiState.GetBool(snapshot, "benchmarkModeKnown") && UiState.GetBool(snapshot, "benchmarkMode"))
+                return "狂暴模式";
+
+            List<string> parts = new List<string>();
+            string profile = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
+            if (profile != "—") parts.Add(profile);
+            if (UiState.GetBool(snapshot, "passiveCoolingKnown"))
+                parts.Add(UiState.GetBool(snapshot, "passiveCooling") ? "被动开" : "被动关");
+            string whisperRaw = UiState.GetString(snapshot, "whisperMode");
+            if (whisperRaw.Length > 0 && whisperRaw != "Off" && whisperRaw != "Unknown")
+            {
+                string whisper = UiState.WhisperModeText(whisperRaw);
+                if (whisper != "—") parts.Add("Whisper " + whisper);
+            }
+            return parts.Count > 0 ? string.Join(" · ", parts.ToArray()) : "—";
+        }
+
+        private static string FormatFanSummary(Dictionary<string, object> snapshot)
+        {
+            Dictionary<string, string> fields = UiState.MetricFields(snapshot, "Fan");
+            string cpu = CleanMetricRaw(fields, "CpuFanSpeed");
+            string gpu = CleanMetricRaw(fields, "GpuFanSpeed");
+            if (cpu.Length > 0 && gpu.Length > 0) return "CPU " + cpu + " / GPU " + gpu + " RPM";
+            if (cpu.Length > 0) return "CPU " + cpu + " RPM";
+            if (gpu.Length > 0) return "GPU " + gpu + " RPM";
+            return "—";
+        }
+
+        private static string FormatLightingSummary(Dictionary<string, object> snapshot)
+        {
+            List<string> parts = new List<string>();
+            bool powerKnown = UiState.GetBool(snapshot, "powerKnown");
+            bool plugged = UiState.GetBool(snapshot, "powerPluggedIn");
+
+            if (UiState.GetBool(snapshot, "keyboardLedsEnabledKnown"))
+            {
+                if (!UiState.GetBool(snapshot, "keyboardLedsEnabled"))
+                {
+                    parts.Add("键盘关");
+                }
+                else
+                {
+                    int brightness = -1;
+                    if (UiState.GetBool(snapshot, "keyboardBrightnessKnown") && powerKnown)
+                        brightness = UiState.GetInt(snapshot, plugged ? "keyboardBrightnessAc" : "keyboardBrightnessDc");
+                    parts.Add(brightness >= 0
+                        ? "键盘 " + brightness.ToString(CultureInfo.InvariantCulture) + "%"
+                        : "键盘开");
+                }
+            }
+
+            if (UiState.GetBool(snapshot, "lightbarProfileKnown"))
+            {
+                bool acOn = IsLightbarSideOn(
+                    UiState.GetString(snapshot, "lightbarColorAc"),
+                    UiState.GetString(snapshot, "lightbarEffectAc"));
+                bool dcOn = IsLightbarSideOn(
+                    UiState.GetString(snapshot, "lightbarColorDc"),
+                    UiState.GetString(snapshot, "lightbarEffectDc"));
+                bool on = powerKnown ? (plugged ? acOn : dcOn) : (acOn || dcOn);
+                parts.Add(on ? "灯条开" : "灯条关");
+            }
+
+            return parts.Count > 0 ? string.Join(" · ", parts.ToArray()) : "—";
+        }
+
+        private static bool IsLightbarSideOn(string color, string effect)
+        {
+            if (string.Equals(effect, "Rainbow", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.IsNullOrEmpty(color)) return false;
+            return color != "0|0|0";
+        }
+
+        private static string FormatShortcutsSummary(Dictionary<string, object> snapshot)
+        {
+            List<string> parts = new List<string>();
+            if (UiState.GetBool(snapshot, "keyWinLockKnown"))
+                parts.Add(UiState.GetBool(snapshot, "keyWinLock") ? "Win 锁" : "Win 开");
+            if (UiState.GetBool(snapshot, "keyFnLockKnown"))
+                parts.Add(UiState.GetBool(snapshot, "keyFnLock") ? "Fn 锁" : "Fn 关");
+            if (UiState.GetBool(snapshot, "keyOsdKnown"))
+                parts.Add(UiState.GetBool(snapshot, "keyOsd") ? "OSD 开" : "OSD 关");
+            return parts.Count > 0 ? string.Join(" · ", parts.ToArray()) : "—";
+        }
+
+        private static string FormatDisplaySummary(Dictionary<string, object> snapshot)
+        {
+            List<string> parts = new List<string>();
+            if (UiState.GetBool(snapshot, "displayModeKnown"))
+            {
+                string mode = UiState.DisplayModeText(UiState.GetString(snapshot, "displayMode"));
+                if (mode != "—") parts.Add("模式 " + mode);
+            }
+            if (UiState.GetBool(snapshot, "vendorConsoleKnown"))
+            {
+                if (!UiState.GetBool(snapshot, "vendorConsoleEnabled"))
+                    parts.Add("组件已屏蔽");
+                else if (UiState.GetBool(snapshot, "vendorConsoleRunning"))
+                    parts.Add("组件运行中");
+                else
+                    parts.Add("组件已启用");
+            }
+            return parts.Count > 0 ? string.Join(" · ", parts.ToArray()) : "—";
+        }
+
+        private static string FormatBatterySummary(Dictionary<string, object> snapshot)
+        {
+            List<string> parts = new List<string>();
+            string mode = UiState.GetString(snapshot, "batteryMode");
+            if (mode == "Custom")
+            {
+                int charge = UiState.GetInt(snapshot, "batteryCharge");
+                parts.Add(charge > 0
+                    ? "充电上限 " + charge.ToString(CultureInfo.InvariantCulture) + "%"
+                    : "充电上限 自定义");
+            }
+            else
+            {
+                string modeText = UiState.BatteryModeText(mode);
+                if (modeText != "—") parts.Add("充电上限 " + modeText);
+            }
+
+            Dictionary<string, string> batFields = UiState.MetricFields(snapshot, "Battery");
+            string percent = UiState.FieldText(batFields, "Percent", "%");
+            if (percent != "—") parts.Add("电量 " + percent);
+            return parts.Count > 0 ? string.Join(" · ", parts.ToArray()) : "—";
+        }
+
+        private static string CleanMetricRaw(Dictionary<string, string> fields, string key)
+        {
+            if (fields == null) return "";
+            string value;
+            if (!fields.TryGetValue(key, out value) || string.IsNullOrEmpty(value)) return "";
+            string trimmed = value.Trim();
+            if (trimmed.Length == 0 || string.Equals(trimmed, "Unknown", StringComparison.OrdinalIgnoreCase))
+                return "";
+            return trimmed;
+        }
+
         public void SetCatalog(CatalogModel catalog, HashSet<string> features, bool connected, bool featuresKnown)
         {
             _catalog = catalog;
@@ -192,7 +374,7 @@ namespace NUCFix.Ui
                 // Taken-over is the normal case now, so the badge would carry no information.
                 view.Badge.Visibility = Visibility.Collapsed;
                 view.BadgeText.Text = "";
-                view.Enter.Text = "进入 ›";
+                view.Chevron.Visibility = Visibility.Visible;
             }
             else if (state == "unsupported")
             {
@@ -200,7 +382,7 @@ namespace NUCFix.Ui
                 view.Badge.BorderBrush = Theme.Red;
                 view.BadgeText.Text = "设备不支持";
                 view.BadgeText.Foreground = Theme.Red;
-                view.Enter.Text = "查看 ›";
+                view.Chevron.Visibility = Visibility.Collapsed;
             }
             else if (state == "unknown")
             {
@@ -208,7 +390,7 @@ namespace NUCFix.Ui
                 view.Badge.BorderBrush = Theme.Muted;
                 view.BadgeText.Text = catalogPresent ? "特性未知" : "目录未知";
                 view.BadgeText.Foreground = Theme.Muted;
-                view.Enter.Text = "查看 ›";
+                view.Chevron.Visibility = Visibility.Collapsed;
             }
             else
             {
@@ -216,7 +398,7 @@ namespace NUCFix.Ui
                 view.Badge.BorderBrush = Theme.Amber;
                 view.BadgeText.Text = "未接管";
                 view.BadgeText.Foreground = Theme.Amber;
-                view.Enter.Text = "查看 ›";
+                view.Chevron.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -270,14 +452,15 @@ namespace NUCFix.Ui
                 ControlGroup group = Groups[i];
                 Border badge;
                 TextBlock badgeText;
-                TextBlock enter;
-                UIElement content = BuildTileContent(group, out badge, out badgeText, out enter);
+                TextBlock chevron;
+                TextBlock liveText;
+                UIElement content = BuildTileContent(group, out badge, out badgeText, out chevron, out liveText);
                 Button tile = Theme.CardButton(content, delegate { ActivateTile(group.Key); });
                 tile.Margin = new Thickness(7);
                 tile.HorizontalAlignment = HorizontalAlignment.Stretch;
                 tile.VerticalAlignment = VerticalAlignment.Stretch;
                 AutomationProperties.SetAutomationId(tile, "Tile." + group.Key);
-                _tileViews[group.Key] = new TileView(tile, badge, badgeText, enter);
+                _tileViews[group.Key] = new TileView(tile, badge, badgeText, chevron, liveText);
                 _states[group.Key] = "pending";
                 _tiles.Add(tile);
                 grid.Children.Add(tile);
@@ -294,7 +477,8 @@ namespace NUCFix.Ui
             Root = root;
         }
 
-        private UIElement BuildTileContent(ControlGroup group, out Border badge, out TextBlock badgeText, out TextBlock enter)
+        private UIElement BuildTileContent(ControlGroup group, out Border badge, out TextBlock badgeText,
+            out TextBlock chevron, out TextBlock liveText)
         {
             Grid content = new Grid();
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -303,31 +487,46 @@ namespace NUCFix.Ui
             content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+            DockPanel topRow = new DockPanel();
+            topRow.LastChildFill = false;
+
             Path icon = TileIcons.Create(group.Key);
             _icons.Add(icon);
-            Grid.SetRow(icon, 0);
-            content.Children.Add(icon);
+            DockPanel.SetDock(icon, Dock.Left);
+            topRow.Children.Add(icon);
 
-            DockPanel header = new DockPanel();
-            header.LastChildFill = false;
-
-            TextBlock title = new TextBlock();
-            title.Text = group.Title;
-            title.FontSize = 16;
-            title.FontWeight = FontWeights.Bold;
-            title.Foreground = Theme.Ink;
-            title.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(title, Dock.Left);
-            header.Children.Add(title);
+            Grid topRight = new Grid();
+            topRight.VerticalAlignment = VerticalAlignment.Top;
+            topRight.HorizontalAlignment = HorizontalAlignment.Right;
 
             badge = Theme.Badge("未接管", Theme.Amber, Theme.Amber);
             badgeText = badge.Child as TextBlock;
-            DockPanel.SetDock(badge, Dock.Right);
-            header.Children.Add(badge);
+            badge.VerticalAlignment = VerticalAlignment.Top;
+            topRight.Children.Add(badge);
 
-            header.Margin = new Thickness(0, 3.5, 0, 0);
-            Grid.SetRow(header, 1);
-            content.Children.Add(header);
+            chevron = new TextBlock();
+            chevron.Text = "›";
+            chevron.FontSize = 18;
+            chevron.Foreground = Theme.Muted;
+            chevron.VerticalAlignment = VerticalAlignment.Top;
+            chevron.Margin = new Thickness(0, -3, 0, 0);
+            chevron.Visibility = Visibility.Collapsed;
+            topRight.Children.Add(chevron);
+
+            DockPanel.SetDock(topRight, Dock.Right);
+            topRow.Children.Add(topRight);
+
+            Grid.SetRow(topRow, 0);
+            content.Children.Add(topRow);
+
+            TextBlock title = new TextBlock();
+            title.Text = group.Title;
+            title.FontSize = 15;
+            title.FontWeight = FontWeights.Bold;
+            title.Foreground = Theme.Ink;
+            title.Margin = new Thickness(0, 6, 0, 0);
+            Grid.SetRow(title, 1);
+            content.Children.Add(title);
 
             TextBlock summary = new TextBlock();
             summary.Text = group.Summary;
@@ -335,17 +534,28 @@ namespace NUCFix.Ui
             summary.Foreground = Theme.Muted;
             summary.TextWrapping = TextWrapping.Wrap;
             summary.VerticalAlignment = VerticalAlignment.Top;
-            summary.Margin = new Thickness(0, 14, 0, 0);
+            summary.Margin = new Thickness(0, 6, 0, 0);
             Grid.SetRow(summary, 2);
             content.Children.Add(summary);
 
-            enter = new TextBlock();
-            enter.Text = "进入 ›";
-            enter.FontSize = 11;
-            enter.Foreground = Theme.Muted;
-            enter.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetRow(enter, 4);
-            content.Children.Add(enter);
+            liveText = new TextBlock();
+            liveText.Text = "—";
+            liveText.FontSize = 11;
+            liveText.Foreground = Theme.Muted;
+            liveText.TextTrimming = TextTrimming.CharacterEllipsis;
+            liveText.TextWrapping = TextWrapping.NoWrap;
+
+            Border liveStrip = new Border();
+            liveStrip.Background = Theme.SurfaceSubtle;
+            liveStrip.BorderBrush = Theme.LineSubtle;
+            liveStrip.BorderThickness = new Thickness(1);
+            liveStrip.CornerRadius = new CornerRadius(4);
+            liveStrip.Padding = new Thickness(8, 5, 8, 5);
+            liveStrip.Margin = new Thickness(0, 10, 0, 0);
+            liveStrip.SnapsToDevicePixels = true;
+            liveStrip.Child = liveText;
+            Grid.SetRow(liveStrip, 4);
+            content.Children.Add(liveStrip);
 
             return content;
         }
@@ -353,27 +563,38 @@ namespace NUCFix.Ui
         private Grid BuildBottomBar()
         {
             Grid bottom = new Grid();
-            bottom.Height = 44;
+            bottom.Height = 38;
             bottom.Margin = new Thickness(18, 10, 18, 14);
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _messageBar = Theme.BarButton(BuildMessageContent(), delegate { ToggleHistory(); });
+            _messageBar.Background = Theme.White;
+            _messageBar.BorderBrush = Theme.Line;
+            _messageBar.BorderThickness = new Thickness(1);
+            _messageBar.MinHeight = 38;
+            _messageBar.Padding = new Thickness(8, 0, 10, 0);
             _messageBar.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            _messageBar.Margin = new Thickness(0, 0, 6, 0);
+            _messageBar.Margin = new Thickness(0);
             AutomationProperties.SetAutomationId(_messageBar, "MessageBar");
             Grid.SetColumn(_messageBar, 0);
             bottom.Children.Add(_messageBar);
 
             SettingsButton = Theme.BarButton("设置 ›", delegate { RequestSettings(); });
-            SettingsButton.Margin = new Thickness(6, 0, 6, 0);
+            SettingsButton.MinWidth = 104;
+            SettingsButton.MinHeight = 38;
+            SettingsButton.Padding = new Thickness(14, 0, 14, 0);
+            SettingsButton.Margin = new Thickness(10, 0, 0, 0);
             AutomationProperties.SetAutomationId(SettingsButton, "ConsoleSettingsButton");
             Grid.SetColumn(SettingsButton, 1);
             bottom.Children.Add(SettingsButton);
 
             MonitorButton = Theme.BarButton("监控面板 ›", delegate { RequestMonitor(); });
-            MonitorButton.Margin = new Thickness(6, 0, 0, 0);
+            MonitorButton.MinWidth = 120;
+            MonitorButton.MinHeight = 38;
+            MonitorButton.Padding = new Thickness(14, 0, 14, 0);
+            MonitorButton.Margin = new Thickness(10, 0, 0, 0);
             AutomationProperties.SetAutomationId(MonitorButton, "OpenMonitorButton");
             Grid.SetColumn(MonitorButton, 2);
             bottom.Children.Add(MonitorButton);
@@ -390,8 +611,9 @@ namespace NUCFix.Ui
 
             _messageAccent = new Border();
             _messageAccent.Width = 3;
+            _messageAccent.CornerRadius = new CornerRadius(1.5);
             _messageAccent.Background = Theme.Line;
-            _messageAccent.Margin = new Thickness(0, 8, 0, 8);
+            _messageAccent.Margin = new Thickness(0, 7, 0, 7);
             Grid.SetColumn(_messageAccent, 0);
             content.Children.Add(_messageAccent);
 
@@ -407,11 +629,11 @@ namespace NUCFix.Ui
             content.Children.Add(_messageText);
 
             TextBlock hint = new TextBlock();
-            hint.Text = "历史";
-            hint.FontSize = 10;
+            hint.Text = "历史 ▴";
+            hint.FontSize = 11;
             hint.Foreground = Theme.Muted;
             hint.VerticalAlignment = VerticalAlignment.Center;
-            hint.Margin = new Thickness(0, 0, 4, 0);
+            hint.Margin = new Thickness(0, 0, 2, 0);
             Grid.SetColumn(hint, 2);
             content.Children.Add(hint);
 

@@ -437,6 +437,7 @@ namespace NUCFix.Ui
             public TextBlock Current;
             public TextBlock Note;
             public WrapPanel Options;
+            public Grid HotkeyHost;
             public string Live = "";
             public string Staged = "";
             public bool Supported;
@@ -452,6 +453,13 @@ namespace NUCFix.Ui
         private StackPanel _rowsPanel;
         private TextBlock _status;
         private Button _applyButton;
+        private Border _powerWallStripHost;
+        private TextBlock[] _powerWallModeLabels;
+        private TextBlock[] _powerWallModeValues;
+        private TextBlock _batPowerValue;
+        private TextBlock _batPercentValue;
+        private TextBlock _batCyclesValue;
+        private TextBlock _batStateValue;
         private readonly List<RowView> _rows = new List<RowView>();
         private readonly Dictionary<string, string> _staged = new Dictionary<string, string>(StringComparer.Ordinal);
         private List<CatalogItem> _catalogItems = new List<CatalogItem>();
@@ -818,7 +826,12 @@ namespace NUCFix.Ui
             }
             if (note.Length > 0)
             {
-                if (row != null) row.Note.Text = note;
+                if (row != null)
+                {
+                    row.Note.Text = note;
+                    row.Note.Foreground = Theme.Red;
+                    row.Note.Visibility = Visibility.Visible;
+                }
                 return;
             }
             SelectValue(item, normalized);
@@ -863,8 +876,10 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -874,7 +889,7 @@ namespace NUCFix.Ui
             DockPanel header = new DockPanel();
             header.LastChildFill = false;
             _title = new TextBlock();
-            _title.FontSize = 20;
+            _title.FontSize = 18;
             _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
             _title.VerticalAlignment = VerticalAlignment.Center;
@@ -948,33 +963,135 @@ namespace NUCFix.Ui
         {
             _rowsPanel.Children.Clear();
             _rows.Clear();
+            _powerWallStripHost = null;
+            _powerWallModeLabels = null;
+            _powerWallModeValues = null;
+            _batPowerValue = null;
+            _batPercentValue = null;
+            _batCyclesValue = null;
+            _batStateValue = null;
 
             if (CurrentGroup == "shortcuts")
             {
-                // Two halves: the switches on the left, the global hotkeys right.
+                // Two halves: key switches on the left; OSD + global hotkeys stacked on the right.
+                // Rows are added in exact 0..8 order so index-based callers stay stable.
                 Grid halves = new Grid();
                 halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 halves.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                StackPanel left = new StackPanel();
+
+                StackPanel keysBody = new StackPanel();
+                keysBody.Children.Add(CreateSectionHeader("按键与开关"));
+                AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyTouchpadLock" }, keysBody, 120);
+                Border keysCard = Theme.SubtleCard(keysBody);
+                keysCard.Margin = new Thickness(0, 0, 6, 0);
+                keysCard.VerticalAlignment = VerticalAlignment.Top;
+                Grid.SetColumn(keysCard, 0);
+                halves.Children.Add(keysCard);
+
                 StackPanel right = new StackPanel();
-                right.Margin = new Thickness(14, 0, 0, 0);
-                Grid.SetColumn(left, 0);
+                right.Margin = new Thickness(6, 0, 0, 0);
+
+                StackPanel osdBody = new StackPanel();
+                osdBody.Children.Add(CreateSectionHeader("屏显提示（OSD）"));
+                AddShortcutRows(new string[] { "keyOsd", "osdFullscreen" }, osdBody, 120);
+                Border osdCard = Theme.SubtleCard(osdBody);
+                osdCard.Margin = new Thickness(0, 0, 0, 10);
+                right.Children.Add(osdCard);
+
+                StackPanel hotkeyBody = new StackPanel();
+                hotkeyBody.Children.Add(CreateSectionHeader("全局快捷键"));
+                AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark" }, hotkeyBody, 120);
+                TextBlock hotkeyHint = new TextBlock();
+                hotkeyHint.Text = "点击输入框按下组合键录入 · Esc 取消 · Backspace 清空";
+                hotkeyHint.FontSize = 11;
+                hotkeyHint.Foreground = Theme.Muted;
+                hotkeyHint.TextWrapping = TextWrapping.Wrap;
+                hotkeyHint.Margin = new Thickness(0, 8, 0, 0);
+                hotkeyBody.Children.Add(hotkeyHint);
+                Border hotkeyCard = Theme.SubtleCard(hotkeyBody);
+                right.Children.Add(hotkeyCard);
+
                 Grid.SetColumn(right, 1);
-                halves.Children.Add(left);
                 halves.Children.Add(right);
                 _rowsPanel.Children.Add(halves);
-
-                AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyTouchpadLock", "keyOsd", "osdFullscreen" }, left);
-                AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark" }, right);
             }
-            else
+            else if (CurrentGroup == "performance")
             {
+                StackPanel perfBody = new StackPanel();
+                perfBody.Children.Add(CreateSectionHeader("性能与功耗"));
+                StackPanel whisperBody = new StackPanel();
+                whisperBody.Children.Add(CreateSectionHeader("NVIDIA Whisper"));
+                int perfCount = 0;
+                int whisperCount = 0;
+
                 for (int i = 0; i < ControlSpec.All.Length; i++)
                 {
                     ControlSpec spec = ControlSpec.All[i];
                     if (spec.Group != CurrentGroup) continue;
                     if (FindCatalogItem(spec.Item) == null) continue;
-                    AddRow(spec, _rowsPanel);
+                    bool isWhisper = spec.Item == "whisperMode" || spec.Item == "whisperFps";
+                    if (isWhisper)
+                    {
+                        if (whisperCount > 0) whisperBody.Children.Add(CreateRowDivider(6));
+                        AddRow(spec, whisperBody, 180);
+                        whisperCount++;
+                    }
+                    else
+                    {
+                        if (perfCount > 0) perfBody.Children.Add(CreateRowDivider(6));
+                        AddRow(spec, perfBody, 180);
+                        perfCount++;
+                    }
+                }
+
+                if (perfCount > 0)
+                {
+                    Border perfCard = Theme.SubtleCard(perfBody);
+                    perfCard.Margin = new Thickness(0, 0, 0, whisperCount > 0 ? 10 : 0);
+                    _rowsPanel.Children.Add(perfCard);
+                }
+                if (whisperCount > 0)
+                {
+                    Border whisperCard = Theme.SubtleCard(whisperBody);
+                    _rowsPanel.Children.Add(whisperCard);
+                }
+            }
+            else if (CurrentGroup == "battery")
+            {
+                _rowsPanel.Children.Add(BuildBatteryOverviewCard());
+
+                StackPanel policyBody = new StackPanel();
+                policyBody.Children.Add(CreateSectionHeader("充电上限策略"));
+                int count = 0;
+                for (int i = 0; i < ControlSpec.All.Length; i++)
+                {
+                    ControlSpec spec = ControlSpec.All[i];
+                    if (spec.Group != CurrentGroup) continue;
+                    if (FindCatalogItem(spec.Item) == null) continue;
+                    if (count > 0) policyBody.Children.Add(CreateRowDivider(8));
+                    AddRow(spec, policyBody, 180);
+                    count++;
+                }
+                if (count > 0)
+                {
+                    Border policyCard = Theme.SubtleCard(policyBody);
+                    policyCard.Margin = new Thickness(0, 0, 0, 10);
+                    _rowsPanel.Children.Add(policyCard);
+                }
+
+                _rowsPanel.Children.Add(BuildBatteryGuideCard());
+            }
+            else
+            {
+                int count = 0;
+                for (int i = 0; i < ControlSpec.All.Length; i++)
+                {
+                    ControlSpec spec = ControlSpec.All[i];
+                    if (spec.Group != CurrentGroup) continue;
+                    if (FindCatalogItem(spec.Item) == null) continue;
+                    if (count > 0) _rowsPanel.Children.Add(CreateRowDivider(8));
+                    AddRow(spec, _rowsPanel, 180);
+                    count++;
                 }
             }
 
@@ -989,13 +1106,136 @@ namespace NUCFix.Ui
                 note.Text = "本组其余 " + planned.ToString() + " 项尚未接管。";
                 note.FontSize = 11;
                 note.Foreground = Theme.Muted;
-                note.Margin = new Thickness(0, 2, 0, 8);
+                note.Margin = new Thickness(0, 8, 0, 0);
                 _rowsPanel.Children.Add(note);
             }
         }
 
-        private void AddShortcutRows(string[] order, Panel target)
+        private static TextBlock CreateSectionHeader(string text)
         {
+            TextBlock header = new TextBlock();
+            header.Text = text;
+            header.FontSize = 13;
+            header.FontWeight = FontWeights.Bold;
+            header.Foreground = Theme.Ink;
+            header.Margin = new Thickness(0, 0, 0, 8);
+            return header;
+        }
+
+        private static Border CreateRowDivider(double verticalMargin)
+        {
+            Border divider = new Border();
+            divider.Height = 1;
+            divider.Background = Theme.LineSubtle;
+            divider.Margin = new Thickness(0, verticalMargin, 0, verticalMargin);
+            return divider;
+        }
+
+        private Border BuildBatteryOverviewCard()
+        {
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("实时状态"));
+
+            Grid grid = new Grid();
+            for (int i = 0; i < 4; i++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            AddOverviewMetric(grid, 0, "当前电源", false, out _batPowerValue);
+            AddOverviewMetric(grid, 1, "当前电量", true, out _batPercentValue);
+            AddOverviewMetric(grid, 2, "循环次数", true, out _batCyclesValue);
+            AddOverviewMetric(grid, 3, "电池状态", false, out _batStateValue);
+
+            body.Children.Add(grid);
+            Border card = Theme.SubtleCard(body);
+            card.Margin = new Thickness(0, 0, 0, 10);
+            return card;
+        }
+
+        private static void AddOverviewMetric(Grid grid, int column, string caption, bool mono, out TextBlock value)
+        {
+            Border cell = new Border();
+            if (column > 0)
+            {
+                cell.BorderBrush = Theme.LineSubtle;
+                cell.BorderThickness = new Thickness(1, 0, 0, 0);
+                cell.Padding = new Thickness(14, 0, 0, 0);
+            }
+
+            StackPanel stack = new StackPanel();
+            TextBlock label = new TextBlock();
+            label.Text = caption;
+            label.FontSize = 11;
+            label.Foreground = Theme.Muted;
+            stack.Children.Add(label);
+
+            value = new TextBlock();
+            value.Text = "—";
+            value.FontSize = 14;
+            value.FontWeight = FontWeights.Bold;
+            value.Foreground = Theme.Ink;
+            if (mono) value.FontFamily = Theme.MonoFont;
+            value.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(value);
+
+            cell.Child = stack;
+            Grid.SetColumn(cell, column);
+            grid.Children.Add(cell);
+        }
+
+        private static Border BuildBatteryGuideCard()
+        {
+            Grid grid = new Grid();
+            for (int i = 0; i < 3; i++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            AddGuideColumn(grid, 0, "65% · 长期插电", "最大限度减缓锂电池高电量老化，适合固定桌面外接电源使用。");
+            AddGuideColumn(grid, 1, "自定义（70% / 80% / 90%）", "按需设定充电上限，在日常续航与电池寿命之间灵活平衡。");
+            AddGuideColumn(grid, 2, "100% · 满电模式", "充满至 100%，适合外出携带与无电源环境获取完整续航。");
+
+            Border card = Theme.SubtleCard(grid);
+            card.Margin = new Thickness(0);
+            return card;
+        }
+
+        private static void AddGuideColumn(Grid grid, int column, string title, string body)
+        {
+            Border cell = new Border();
+            if (column > 0)
+            {
+                cell.BorderBrush = Theme.LineSubtle;
+                cell.BorderThickness = new Thickness(1, 0, 0, 0);
+                cell.Padding = new Thickness(14, 0, 0, 0);
+            }
+            else
+            {
+                cell.Padding = new Thickness(0, 0, 12, 0);
+            }
+            if (column == 1) cell.Padding = new Thickness(14, 0, 12, 0);
+
+            StackPanel stack = new StackPanel();
+            TextBlock heading = new TextBlock();
+            heading.Text = title;
+            heading.FontSize = 12;
+            heading.FontWeight = FontWeights.Bold;
+            heading.Foreground = Theme.Ink;
+            stack.Children.Add(heading);
+
+            TextBlock desc = new TextBlock();
+            desc.Text = body;
+            desc.FontSize = 11;
+            desc.Foreground = Theme.Muted;
+            desc.TextWrapping = TextWrapping.Wrap;
+            desc.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(desc);
+
+            cell.Child = stack;
+            Grid.SetColumn(cell, column);
+            grid.Children.Add(cell);
+        }
+
+        private void AddShortcutRows(string[] order, Panel target, double labelWidth)
+        {
+            int added = 0;
             for (int i = 0; i < order.Length; i++)
             {
                 ControlSpec spec = ControlSpec.Find(order[i]);
@@ -1004,41 +1244,40 @@ namespace NUCFix.Ui
                     || spec == ControlSpec.HotkeyEnabledPreference
                     || spec == ControlSpec.HotkeyProfileNextSpec || spec == ControlSpec.HotkeyBenchmarkSpec;
                 if (!local && FindCatalogItem(spec.Item) == null) continue;
-                AddRow(spec, target);
+                if (added > 0) target.Children.Add(CreateRowDivider(7));
+                AddRow(spec, target, labelWidth);
+                added++;
             }
         }
 
-        private RowView AddRow(ControlSpec spec, Panel target)
+        private RowView AddRow(ControlSpec spec, Panel target, double labelWidth)
         {
             RowView row = new RowView();
             row.Spec = spec;
 
             Grid rowGrid = new Grid();
-            rowGrid.Margin = new Thickness(0, 0, 0, 14);
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            rowGrid.Margin = new Thickness(0);
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             row.Current = new TextBlock();
             row.Current.FontSize = 11;
             row.Current.Foreground = Theme.Muted;
             row.Current.TextWrapping = TextWrapping.Wrap;
-            row.Current.Margin = new Thickness(0, 4, 0, 0);
+            row.Current.Margin = new Thickness(0, 2, 0, 0);
+            row.Current.Visibility = Visibility.Collapsed;
 
             row.Note = new TextBlock();
-            row.Note.FontSize = 10;
+            row.Note.FontSize = 11;
             row.Note.Foreground = Theme.Muted;
             row.Note.TextWrapping = TextWrapping.Wrap;
-            row.Note.Margin = new Thickness(0, 3, 0, 0);
+            row.Note.Margin = new Thickness(0, 2, 0, 0);
+            row.Note.Visibility = Visibility.Collapsed;
 
             row.Options = new WrapPanel();
 
             if (spec.Item == "cpuPower")
             {
-                // The wall row carries a four-line summary. Give the label and the button their own
-                // band so the button sits level with the label instead of drifting into the lines
-                // below, and let the summary run the full row width. The row is the group's last
-                // one, so it drops the trailing spacing to keep the card bottom tight.
-                rowGrid.Margin = new Thickness(0, 0, 0, 0);
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 rowGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1046,7 +1285,6 @@ namespace NUCFix.Ui
                 TextBlock wallLabel = new TextBlock();
                 wallLabel.Text = spec.Label;
                 wallLabel.FontSize = 13;
-                wallLabel.FontWeight = FontWeights.Bold;
                 wallLabel.Foreground = Theme.Ink;
                 wallLabel.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetRow(wallLabel, 0);
@@ -1058,38 +1296,184 @@ namespace NUCFix.Ui
                 Grid.SetColumn(row.Options, 1);
                 rowGrid.Children.Add(row.Options);
 
-                Grid.SetRow(row.Current, 1);
-                Grid.SetColumnSpan(row.Current, 2);
-                row.Current.Margin = new Thickness(0, 0, 0, 0);
-                rowGrid.Children.Add(row.Current);
+                StackPanel wallSummaryHost = new StackPanel();
+                wallSummaryHost.Margin = new Thickness(0, 8, 0, 0);
+                _powerWallStripHost = BuildPowerWallStrip();
+                wallSummaryHost.Children.Add(_powerWallStripHost);
+                row.Current.Margin = new Thickness(0);
+                wallSummaryHost.Children.Add(row.Current);
+                Grid.SetRow(wallSummaryHost, 1);
+                Grid.SetColumnSpan(wallSummaryHost, 2);
+                rowGrid.Children.Add(wallSummaryHost);
 
                 Grid.SetRow(row.Note, 2);
                 Grid.SetColumnSpan(row.Note, 2);
-                row.Note.Margin = new Thickness(0);
+                row.Note.Margin = new Thickness(0, 4, 0, 0);
                 rowGrid.Children.Add(row.Note);
             }
             else
             {
                 StackPanel left = new StackPanel();
+                left.VerticalAlignment = VerticalAlignment.Center;
+                left.Margin = new Thickness(0, 0, 10, 0);
                 TextBlock label = new TextBlock();
                 label.Text = spec.Label;
                 label.FontSize = 13;
-                label.FontWeight = FontWeights.Bold;
                 label.Foreground = Theme.Ink;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
                 left.Children.Add(label);
                 left.Children.Add(row.Current);
                 left.Children.Add(row.Note);
                 Grid.SetColumn(left, 0);
                 rowGrid.Children.Add(left);
 
-                row.Options.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(row.Options, 1);
-                rowGrid.Children.Add(row.Options);
+                if (spec.Item == "hotkeyProfileNext" || spec.Item == "hotkeyBenchmark")
+                {
+                    row.HotkeyHost = new Grid();
+                    row.HotkeyHost.VerticalAlignment = VerticalAlignment.Center;
+                    row.HotkeyHost.ColumnDefinitions.Add(new ColumnDefinition
+                    {
+                        Width = new GridLength(1, GridUnitType.Star),
+                        MaxWidth = 220
+                    });
+                    Grid.SetColumn(row.HotkeyHost, 1);
+                    rowGrid.Children.Add(row.HotkeyHost);
+                }
+                else
+                {
+                    row.Options.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(row.Options, 1);
+                    rowGrid.Children.Add(row.Options);
+                }
             }
 
             target.Children.Add(rowGrid);
             _rows.Add(row);
             return row;
+        }
+
+        private Border BuildPowerWallStrip()
+        {
+            Grid strip = new Grid();
+            _powerWallModeLabels = new TextBlock[4];
+            _powerWallModeValues = new TextBlock[4];
+            string[] titles = new string[] { "狂暴", "性能", "平衡", "省电" };
+
+            for (int i = 0; i < 4; i++)
+            {
+                strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Border cell = new Border();
+                if (i > 0)
+                {
+                    cell.BorderBrush = Theme.LineSubtle;
+                    cell.BorderThickness = new Thickness(1, 0, 0, 0);
+                    cell.Padding = new Thickness(10, 0, 0, 0);
+                }
+
+                StackPanel line = new StackPanel();
+                line.Orientation = Orientation.Horizontal;
+                line.VerticalAlignment = VerticalAlignment.Center;
+
+                TextBlock modeLabel = new TextBlock();
+                modeLabel.Text = titles[i];
+                modeLabel.FontSize = 11;
+                modeLabel.FontWeight = FontWeights.Bold;
+                modeLabel.Foreground = Theme.Ink;
+                modeLabel.VerticalAlignment = VerticalAlignment.Center;
+                line.Children.Add(modeLabel);
+                _powerWallModeLabels[i] = modeLabel;
+
+                TextBlock values = new TextBlock();
+                values.Text = "—";
+                values.FontFamily = Theme.MonoFont;
+                values.FontSize = 11;
+                values.Foreground = Theme.Muted;
+                values.Margin = new Thickness(6, 0, 0, 0);
+                values.VerticalAlignment = VerticalAlignment.Center;
+                values.TextTrimming = TextTrimming.CharacterEllipsis;
+                line.Children.Add(values);
+                _powerWallModeValues[i] = values;
+
+                cell.Child = line;
+                Grid.SetColumn(cell, i);
+                strip.Children.Add(cell);
+            }
+
+            Border host = new Border();
+            host.Background = Theme.White;
+            host.BorderBrush = Theme.LineSubtle;
+            host.BorderThickness = new Thickness(1);
+            host.CornerRadius = new CornerRadius(4);
+            host.Padding = new Thickness(10, 6, 10, 6);
+            host.SnapsToDevicePixels = true;
+            host.Child = strip;
+            return host;
+        }
+
+        private void UpdatePowerWallStrip(bool known)
+        {
+            if (_powerWallStripHost == null || _powerWallModeLabels == null || _powerWallModeValues == null) return;
+            if (!known || _snapshot == null)
+            {
+                _powerWallStripHost.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            string[] order = new string[] { "Benchmark", "Performance", "Balanced", "BatterySaver" };
+            bool benchmarkOn = UiState.GetBool(_snapshot, "benchmarkModeKnown") && UiState.GetBool(_snapshot, "benchmarkMode");
+            string activeProfile = UiState.GetString(_snapshot, "profile");
+            Dictionary<string, int> cpuPl1 = ReadPowerWallField("cpuPower", "pl1");
+            Dictionary<string, int> gpuTgp = ReadPowerWallField("gpuPower", "tgp");
+
+            for (int i = 0; i < order.Length; i++)
+            {
+                string mode = order[i];
+                bool isActive = (benchmarkOn && mode == "Benchmark") || (!benchmarkOn && activeProfile == mode);
+                _powerWallModeLabels[i].Foreground = isActive ? Theme.Green : Theme.Ink;
+                int pl1;
+                int tgp;
+                if (cpuPl1.TryGetValue(mode, out pl1) && gpuTgp.TryGetValue(mode, out tgp))
+                {
+                    _powerWallModeValues[i].Text = "C:" + pl1.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + " G:" + UiState.TgpNumber(tgp) + "W";
+                }
+                else
+                {
+                    _powerWallModeValues[i].Text = "—";
+                }
+            }
+            _powerWallStripHost.Visibility = Visibility.Visible;
+        }
+
+        private Dictionary<string, int> ReadPowerWallField(string listKey, string valueKey)
+        {
+            Dictionary<string, int> map = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (_snapshot == null) return map;
+            object raw;
+            if (!_snapshot.TryGetValue(listKey, out raw)) return map;
+            System.Collections.IList list = raw as System.Collections.IList;
+            if (list == null) return map;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Dictionary<string, object> entry = list[i] as Dictionary<string, object>;
+                if (entry == null) continue;
+                string mode = UiState.GetString(entry, "mode");
+                if (mode.Length == 0) continue;
+                map[mode] = UiState.GetInt(entry, valueKey);
+            }
+            return map;
+        }
+
+        private void UpdateBatteryOverview()
+        {
+            if (_batPowerValue == null) return;
+            _batPowerValue.Text = UiState.PowerText(_snapshot);
+            Dictionary<string, string> bat = UiState.MetricFields(_snapshot, "Battery");
+            _batPercentValue.Text = UiState.FieldText(bat, "Percent", "%");
+            _batCyclesValue.Text = UiState.FieldText(bat, "CycleCount", "次");
+            string state = UiState.BatteryStateText(bat);
+            _batStateValue.Text = state;
+            _batStateValue.Foreground = state == "正常" ? Theme.Green : (state == "异常" ? Theme.Red : Theme.Ink);
         }
 
         private void UpdateRows()
@@ -1166,19 +1550,30 @@ namespace NUCFix.Ui
                 else if (row.Spec.Item == "batteryChargeLimit" && !customBattery)
                 {
                     row.Enabled = false;
+                    row.LockNote = "选择「自定义」后可调";
                 }
 
                 string currentPrefix = row.Spec.Item == "batteryChargeLimit" ? "存档：" : "当前：";
                 if (row.Spec.Item == "cpuPower")
                 {
-                    // Four aligned mode lines, so the prefix gets its own line instead of
-                    // shoving only the first one to the right.
+                    // Four aligned mode lines kept on RowCurrent for self-tests; visually rendered
+                    // as a compact single-row 4-column strip when known.
                     row.Current.Text = row.Known ? "当前：\n" + row.Spec.Labeler(row.Live) : "当前：—";
+                    UpdatePowerWallStrip(row.Known);
+                    row.Current.Visibility = row.Known ? Visibility.Collapsed : Visibility.Visible;
                 }
                 else
                 {
                     row.Current.Text = currentPrefix + (row.Known ? row.Spec.Labeler(row.Live) : "—");
+                    bool isHotkey = row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark";
+                    bool liveMatchesControl = isHotkey
+                        ? row.Known
+                        : (row.Spec.Values.Length > 0 && Array.IndexOf(row.Spec.Values, row.Live) >= 0);
+                    bool hideDuplicateCurrent = row.Known && row.Staged.Length == 0 && liveMatchesControl;
+                    row.Current.Visibility = hideDuplicateCurrent ? Visibility.Collapsed : Visibility.Visible;
                 }
+
+                row.Note.Foreground = Theme.Muted;
                 if (!_connected)
                 {
                     row.Note.Text = "控制服务未连接";
@@ -1198,11 +1593,13 @@ namespace NUCFix.Ui
                 else if (row.Staged.Length > 0)
                 {
                     row.Note.Text = "待应用：" + row.Spec.Labeler(row.Staged);
+                    row.Note.Foreground = Theme.Amber;
                 }
                 else
                 {
                     row.Note.Text = "";
                 }
+                row.Note.Visibility = string.IsNullOrEmpty(row.Note.Text) ? Visibility.Collapsed : Visibility.Visible;
 
                 string selected = row.Staged.Length > 0 ? row.Staged : row.Live;
                 string renderKey = (row.Supported ? "1" : "0") + (row.Known ? "1" : "0") +
@@ -1214,61 +1611,68 @@ namespace NUCFix.Ui
                 }
             }
 
+            if (CurrentGroup == "battery") UpdateBatteryOverview();
             UpdateStatus();
         }
 
         private void RenderOptions(RowView row)
         {
-            row.Options.Children.Clear();
             string selected = row.Staged.Length > 0 ? row.Staged : row.Live;
-            string[] values = row.Spec.Values;
-            for (int i = 0; i < values.Length; i++)
-            {
-                string value = values[i];
-                string item = row.Spec.Item;
-                bool isSelected = value == selected;
-                Button option = isSelected
-                    ? Theme.PrimaryButton(row.Spec.Labeler(value), delegate { SelectValue(item, value); })
-                    : Theme.OutlinedButton(row.Spec.Labeler(value), delegate { SelectValue(item, value); });
-                option.MinWidth = 80;
-                option.MinHeight = 32;
-                option.Padding = new Thickness(12, 5, 12, 5);
-                option.Margin = new Thickness(0, 0, 8, 6);
-                option.IsEnabled = row.Enabled;
-                AutomationProperties.SetAutomationId(option, "Setting." + item + "." + value);
-                row.Options.Children.Add(option);
-            }
-
             if (row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
             {
                 // Reuse the box: recreating it on every render would drop focus mid-capture.
                 if (row.Hotkey == null)
                 {
                     row.Hotkey = new HotkeyBox();
+                    row.Hotkey.Width = double.NaN;
+                    row.Hotkey.MinWidth = 150;
+                    row.Hotkey.MaxWidth = 220;
+                    row.Hotkey.MinHeight = 30;
+                    row.Hotkey.Padding = new Thickness(8, 5, 8, 5);
+                    row.Hotkey.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    row.Hotkey.VerticalContentAlignment = VerticalAlignment.Center;
                     string captured = row.Spec.Item;
                     row.Hotkey.Captured += delegate(string text) { OnHotkeyCaptured(captured, text); };
                     AutomationProperties.SetAutomationId(row.Hotkey, "Setting." + captured);
                 }
                 row.Hotkey.Binding = row.Spec.Labeler(selected);
                 row.Hotkey.IsEnabled = row.Enabled;
-                row.Options.Children.Add(row.Hotkey);
-
-                TextBlock hint = new TextBlock();
-                hint.FontSize = 10;
-                hint.Foreground = Theme.Muted;
-                hint.VerticalAlignment = VerticalAlignment.Center;
-                hint.Text = "点击后按下组合键，Esc 取消，Backspace 清空";
-                row.Options.Children.Add(hint);
+                if (row.HotkeyHost != null && !row.HotkeyHost.Children.Contains(row.Hotkey))
+                {
+                    row.HotkeyHost.Children.Clear();
+                    Grid.SetColumn(row.Hotkey, 0);
+                    row.HotkeyHost.Children.Add(row.Hotkey);
+                }
                 return;
+            }
+
+            row.Options.Children.Clear();
+            string[] values = row.Spec.Values;
+            bool compact = CurrentGroup == "shortcuts";
+            bool hasTrailingAction = row.Spec.Item == "profile";
+            for (int i = 0; i < values.Length; i++)
+            {
+                string value = values[i];
+                string item = row.Spec.Item;
+                bool isSelected = value == selected;
+                Button option = Theme.OptionButton(row.Spec.Labeler(value), delegate { SelectValue(item, value); });
+                Theme.SetOptionSelected(option, isSelected);
+                option.MinWidth = compact ? 68 : 76;
+                option.Margin = (i == values.Length - 1 && !hasTrailingAction)
+                    ? new Thickness(0)
+                    : new Thickness(0, 0, 8, 0);
+                option.IsEnabled = row.Enabled;
+                AutomationProperties.SetAutomationId(option, "Setting." + item + "." + value);
+                row.Options.Children.Add(option);
             }
 
             if (row.Spec.Item == "profile")
             {
-                Button config = Theme.OutlinedButton("配置 ›", delegate { RequestProfileConfig(); });
-                config.MinWidth = 80;
-                config.MinHeight = 32;
-                config.Padding = new Thickness(12, 5, 12, 5);
-                config.Margin = new Thickness(0, 0, 8, 6);
+                Button config = Theme.BarButton("配置 ›", delegate { RequestProfileConfig(); });
+                config.MinWidth = 76;
+                config.MinHeight = 30;
+                config.Padding = new Thickness(12, 0, 12, 0);
+                config.Margin = new Thickness(4, 0, 0, 0);
                 config.IsEnabled = row.Enabled;
                 AutomationProperties.SetAutomationId(config, "Setting.profile.Config");
                 row.Options.Children.Add(config);
@@ -1276,11 +1680,11 @@ namespace NUCFix.Ui
 
             if (row.Spec.Item == "cpuPower" || row.Spec.Item == "gpuPower")
             {
-                Button wall = Theme.OutlinedButton("配置 ›", delegate { RequestPowerWall(); });
-                wall.MinWidth = 80;
-                wall.MinHeight = 32;
-                wall.Padding = new Thickness(12, 5, 12, 5);
-                wall.Margin = new Thickness(0, 0, 8, 6);
+                Button wall = Theme.BarButton("配置 ›", delegate { RequestPowerWall(); });
+                wall.MinWidth = 76;
+                wall.MinHeight = 30;
+                wall.Padding = new Thickness(12, 0, 12, 0);
+                wall.Margin = new Thickness(0);
                 wall.IsEnabled = row.Enabled;
                 AutomationProperties.SetAutomationId(wall, "Setting." + row.Spec.Item + ".Config");
                 row.Options.Children.Add(wall);

@@ -1809,7 +1809,7 @@ namespace NUCFix.Ui
             battery.Show("battery", "电池", "充电上限", batteryItems, batterySnapshot, batteryFeatures, true);
             Check(report, ref failures, battery.RowCount == 2 && battery.RowLabel(0) == "充电上限" &&
                 battery.RowLabel(1) == "自定义充电上限" && battery.RowState(1) == "locked" &&
-                battery.RowLockNote(1).Length == 0 && battery.RowCurrent(1) == "存档：90%" &&
+                battery.RowLockNote(1) == "选择「自定义」后可调" && battery.RowCurrent(1) == "存档：90%" &&
                 !battery.SelectValue("batteryChargeLimit", "90"),
                 "settings: the custom charge limit is locked outside custom mode");
             Check(report, ref failures, battery.SelectValue("batteryMode", "Custom") &&

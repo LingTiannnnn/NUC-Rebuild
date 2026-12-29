@@ -29,6 +29,8 @@ namespace NUCFix.Ui
             public int DefaultDb;
             public bool ChangedCpu;
             public bool ChangedGpu;
+            public TextBlock ActiveBadge;
+            public TextBlock StagedBadge;
             public TextBlock Note;
             public Slider Pl1Slider;
             public Slider Pl2Slider;
@@ -375,8 +377,10 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -386,7 +390,7 @@ namespace NUCFix.Ui
             header.LastChildFill = false;
             _title = new TextBlock();
             _title.Text = "功耗墙";
-            _title.FontSize = 20;
+            _title.FontSize = 18;
             _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
             _title.VerticalAlignment = VerticalAlignment.Center;
@@ -474,6 +478,14 @@ namespace NUCFix.Ui
             _gpuWallsKnown = UiState.GetBool(_snapshot, "gpuPowerKnown") && gpuLive.Count > 0;
             Dictionary<string, int[]> gpuDefaults = ParseWalls(_snapshot, "gpuPowerDefaults", "tgp", "db");
 
+            Grid cardsGrid = new Grid();
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cardsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
+            cardsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
             for (int i = 0; i < Modes.Length; i++)
             {
                 WallRow row = new WallRow();
@@ -517,62 +529,94 @@ namespace NUCFix.Ui
                 row.Db = row.LiveDb;
 
                 StackPanel block = new StackPanel();
-                block.Margin = new Thickness(0, 0, 0, 14);
+
+                DockPanel cardHeader = new DockPanel();
+                cardHeader.LastChildFill = true;
+                cardHeader.Margin = new Thickness(0, 0, 0, 10);
+
+                StackPanel titleGroup = new StackPanel();
+                titleGroup.Orientation = Orientation.Horizontal;
+                titleGroup.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(titleGroup, Dock.Left);
 
                 TextBlock heading = new TextBlock();
                 heading.Text = row.Title;
                 heading.FontSize = 13;
                 heading.FontWeight = FontWeights.Bold;
                 heading.Foreground = Theme.Ink;
+                heading.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetAutomationId(heading, "PowerWall." + row.Mode + ".Title");
-                block.Children.Add(heading);
+                titleGroup.Children.Add(heading);
+
+                row.ActiveBadge = new TextBlock();
+                row.ActiveBadge.Text = " · 当前";
+                row.ActiveBadge.FontSize = 11;
+                row.ActiveBadge.Foreground = Theme.Green;
+                row.ActiveBadge.VerticalAlignment = VerticalAlignment.Center;
+                row.ActiveBadge.Visibility = Visibility.Collapsed;
+                titleGroup.Children.Add(row.ActiveBadge);
+
+                row.StagedBadge = new TextBlock();
+                row.StagedBadge.Text = " · 未应用";
+                row.StagedBadge.FontSize = 11;
+                row.StagedBadge.Foreground = Theme.Amber;
+                row.StagedBadge.VerticalAlignment = VerticalAlignment.Center;
+                row.StagedBadge.Visibility = Visibility.Collapsed;
+                titleGroup.Children.Add(row.StagedBadge);
+
+                cardHeader.Children.Add(titleGroup);
 
                 row.Note = new TextBlock();
-                row.Note.FontSize = 10;
+                row.Note.FontSize = 11;
                 row.Note.Foreground = Theme.Muted;
-                row.Note.TextWrapping = TextWrapping.Wrap;
-                row.Note.Margin = new Thickness(0, 2, 0, 6);
+                row.Note.TextAlignment = TextAlignment.Right;
+                row.Note.TextTrimming = TextTrimming.CharacterEllipsis;
+                row.Note.VerticalAlignment = VerticalAlignment.Center;
+                row.Note.Margin = new Thickness(8, 0, 0, 0);
                 AutomationProperties.SetAutomationId(row.Note, "PowerWall." + row.Mode + ".Note");
-                block.Children.Add(row.Note);
+                cardHeader.Children.Add(row.Note);
 
-                // Four knobs per mode. Two columns of 300 px fit the 742 px card content width
-                // at the window's 820 px minimum; the horizontal scrollbar is disabled, so anything
-                // wider would be clipped rather than scrollable.
-                Grid knobs = new Grid();
-                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
-                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-                knobs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
-                knobs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                knobs.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                block.Children.Add(cardHeader);
 
-                row.Pl1Slider = AddKnob(knobs, 0, 0, row.Mode, "Pl1", "长时 PL1", MinPl1, MaxPl1, false, out row.Pl1Value);
-                row.Pl2Slider = AddKnob(knobs, 0, 2, row.Mode, "Pl2", "短时 PL2", MinPl2, MaxPl2, false, out row.Pl2Value);
-                row.TgpSlider = AddKnob(knobs, 1, 0, row.Mode, "Tgp", "显卡 TGP", MinTgp, MaxTgp, true, out row.TgpValue);
-                row.DbSlider = AddKnob(knobs, 1, 2, row.Mode, "Db", "动态加速", MinDb, MaxDb, true, out row.DbValue);
-                block.Children.Add(knobs);
+                row.Pl1Slider = AddKnob(block, row.Mode, "Pl1", "长时 PL1", MinPl1, MaxPl1, false, 0, out row.Pl1Value);
+                row.Pl2Slider = AddKnob(block, row.Mode, "Pl2", "短时 PL2", MinPl2, MaxPl2, false, 6, out row.Pl2Value);
+
+                Border divider = new Border();
+                divider.Height = 1;
+                divider.Background = Theme.LineSubtle;
+                divider.Margin = new Thickness(0, 8, 0, 8);
+                block.Children.Add(divider);
+
+                row.TgpSlider = AddKnob(block, row.Mode, "Tgp", "显卡 TGP", MinTgp, MaxTgp, true, 0, out row.TgpValue);
+                row.DbSlider = AddKnob(block, row.Mode, "Db", "动态加速", MinDb, MaxDb, true, 6, out row.DbValue);
+
+                Border modeCard = Theme.SubtleCard(block);
+                modeCard.Padding = new Thickness(14, 12, 14, 12);
+                Grid.SetRow(modeCard, (i / 2) * 2);
+                Grid.SetColumn(modeCard, (i % 2) * 2);
+                cardsGrid.Children.Add(modeCard);
 
                 _rows.Add(row);
-                _rowsPanel.Children.Add(block);
             }
+            _rowsPanel.Children.Add(cardsGrid);
             RenderRows();
         }
 
-        // Same idiom as DisplayPage.AddSlider, kept local so the display page stays untouched.
-        private Slider AddKnob(Grid grid, int row, int column, string mode, string field, string label,
-            int min, int max, bool gpu, out TextBlock value)
+        private Slider AddKnob(Panel target, string mode, string field, string label,
+            int min, int max, bool gpu, double topMargin, out TextBlock value)
         {
-            StackPanel line = new StackPanel();
-            line.Orientation = Orientation.Horizontal;
-            line.Margin = new Thickness(0, 0, 0, 4);
-            Grid.SetRow(line, row);
-            Grid.SetColumn(line, column);
+            Grid line = new Grid();
+            line.Margin = new Thickness(0, topMargin, 0, 0);
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
 
             TextBlock name = new TextBlock();
             name.Text = label;
             name.FontSize = 12;
             name.Foreground = Theme.Muted;
-            name.Width = 84;
             name.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(name, 0);
             line.Children.Add(name);
 
             Slider slider = new Slider();
@@ -582,8 +626,9 @@ namespace NUCFix.Ui
             slider.LargeChange = 10;
             slider.TickFrequency = 5;
             slider.IsSnapToTickEnabled = false;
-            slider.Width = 160;
+            slider.HorizontalAlignment = HorizontalAlignment.Stretch;
             slider.VerticalAlignment = VerticalAlignment.Center;
+            slider.Margin = new Thickness(4, 0, 0, 0);
             Theme.Chrome(slider);
             string capturedMode = mode;
             bool capturedSecond = field == "Pl2" || field == "Db";
@@ -596,18 +641,20 @@ namespace NUCFix.Ui
                 else SetWall(capturedMode, capturedSecond, next);
             };
             AutomationProperties.SetAutomationId(slider, "PowerWall." + mode + "." + field);
+            Grid.SetColumn(slider, 1);
             line.Children.Add(slider);
 
             value = new TextBlock();
             value.FontFamily = Theme.MonoFont;
             value.FontSize = 12;
             value.Foreground = Theme.Ink;
-            value.Width = 48;
+            value.TextAlignment = TextAlignment.Right;
             value.VerticalAlignment = VerticalAlignment.Center;
             value.Margin = new Thickness(8, 0, 0, 0);
+            Grid.SetColumn(value, 2);
             line.Children.Add(value);
 
-            grid.Children.Add(line);
+            target.Children.Add(line);
             return slider;
         }
 
@@ -616,6 +663,7 @@ namespace NUCFix.Ui
             _syncing = true;
             try
             {
+                string activeProfile = _snapshot != null ? UiState.GetString(_snapshot, "profile") : "";
                 for (int i = 0; i < _rows.Count; i++)
                 {
                     WallRow row = _rows[i];
@@ -633,14 +681,35 @@ namespace NUCFix.Ui
                     row.TgpValue.Text = UiState.TgpDisplay(row.Tgp);
                     row.DbValue.Text = UiState.DbDisplay(row.Db);
 
-                    string note = "原厂 CPU " + row.DefaultPl1.ToString(CultureInfo.InvariantCulture)
-                        + "/" + row.DefaultPl2.ToString(CultureInfo.InvariantCulture) + " W · 显卡 "
-                        + GpuPair(row.DefaultTgp, row.DefaultDb);
-                    if (!_wallsKnown || !_gpuWallsKnown) note = "状态未知，暂不可改";
-                    else if (row.ChangedCpu || row.ChangedGpu) note += " · 未应用";
-                    if (_benchmarkOn && row.Mode != "Benchmark") note += " · 狂暴开启时不可改";
-                    else if (KnobLocked(row.Mode, true)) note += " · 显卡墙由厂商固定";
-                    else if (KnobLocked(row.Mode, false)) note += " · TGP 由厂商固定";
+                    if (row.ActiveBadge != null)
+                    {
+                        bool isActive = (_benchmarkOn && row.Mode == "Benchmark")
+                            || (!_benchmarkOn && activeProfile == row.Mode);
+                        row.ActiveBadge.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                    if (row.StagedBadge != null)
+                    {
+                        bool staged = row.ChangedCpu || row.ChangedGpu;
+                        row.StagedBadge.Visibility = staged ? Visibility.Visible : Visibility.Collapsed;
+                    }
+
+                    string note;
+                    if (!_wallsKnown || !_gpuWallsKnown)
+                    {
+                        note = "状态未知，暂不可改";
+                    }
+                    else if (_benchmarkOn && row.Mode != "Benchmark")
+                    {
+                        note = "狂暴开启时不可改";
+                    }
+                    else
+                    {
+                        note = "原厂 " + row.DefaultPl1.ToString(CultureInfo.InvariantCulture)
+                            + "/" + row.DefaultPl2.ToString(CultureInfo.InvariantCulture) + "W · GPU "
+                            + GpuPair(row.DefaultTgp, row.DefaultDb);
+                        if (KnobLocked(row.Mode, true)) note += " · 显卡固定";
+                        else if (KnobLocked(row.Mode, false)) note += " · TGP 固定";
+                    }
                     row.Note.Text = note;
                 }
             }
