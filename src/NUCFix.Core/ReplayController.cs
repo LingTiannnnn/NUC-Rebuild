@@ -279,6 +279,16 @@ namespace NUCFix.Core
             }
         }
 
+        public bool TryGetDesiredValue(string key, out string value)
+        {
+            value = null;
+            if (string.IsNullOrEmpty(key)) return false;
+            lock (_gate)
+            {
+                return _values.TryGetValue(key, out value);
+            }
+        }
+
         public DesiredState ValuesState()
         {
             lock (_gate)

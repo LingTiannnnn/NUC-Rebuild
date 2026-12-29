@@ -318,6 +318,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - 失败按 1 秒、3 秒退避最多 3 次，仍失败则记录并继续其余项，整轮以 `partial` 结束；`not connected` 与断连不消耗尝试，等下一个稳定窗口继续；已完成项重连后不重复。
 - 回放通过单写者队列执行，与 UI 写入串行。
 - 空闲 cut 恢复：启动读到状态文件 `memory` 段的 `lightbarIdleCut*` 时，先入队一次该侧写回并清键，不等回放；键盘的 HID 瞬态不进状态文件，仍靠托盘启动对账与停机/失主补恢复。
+- 唤醒复核：`CoreService` 开启 `CanHandlePowerEvent` 并在 `OnPowerEvent` 收到 `ResumeSuspend`/`ResumeAutomatic` 时通知 `Engine`；短时间多次唤醒合并为一轮并从最新唤醒起算 5 秒稳定窗。稳定窗满且已连接、启动回放已完成、旧控制台未运行时，经单写者队列仅复核 `passiveCooling`：从当前期望状态取已确认值（缺键或与 live 一致即跳过），走与 `set` 相同的守卫和回读确认；失败按 1 秒、3 秒退避最多 3 次，断连不消耗尝试，手动确认写入 `passiveCooling` 会取消挂起轮次；不改写 `lastWrite`、状态文件与 `restore` 快照。
 - 快照 `restore`：`{ state, error, savedUtc, startedUtc, finishedUtc, total, done, failed, pending, attempts, items }`；`state` 为 `none`/`waiting`/`replaying`/`complete`/`partial`；`items` 每项含 `key`、`value`、`state`、`attempts`，`state` 为 `pending`/`writing`/`done`/`skipped`/`failed`；UI 只显示，不触发回放。
 
 ## 快照

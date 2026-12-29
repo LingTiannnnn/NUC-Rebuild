@@ -13,6 +13,19 @@ namespace NUCFix.Core
             CanStop = true;
             CanShutdown = true;
             CanHandleSessionChangeEvent = true;
+            CanHandlePowerEvent = true;
+        }
+
+        protected override bool OnPowerEvent(PowerBroadcastStatus powerStatus)
+        {
+            Engine engine = _engine;
+            if (engine != null
+                && (powerStatus == PowerBroadcastStatus.ResumeSuspend
+                    || powerStatus == PowerBroadcastStatus.ResumeAutomatic))
+            {
+                engine.NotifyPowerResume(powerStatus.ToString());
+            }
+            return base.OnPowerEvent(powerStatus);
         }
 
         protected override void OnSessionChange(SessionChangeDescription change)

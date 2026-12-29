@@ -39,6 +39,7 @@ namespace NUCFix.Core
             ReplayInterruptionAndDisconnect();
             ReplayManualWriteAndSkip();
             ReplayKeyboardLightingGating();
+            PowerResumeReconcile();
             NullKeyWritesDoNotCoalesce();
             SnapshotLifecycle();
             KeyLockStateCache();
@@ -1426,6 +1427,110 @@ namespace NUCFix.Core
             Check(orderOk && (string)on.Status()["state"] == "complete"
                 && Convert.ToInt32(on.Status()["done"]) == 4,
                 "replay: an on switch replays switch, color and both brightness sides");
+        }
+
+        private static void PowerResumeReconcile()
+        {
+            using (CoreService service = new CoreService())
+            {
+                Check(service.CanHandlePowerEvent,
+                    "power resume: CoreService enables power event handling");
+            }
+
+            DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            ReplayController replay = new ReplayController(
+                ReplayState("passiveCooling", "false"), "", delegate { return now; }, null);
+            string desired;
+            Check(replay.TryGetDesiredValue("passiveCooling", out desired) && desired == "false",
+                "power resume: TryGetDesiredValue reads initial desired value");
+            string missing;
+            Check(!replay.TryGetDesiredValue("profile", out missing) && missing == null,
+                "power resume: TryGetDesiredValue returns false for missing key");
+            replay.NoteManualConfirmed("passiveCooling", "true");
+            Check(replay.TryGetDesiredValue("passiveCooling", out desired) && desired == "true",
+                "power resume: TryGetDesiredValue reflects manual confirmed update");
+
+            PowerResumeController controller = new PowerResumeController();
+            int gen;
+            Check(!controller.Pending && !controller.TryStart(now, true, true, false, out gen),
+                "power resume: idle controller does not start");
+
+            Check(!controller.NotifyResume(now), "power resume: first resume is not coalesced");
+            now = now.AddMilliseconds(2000);
+            Check(controller.NotifyResume(now), "power resume: overlapping resume coalesces");
+            Check(controller.Pending, "power resume: controller is pending after resume");
+
+            Check(!controller.TryStart(now.AddMilliseconds(PowerResumeController.SettleWindowMs - 1),
+                    true, true, false, out gen),
+                "power resume: coalesced resume shifts settle window");
+
+            DateTime settled = now.AddMilliseconds(PowerResumeController.SettleWindowMs);
+            Check(!controller.TryStart(settled, false, true, false, out gen),
+                "power resume: disconnected blocks start");
+            Check(!controller.TryStart(settled, true, false, false, out gen),
+                "power resume: pending startup replay blocks start");
+            Check(!controller.TryStart(settled, true, true, true, out gen),
+                "power resume: running old console blocks start");
+
+            int gen1;
+            Check(controller.TryStart(settled, true, true, false, out gen1) && gen1 > 0
+                && controller.ShouldRun(gen1),
+                "power resume: starts once settled and ready");
+            int duplicateGen;
+            Check(!controller.TryStart(settled, true, true, false, out duplicateGen),
+                "power resume: blocks duplicate start while running");
+
+            controller.Interrupted(gen1);
+            Check(controller.Pending && !controller.ShouldRun(gen1),
+                "power resume: interruption leaves round pending without consuming attempts");
+            Check(controller.TryStart(settled, true, true, false, out gen1) && controller.ShouldRun(gen1),
+                "power resume: retries immediately after interruption");
+
+            controller.Complete(gen1, false, settled);
+            Check(controller.Pending
+                && !controller.TryStart(settled.AddMilliseconds(999), true, true, false, out gen),
+                "power resume: first failure backs off 1000ms");
+            DateTime retry1 = settled.AddMilliseconds(1000);
+            Check(controller.TryStart(retry1, true, true, false, out gen1),
+                "power resume: second attempt starts after 1000ms");
+
+            controller.Complete(gen1, false, retry1);
+            Check(controller.Pending
+                && !controller.TryStart(retry1.AddMilliseconds(2999), true, true, false, out gen),
+                "power resume: second failure backs off 3000ms");
+            DateTime retry2 = retry1.AddMilliseconds(3000);
+            Check(controller.TryStart(retry2, true, true, false, out gen1),
+                "power resume: third attempt starts after 3000ms");
+
+            controller.Complete(gen1, false, retry2);
+            Check(!controller.Pending && !controller.TryStart(retry2.AddMinutes(1), true, true, false, out gen),
+                "power resume: stops after three failed attempts");
+
+            controller.NotifyResume(retry2);
+            DateTime cancelAt = retry2.AddMilliseconds(PowerResumeController.SettleWindowMs);
+            Check(controller.TryStart(cancelAt, true, true, false, out gen1) && controller.ShouldRun(gen1),
+                "power resume: starts fresh round");
+            Check(controller.Cancel() && !controller.Pending && !controller.ShouldRun(gen1),
+                "power resume: Cancel clears pending and invalidates in-flight generation");
+            controller.Complete(gen1, true, cancelAt);
+            Check(!controller.Pending, "power resume: stale completion after Cancel stays idle");
+
+            controller.NotifyResume(cancelAt);
+            DateTime overlapAt = cancelAt.AddMilliseconds(PowerResumeController.SettleWindowMs);
+            int oldGen;
+            Check(controller.TryStart(overlapAt, true, true, false, out oldGen),
+                "power resume: starts round before overlapping wake");
+            Check(controller.NotifyResume(overlapAt) && !controller.ShouldRun(oldGen),
+                "power resume: new wake during run supersedes active generation");
+            controller.Complete(oldGen, true, overlapAt);
+            Check(controller.Pending,
+                "power resume: old completion does not clear newer wake round");
+            DateTime newAt = overlapAt.AddMilliseconds(PowerResumeController.SettleWindowMs);
+            int newGen;
+            Check(controller.TryStart(newAt, true, true, false, out newGen) && newGen != oldGen,
+                "power resume: newer wake round starts after its settle window");
+            controller.Complete(newGen, true, newAt);
+            Check(!controller.Pending, "power resume: newer wake round clears on completion");
         }
 
         private static DesiredState ReplayState(params string[] keysAndValues)

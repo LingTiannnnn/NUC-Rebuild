@@ -55,6 +55,7 @@ namespace NUCFix.Core
 
         private readonly DesiredStateStore _store;
         private ReplayController _replay;
+        private readonly PowerResumeController _powerResume = new PowerResumeController();
         private DateTime _stableSinceUtc = DateTime.MinValue;
 
         private int _connectFailures;
@@ -332,6 +333,13 @@ namespace NUCFix.Core
         {
             TrayLauncher tray = _tray;
             if (tray != null) tray.Ensure(sessionId, true);
+        }
+
+        public void NotifyPowerResume(string reason)
+        {
+            bool coalesced = _powerResume.NotifyResume(DateTime.UtcNow);
+            _log.Write("power resume received reason=" + (reason ?? "")
+                + (coalesced ? " coalesced=true" : ""));
         }
 
         public Dictionary<string, object> Status()
@@ -623,6 +631,7 @@ namespace NUCFix.Core
             bool connected = IsConnected();
             if (!connected) _stableSinceUtc = DateTime.MinValue;
             if (_running) TickReplay(connected);
+            if (_running) TickPowerResume(connected);
             TickVendorConsole();
             if (connected) TickPerformanceProfile();
             if (connected) TickKeyboardPower();
@@ -664,6 +673,23 @@ namespace NUCFix.Core
             _queue.Enqueue(null, delegate
             {
                 RunReplayItem(item);
+                return null;
+            });
+        }
+
+        private void TickPowerResume(bool connected)
+        {
+            if (!_powerResume.Pending) return;
+
+            bool replayDone = _replay == null || _replay.Done;
+            bool oldConsole = connected && replayDone && OldConsoleRunning();
+            int generation;
+            if (!_powerResume.TryStart(DateTime.UtcNow, connected, replayDone, oldConsole, out generation))
+                return;
+
+            _queue.Enqueue(null, delegate
+            {
+                RunPowerResume(generation);
                 return null;
             });
         }
@@ -1119,6 +1145,87 @@ namespace NUCFix.Core
             _cache.SetRestore(_replay.Status());
         }
 
+        private void RunPowerResume(int generation)
+        {
+            if (!_powerResume.ShouldRun(generation))
+            {
+                _powerResume.Interrupted(generation);
+                return;
+            }
+
+            UniwillClient client = _client;
+            if (client == null || !client.IsOpen || client.Faulted)
+            {
+                _powerResume.Interrupted(generation);
+                return;
+            }
+
+            ReplayController replay = _replay;
+            string desired;
+            if (replay == null || !replay.TryGetDesiredValue("passiveCooling", out desired)
+                || string.IsNullOrEmpty(desired))
+            {
+                _powerResume.Complete(generation, true, DateTime.UtcNow);
+                _log.Write("power resume passiveCooling skipped=no-desired");
+                return;
+            }
+
+            try
+            {
+                string live = PerformanceControls.Read(client, "passiveCooling", desired);
+                if (PerformanceControls.MatchesReadback("passiveCooling", desired, live))
+                {
+                    _powerResume.Complete(generation, true, DateTime.UtcNow);
+                    _log.Write("power resume passiveCooling skipped=already-match value=" + desired);
+                    return;
+                }
+
+                string guardError = PerformanceControls.Guard(client, "passiveCooling", desired);
+                if (guardError.Length != 0)
+                {
+                    _powerResume.Complete(generation, true, DateTime.UtcNow);
+                    _log.Write("power resume passiveCooling rejected=" + guardError);
+                    return;
+                }
+
+                WriteResult write = WriteRunner.Run("passiveCooling", desired,
+                    delegate { PerformanceControls.Apply(client, "passiveCooling", desired); },
+                    delegate { return PerformanceControls.Read(client, "passiveCooling", desired); },
+                    ConfirmPollMs, ConfirmWindowMs, DateTime.UtcNow.AddMilliseconds(SetBodyBudgetMs),
+                    PerformanceControls.ApplyGapMs("passiveCooling"), "passiveCooling",
+                    delegate(string requestedValue, string observedValue)
+                    {
+                        return PerformanceControls.MatchesReadback("passiveCooling", requestedValue, observedValue);
+                    });
+
+                if (!write.Confirmed && !IsConnected())
+                {
+                    _powerResume.Interrupted(generation);
+                    _log.Write("power resume passiveCooling interrupted=disconnected");
+                }
+                else
+                {
+                    _powerResume.Complete(generation, write.Confirmed, DateTime.UtcNow);
+                    _log.Write("power resume passiveCooling value=" + desired
+                        + " confirmed=" + write.Confirmed + " observed=" + (write.Observed ?? "")
+                        + " error=" + (write.Error ?? ""));
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!IsConnected())
+                {
+                    _powerResume.Interrupted(generation);
+                    _log.Write("power resume passiveCooling interrupted=" + ex.GetType().Name);
+                }
+                else
+                {
+                    _powerResume.Complete(generation, false, DateTime.UtcNow);
+                    _log.Write("power resume passiveCooling error=" + ex.GetType().Name);
+                }
+            }
+        }
+
         private void RemoveReplayFactoryCurve(ReplayItem item, string baseItem)
         {
             ReplayController replay = _replay;
@@ -1131,6 +1238,8 @@ namespace NUCFix.Core
 
         private void PersistConfirmed(string item, string canonical)
         {
+            if (item == "passiveCooling") _powerResume.Cancel();
+
             ReplayController replay = _replay;
             if (replay == null) return;
 
