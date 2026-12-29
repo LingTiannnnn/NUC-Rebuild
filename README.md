@@ -74,11 +74,13 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 
 ##### 软件界面与功能展示：
 
-<p align="left"><img src="LOGO/exports/MainPage.jpg" title="主界面UI" alt="MainPage" width="750">
+<p align="left"><img src="LOGO/exports/MainPage.png" title="主界面船新UI" alt="MainPage" width="750">
 
-<p align="left"><img src="LOGO/exports/ExtraFunctions%20I.jpg" title="扩展附加功能 I" alt="ExtraFunctions I" width="750">
+<p align="left"><img src="LOGO/exports/PerformancePage.png" title="性能控制页面" alt="ExtraFunctions I" width="750">
 
-<p align="left"><img src="LOGO/exports/ExtraFunctions%20II.jpg" title="扩展附加功能 II" alt="ExtraFunctions II" width="750">
+<p align="left"><img src="LOGO/exports/FanControlPage.png" title="风扇控制页面" alt="ExtraFunctions II" width="750">
+
+<p align="left"><img src="LOGO/exports/ExtraFunctions.jpg" title="额外功能（截图中的UI待更新）" alt="ExtraFunctions II" width="750">
 
 ##### 修改项说明：
 
