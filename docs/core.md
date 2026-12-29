@@ -119,7 +119,7 @@
 
 ## 写白名单
 
-共 37 项：35 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
+共 38 项：36 个数据写项 + 2 个热键命令项。白名单外返回 `unknown item`。
 
 - 枚举名精确匹配。
 - 布尔项接受 JSON bool 或 `"true"`/`"false"`。
@@ -222,6 +222,7 @@ displayModeConfig = <模式>|<brightnessAc>|<brightnessDc>|<contrast>|<colorTemp
 |---|---|---|
 | `keyWinLock` | `true`/`false` | Windows 键锁定启用语义；厂商 `EnableWinKey` 入参是启用标志，Core 在写入边界取反 |
 | `keyFnLock` | `true`/`false` | Fn 锁定启用语义 |
+| `keyTouchpadLock` | `true`/`false` | 触控板切换键锁定启用语义；厂商 `EnableKey(DisableTouchPadToggle)` 入参是禁用标志，与锁语义同向、不取反 |
 | `keyOsd` | `true`/`false` | 屏显提示启用语义；事件源开关 |
 | `keyboardLedsEnabled` | `true`/`false` | 整灯开关；无 WCF getter，回读注册表 `Power` |
 | `keyboardColor` | `RRGGBB` 或 `#RRGGBB` | 规范为大写六位十六进制；`desired` 保留用户请求色 |
@@ -287,14 +288,14 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 
 ## 启动恢复
 
-- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 44 个键；另有不参与回放的 `memory` 段。
+- 状态文件：默认 `%ProgramData%\NUCFix\desired.json`，`--state <path>` 覆盖；只保存回读确认过的可回放项，共 45 个键；另有不参与回放的 `memory` 段。
 - 文件版本 4：`{"version":4,"savedUtc":"...","items":[{"key":"profile","value":"Balanced"}],"memory":{"lightbarLastColorAc":"100|0|0"}}`；加载接受 1/2/3/4，保存统一写 4。
 - 保存：先写同目录临时文件并刷盘，再原子替换；写入确认后同步保存；保存失败只记日志，不回滚硬件。
 - 加载：缺失文件按空状态；JSON 损坏、版本未知或任一条目非法（未知键、值不合法、`profileConfig` 键与档位不符）都丢弃整份状态并记录，不删除原文件。
 - 迁移：加载 v1 时丢弃暖色 `keyboardColor`（v1 存的是预补偿值，重放会再暗 30%；硬件保留当前颜色，UI 显示 `—`）；加载 v1–v3 时为已有 `lightbarColorAc/Dc` 补对应 `lightbarEffect=Monocolor`。
 - 不认识版本 4 的 Core 会丢弃整份状态；降级安装前先备份或删除 `desired.json`（见 `docs/installer.md`）。
 
-44 个回放键分组：
+45 个回放键分组：
 
 | 组 | 键 |
 |---|---|
@@ -302,7 +303,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 | 显卡功耗墙 | `gpuPower.Performance`、`gpuPower.Balanced`、`gpuPower.BatterySaver`、`gpuPower.Benchmark` |
 | 风扇曲线 | `fanCurve.Performance.Cpu`、`fanCurve.Performance.Gpu`、`fanCurve.Standard.Cpu`、`fanCurve.Standard.Gpu`、`fanCurve.Quiet.Cpu`、`fanCurve.Quiet.Gpu` |
 | 性能 | `profileConfig.Performance`、`profileConfig.Balanced`、`profileConfig.BatterySaver`、`profile`、`passiveCooling`、`whisperMode`、`whisperFps` |
-| 键锁/屏显 | `keyWinLock`、`keyFnLock`、`keyOsd` |
+| 键锁/屏显 | `keyWinLock`、`keyFnLock`、`keyTouchpadLock`、`keyOsd` |
 | 显示 | `displayMode`、`displayModeManagement`、`displayModeConfig.Standard`、`displayModeConfig.Gaming`、`displayModeConfig.Video`、`displayModeConfig.Reading`、`displayModeConfig.Custom` |
 | 键盘 | `keyboardLedsEnabled`、`keyboardColor`、`keyboardBrightnessAc`、`keyboardBrightnessDc`、`keyboardIdleTimerAc`、`keyboardIdleTimerDc` |
 | 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarEffectAc`、`lightbarEffectDc`、`lightbarBreathing`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc` |
@@ -329,7 +330,7 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 |---|---|
 | 连接 | `schema`、`timeUtc`、`lastReadUtc`、`connected`、`everConnected`、`servicePid`、`connectedSinceUtc`、`reconnectCount`、`lastError`、`featureCount`、`features` |
 | 性能 | `profile`、`profiles`、`benchmarkMode`、`benchmarkModeKnown`、`passiveCooling`、`passiveCoolingKnown`、`whisperMode`、`whisperFps`、`fanCurveDefaults`、`fanCurveDefaultsKnown`、`fanCurve`、`fanCurveKnown`、`fanCurveBaseline`、`fanCurveBaselineKnown` |
-| 键锁/OSD | `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`、`keyOsd`、`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdAtUtc` |
+| 键锁/OSD | `keyWinLock`、`keyWinLockKnown`、`keyFnLock`、`keyFnLockKnown`、`keyTouchpadLock`、`keyTouchpadLockKnown`、`keyOsd`、`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdAtUtc` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModes`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning`、`displayModeManagement`、`displayModeManagementKnown` |
 | 键盘 | `keyboardLedsEnabled`、`keyboardLedsEnabledKnown`、`keyboardColor`、`keyboardColorKnown`、`keyboardBrightnessAc`、`keyboardBrightnessDc`、`keyboardBrightnessKnown`、`keyboardIdleTimerAc`、`keyboardIdleTimerDc`、`keyboardIdleTimerKnown`、`keyboardEffect`、`keyboardEffectKnown` |
 | 光条 | `lightbarColorAc`、`lightbarColorDc`、`lightbarEffectAc`、`lightbarEffectDc`、`lightbarBreathing`、`lightbarProfileKnown`、`lightbarIdleTimerAc`、`lightbarIdleTimerDc`、`lightbarIdleTimerKnown`、`lightbarLastColorAc`、`lightbarLastColorDc`、`lightbarLastEffectAc`、`lightbarLastEffectDc` |
@@ -356,12 +357,12 @@ lightbarColor = R|G|B    # 三个 0–100 整数
 - `cpuPowerKnown` 不是「曾成功取得」标志：原厂默认始终已知，所以它恒 true，断连由 `connected` 表达。
 - `gpuPower` 固定四行 `{ mode,tgp,db }`，取 `GpuWalls` blob，缺失时铺原厂默认；`gpuPowerDefaults` 恒为 25/20、0/20、0/0、45/20，`gpuPowerKnown` 同样恒 true。0 表示该旋钮关闭。
 - blob 在 refresh 请求与每次 `cpuPower`/`gpuPower` 提交后重读；`status` 与 watch 帧只服务缓存快照，不触发重读——CLI 查墙要先 `refresh`。
-- 22 个 known 标志表示对应字段是否曾成功取得，初始 false；确认后读失败/断连不清除，字段保留上次有效值。
+- 23 个 known 标志表示对应字段是否曾成功取得，初始 false；确认后读失败/断连不清除，字段保留上次有效值。
 - 确认来源（一）：`benchmarkMode`/`auroraEnabled` 可由轮询或通知；`passiveCooling` 仅由 `SetState` 轮询确认，`PassiveCoolingMode` 推送未消费；键锁可由 refresh/回读/`KeyStateNotification`。
 - 确认来源（二）：`keyOsd` 只由注册表 `OSD\Enable` 确认；`displayMode` 由 refresh 回调；键盘/光条由 refresh/回读/对应通知；`fanCurveDefaults` 只由那一次 `RestoreFanCurve` 确认。`ApplySysMon` 只推进 `lastReadUtc` 与指标，不确认字段。
 - known 是有效性契约：缺键按 unknown，不得回退 false 或全局 `lastReadUtc`；缺键显示 `—` 是预期降级。
-- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 23 项、20 项已接管。
-- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`gpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`lightbarMultiColor`、`keyWinLock`、`keyFnLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
+- `catalog`：静态目录，不读硬件；六组 `performance`/`fan`/`lighting`/`shortcuts`/`display`/`battery`，`items` 含 `id`、`feature`（空串无特性门）、`takenOver`；当前 24 项、21 项已接管。
+- 已接管：`profile`、`benchmarkMode`、`passiveCooling`、`whisperMode`、`whisperFps`、`profileConfig`、`cpuPower`、`gpuPower`、`fanPower`、`keyboardLed`、`lightbarSingleColor`、`lightbarMultiColor`、`keyWinLock`、`keyFnLock`、`keyTouchpadLock`、`keyOsd`、`displayMode`、`displaySettings`、`vendorConsole`、`batteryMode`、`batteryChargeLimit`。
 - 能力项：`fanPower`（`FanPowerMode`）= 三档风扇模式 + 转速 + 默认曲线只读；`keyboardLed`（`KeyboardLedIndividualKeyControl`）= 整灯/单色/亮度；`lightbarSingleColor`（`LightbarSingleColor`）= 光条单色/呼吸/空闲/整体开关/分侧默认；`lightbarMultiColor`（`LightbarMultiColor`）= 每侧效果（含 Rainbow），厂商 feature 仍不声明，UI 门控继续用 `LightbarSingleColor`；`displaySettings` = 色彩编辑 + 管理开关 + 组件开关。
 - 未接管：`chassisLed`、逐键颜色/效果、厂商 `GetFanCurve`/`SetFanTable` 表接口；`keyNumPad`/`batteryChargeRate` 不在目录内（原因见 `docs/review-deferred.md`）。
 - `desired`：`set` 回读确认的项，值为规范串；`passiveCooling` 用启用语义；`profileConfig` 按档位覆盖，最后确认的一档保留；`lightbarEnabled`/`lightbarReset*` 不入 `desired`，确认后写入其实际子项。

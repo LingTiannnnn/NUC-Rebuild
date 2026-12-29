@@ -38,8 +38,11 @@ namespace NUCFix.Osd
                     if (status == 2) { text = "键盘亮度 100%"; return true; }
                     return false;
                 case "TouchpadOn":
-                case "DisableTouchpadToggle":
                     text = status != 0 ? "触控板 开" : "触控板 关";
+                    return true;
+                case "DisableTouchpadToggle":
+                    // status is the disable flag of the double-tap toggle key, not the body.
+                    text = status != 0 ? "触控板切换键 关" : "触控板切换键 开";
                     return true;
                 case "AirplaneMode":
                     text = status != 0 ? "飞行模式 开" : "飞行模式 关";

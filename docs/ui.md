@@ -41,7 +41,7 @@
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、风扇曲线编辑 |
 | 灯效 | `lighting` | 键盘背光 6 行、灯条 7 行 |
-| 快捷开关 | `shortcuts` | 左右两半：左 5 行（3 个 Core 写项 + 数字键盘 + 全屏吐司），右 4 行（3 个全局快捷键 + 控制台启动增强）；右半底部「退出控制台」按钮 |
+| 快捷开关 | `shortcuts` | 左右两半：左 6 行（4 个 Core 写项 + 数字键盘 + 全屏吐司），右 4 行（3 个全局快捷键 + 控制台启动增强）；右半底部「退出控制台」按钮 |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
@@ -184,6 +184,7 @@
 |---|---|---|
 | Windows 键 | 开/关 | Core `keyWinLock`，显示与写值反转（开→`false`） |
 | Fn 锁定 | 开/关 | Core `keyFnLock` |
+| 触控板切换键 | 开/关 | Core `keyTouchpadLock`，显示与写值反转（开→`false`） |
 | 屏显提示 | 开/关 | Core `keyOsd` |
 | 数字键盘 | 开/关 | UI 本地：系统 NumLock toggle |
 | 全屏时显示吐司 | 开/关 | `HKCU\Software\NUCFix\OsdShowInFullscreen` |
@@ -192,12 +193,13 @@
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
 | 控制台启动增强 | 开/关 | `HKCU\Software\NUCFix\UiResident`（默认关）；见「控制台驻留」 |
 
-- 前三行是 Core 写项，本组厂商项已全部接管；后六行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
+- 前四行是 Core 写项，本组厂商项已全部接管；后六行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
 - 右半行区下方是「退出控制台」按钮（固定宽 120，AutomationId `ExitConsoleButton`）：写入进行中第一次点击无效，空闲时直接结束本进程，驻留与否都适用。它与上一行间距等同行间间距。
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
 - 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；录入框内不参与 Tab 焦点屏蔽，`Ctrl+Tab` 与带 Alt 的组合照常录入；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
 - 数字键盘开＝87 键改键区出数字；写系统 NumLock toggle，不依赖后端、不进期望状态；屏显由本进程 Raw Input 直接触发。注入按键是异步的，同一帧读不到新态，所以应用后该行先停在用户选的值上，待某次刷新读到 toggle 与请求一致，再由通用的「staged 与实测相等才清」规则交还实测值——与其他开关同一条渲染链。
+- 触控板切换键＝触控板左上角双击切换键的启用/禁用（键盘 Fn 组合键不受它控制）；写厂商 `EnableKey(DisableTouchPadToggle)`，EC 禁用位与锁语义同向，显示与写值按启用开关反转；同键两次写入间隔 1 秒。应用不合成吐司，厂商 type-10 回调弹「触控板切换键 开/关」（禁用位反极性）；触控板本体开关在固件层、无软件写点，不接管，本体状态吐司走 `TouchpadOn`。
 - 充电速率不在能力目录内（厂商没有实现），不渲染控件也不显示为待接管。
 
 ## 屏显与热键
@@ -232,7 +234,7 @@
 |---|---|
 | 性能 | 关闭狂暴（如有）→ `profile` → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启狂暴（如有） |
 | 电池 | `batteryChargeLimit`（仅自定义）→ 自定义上限 |
-| 快捷开关 | Windows 键 → Fn 锁定 → 屏显提示；全屏偏好、驻留开关与热键在写序列结束后落注册表 |
+| 快捷开关 | Windows 键 → 触控板切换键 → Fn 锁定 → 屏显提示；全屏偏好、驻留开关与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 曲线（每个有改动的表一条 `fanCurve`）→ 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
 | 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
@@ -260,9 +262,9 @@ batteryMode=AcMode
 batteryChargeLimit=80
 ```
 
-- 范围：文件项（性能与电池全部已接管项）之外，主页恢复另按代码追加：功耗墙四档 CPU/GPU 原厂值（快照 `cpuPowerDefaults`/`gpuPowerDefaults`）、风扇曲线六表原厂基线（快照 `fanCurveBaseline`，写回基线即清自定义标记并移除期望键）、`keyWinLock=false`/`keyFnLock=true`/`keyOsd=false`、`vendorConsole=false`（屏蔽）、`displayModeManagement=false`、`displayMode=Video`、`displayModeRecover` 对 Gaming/Video/Reading/Custom（Standard 厂商不支持）、键盘背光六项（开、`FF0000`、外接/电池亮度 50、两侧空闲 0）、光条（`lightbarResetAc` + DC 显式写 `100|100|100`/Rainbow/空闲 0，呼吸关）。追加项按能力目录/特性/快照已知逐项跳过，不整批拒绝。
+- 范围：文件项（性能与电池全部已接管项）之外，主页恢复另按代码追加：功耗墙四档 CPU/GPU 原厂值（快照 `cpuPowerDefaults`/`gpuPowerDefaults`）、风扇曲线六表原厂基线（快照 `fanCurveBaseline`，写回基线即清自定义标记并移除期望键）、`keyWinLock=false`/`keyFnLock=true`/`keyTouchpadLock=false`/`keyOsd=false`、`vendorConsole=false`（屏蔽）、`displayModeManagement=false`、`displayMode=Video`、`displayModeRecover` 对 Gaming/Video/Reading/Custom（Standard 厂商不支持）、键盘背光六项（开、`FF0000`、外接/电池亮度 50、两侧空闲 0）、光条（`lightbarResetAc` + DC 显式写 `100|100|100`/Rainbow/空闲 0，呼吸关）。追加项按能力目录/特性/快照已知逐项跳过，不整批拒绝。
 - 顺序：`benchmarkMode`、`whisperMode` 先解锁守卫，墙与曲线 blob 先于任何 profile 写，再文件其余项，再键锁/显示/键盘/光条。收尾落本地偏好：全屏屏显关、全局快捷键关、控制台增强关、数字键盘关（仅在开时注入一次），并重读状态。
-- 不重置：两条热键绑定；触控板未接管。
+- 不重置：两条热键绑定；触控板本体状态（固件层，无软件写点）。
 - 确认弹窗列出文件项目标值与按域分组的追加摘要，并标注不适用项；确认后逐项发送，失败项继续并汇报，超时或断连停止并重读状态。
 - Whisper 关闭时跳过 `whisperFps`，充电上限非自定义时跳过 `batteryChargeLimit`；两项仍保留在文件中。
 - 文件缺失、版本/条目/值非法或含本机不支持项时不写硬件。
@@ -334,7 +336,7 @@ batteryChargeLimit=80
 | 组 | 字段 |
 |---|---|
 | 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`）、`group`、`groupState` |
-| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`featuresKnown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、23/20 |
+| 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`featuresKnown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、24/21 |
 | 键锁/OSD | `keyWinLock`/`keyWinLockKnown`、`keyFnLock`/`keyFnLockKnown`、`keyOsd`/`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdRunKeyPresent`、`osdProcessRunning`、`osdSyncError`、`shortcutRowCount`、`osdShowInFullscreen` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |
 | 显示开关 | `displayManagement`、`displayManagementKnown`、`displayVendorConsole`、`displayVendorConsoleRunning`、`displayEffectState`、`displayEffectText`、`vendorConsoleEnabled`、`vendorConsoleKnown`、`vendorConsoleRunning` |
@@ -367,10 +369,10 @@ batteryChargeLimit=80
 
 ## 边界
 
-- UI 只发意图：写请求经 Core 35 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
+- UI 只发意图：写请求经 Core 36 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
 - 六格全部可用；设备不支持、目录未知与特性未知不渲染控件、不发写请求。
 - 风扇接管三档 AC/DC 风扇模式、实时转速、默认曲线只读与六张曲线表的编辑（补丁在缺口接管，`GetFanCurve`/`SetFanTable` 本身仍是厂商缺陷，不修）。
-- 快捷开关接管 Windows 键、Fn 锁定、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。
+- 快捷开关接管 Windows 键、Fn 锁定、触控板切换键、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。
 - 显示设置接管组件开关、色彩管理、模式选择、五模式色彩编辑与恢复默认；物理生效依赖厂商色彩组件，屏蔽态只改存档与注册表。
 - 灯效接管键盘整灯/单色/两侧亮度/两侧空闲与灯条每侧颜色/效果、全局呼吸、两侧空闲、分侧开关；分侧开关行只暂存该侧颜色与效果，`lightbarEnabled` 是 Core 写项、UI 不渲染也不发；键盘开关关闭时回放只应用关闭与空闲；灯条熄灭以 `Monocolor` + `0|0|0` 回放。
 - 狂暴互斥由 UI 锁灰与 Core 写入口双层保证；Whisper 先风量后帧率。

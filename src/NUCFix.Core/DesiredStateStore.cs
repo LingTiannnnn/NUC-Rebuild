@@ -40,7 +40,7 @@ namespace NUCFix.Core
             "fanCurve.Standard.Cpu", "fanCurve.Standard.Gpu",
             "fanCurve.Quiet.Cpu", "fanCurve.Quiet.Gpu",
             "profileConfig.Performance", "profileConfig.Balanced", "profileConfig.BatterySaver",
-            "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock",
+            "profile", "passiveCooling", "whisperMode", "whisperFps", "keyWinLock", "keyFnLock", "keyTouchpadLock",
             "keyOsd", "displayMode", "displayModeManagement",
             "displayModeConfig.Standard", "displayModeConfig.Gaming", "displayModeConfig.Video",
             "displayModeConfig.Reading", "displayModeConfig.Custom",
@@ -94,7 +94,7 @@ namespace NUCFix.Core
             }
             return key == "profile" || key == "passiveCooling"
                 || key == "whisperMode" || key == "whisperFps"
-                || key == "keyWinLock" || key == "keyFnLock" || key == "keyOsd"
+                || key == "keyWinLock" || key == "keyFnLock" || key == "keyTouchpadLock" || key == "keyOsd"
                 || key == "displayMode" || key == "displayModeManagement"
                 || key == "keyboardLedsEnabled"
                 || key == "keyboardColor" || key == "keyboardBrightnessAc"
@@ -161,7 +161,7 @@ namespace NUCFix.Core
 
             if (item == "profile" || item == "passiveCooling"
                 || item == "whisperMode" || item == "whisperFps"
-                || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
+                || item == "keyWinLock" || item == "keyFnLock" || item == "keyTouchpadLock" || item == "keyOsd"
                 || item == "displayMode" || item == "displayModeManagement"
                 || item == "keyboardLedsEnabled"
                 || item == "keyboardColor" || item == "keyboardBrightnessAc"

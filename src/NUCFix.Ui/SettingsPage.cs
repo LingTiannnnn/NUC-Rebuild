@@ -58,6 +58,8 @@ namespace NUCFix.Ui
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyFnLock", "shortcuts", "Fn 锁定",
                 new string[] { "false", "true" }, BoolLabel),
+            new ControlSpec("keyTouchpadLock", "shortcuts", "触控板切换键",
+                new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyOsd", "shortcuts", "屏显提示（OSD）",
                 new string[] { "false", "true" }, BoolLabel),
             new ControlSpec("keyboardLedsEnabled", "lighting", "键盘背光",
@@ -185,7 +187,7 @@ namespace NUCFix.Ui
             if (spec == null) return null;
 
             if (item == "benchmarkMode" || item == "passiveCooling"
-                || item == "keyWinLock" || item == "keyFnLock" || item == "keyOsd"
+                || item == "keyWinLock" || item == "keyFnLock" || item == "keyTouchpadLock" || item == "keyOsd"
                 || item == "numLock"
                 || item == "osdFullscreen"
                 || item == "uiResident"
@@ -667,6 +669,8 @@ namespace NUCFix.Ui
             {
                 string win = StagedValue("keyWinLock");
                 if (win.Length > 0) changes.Add(Change("keyWinLock", win == "true" ? "false" : "true"));
+                string touchpad = StagedValue("keyTouchpadLock");
+                if (touchpad.Length > 0) changes.Add(Change("keyTouchpadLock", touchpad == "true" ? "false" : "true"));
                 AddStaged(changes, "keyFnLock");
                 AddStaged(changes, "keyOsd");
             }
@@ -985,7 +989,7 @@ namespace NUCFix.Ui
                 halves.Children.Add(right);
                 _rowsPanel.Children.Add(halves);
 
-                AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyOsd", "osdFullscreen" }, left);
+                AddShortcutRows(new string[] { "keyWinLock", "keyFnLock", "numLock", "keyTouchpadLock", "keyOsd", "osdFullscreen" }, left);
                 AddShortcutRows(new string[] { "hotkeyEnabled", "hotkeyProfileNext", "hotkeyBenchmark", "uiResident" }, right);
 
                 Button exit = Theme.OutlinedButton("退出控制台", delegate { RequestExit(); });
@@ -1142,7 +1146,10 @@ namespace NUCFix.Ui
                     (string.IsNullOrEmpty(catalogItem.Feature) ? _connected : _features.Contains(catalogItem.Feature));
                 if (row.Spec.Item == "numLock" || row.Spec.Item == "osdFullscreen" || row.Spec.Item == "uiResident"
                     || row.Spec.Item == "hotkeyEnabled"
-                    || row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark")
+                    || row.Spec.Item == "hotkeyProfileNext" || row.Spec.Item == "hotkeyBenchmark"
+                    // The vendor declares no feature for EnableKey(DisableTouchPadToggle);
+                    // support is probe-verified, so the row must not gate on features/connect.
+                    || row.Spec.Item == "keyTouchpadLock")
                     row.Supported = true;
 
                 string live;
@@ -1483,6 +1490,12 @@ namespace NUCFix.Ui
             {
                 if (!UiState.GetBool(snapshot, "keyWinLockKnown")) return false;
                 value = UiState.GetBool(snapshot, "keyWinLock") ? "false" : "true";
+                return true;
+            }
+            if (spec.Item == "keyTouchpadLock")
+            {
+                if (!UiState.GetBool(snapshot, "keyTouchpadLockKnown")) return false;
+                value = UiState.GetBool(snapshot, "keyTouchpadLock") ? "false" : "true";
                 return true;
             }
             if (spec.Item == "osdFullscreen")

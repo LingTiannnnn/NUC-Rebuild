@@ -35,6 +35,8 @@ namespace NUCFix.Core
         private bool _keyWinLockKnown;
         private bool _keyFnLock;
         private bool _keyFnLockKnown;
+        private bool _keyTouchpadLock;
+        private bool _keyTouchpadLockKnown;
         private bool _keyOsd;
         private bool _keyOsdKnown;
         private long _osdSeq;
@@ -390,7 +392,7 @@ namespace NUCFix.Core
             }
         }
 
-        // A bulk key read confirms both locks at once; other key types are not tracked here.
+        // A bulk key read confirms the tracked locks at once; other key types are not tracked here.
         public void SetKeyStates(List<KeyState> keys)
         {
             lock (_gate)
@@ -411,6 +413,11 @@ namespace NUCFix.Core
                             _keyFnLock = key.State;
                             _keyFnLockKnown = true;
                         }
+                        else if (key.Type == KeyType.DisableTouchPadToggle)
+                        {
+                            _keyTouchpadLock = key.State;
+                            _keyTouchpadLockKnown = true;
+                        }
                     }
                 }
                 MarkRead();
@@ -430,6 +437,11 @@ namespace NUCFix.Core
                 {
                     _keyFnLock = state;
                     _keyFnLockKnown = true;
+                }
+                else if (type == KeyType.DisableTouchPadToggle)
+                {
+                    _keyTouchpadLock = state;
+                    _keyTouchpadLockKnown = true;
                 }
                 else
                 {
@@ -1385,6 +1397,8 @@ namespace NUCFix.Core
                 snap["keyWinLockKnown"] = _keyWinLockKnown;
                 snap["keyFnLock"] = _keyFnLock;
                 snap["keyFnLockKnown"] = _keyFnLockKnown;
+                snap["keyTouchpadLock"] = _keyTouchpadLock;
+                snap["keyTouchpadLockKnown"] = _keyTouchpadLockKnown;
                 snap["keyOsd"] = _keyOsd;
                 snap["keyOsdKnown"] = _keyOsdKnown;
                 snap["osdSeq"] = _osdSeq;

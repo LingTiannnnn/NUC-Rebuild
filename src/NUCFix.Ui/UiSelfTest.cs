@@ -1359,7 +1359,7 @@ namespace NUCFix.Ui
             snapshot["catalog"] = FakeCatalog();
 
             CatalogModel catalog = CatalogModel.Parse(snapshot);
-            Check(report, ref failures, catalog.Present && catalog.ItemCount == 7 && catalog.TakenOverCount == 6,
+            Check(report, ref failures, catalog.Present && catalog.ItemCount == 8 && catalog.TakenOverCount == 7,
                 "catalog: groups and item counts parse");
 
             HashSet<string> features = CatalogModel.FeatureSet(snapshot);
@@ -1391,7 +1391,7 @@ namespace NUCFix.Ui
                 "catalog: the six tiles render the takeover, unsupported and pending states");
             Check(report, ref failures, page.ReadyTileCount == 2 && page.UnsupportedTileCount == 1 &&
                 page.PendingTileCount == 3 && page.UnknownTileCount == 0 &&
-                page.CatalogItems == 7 && page.CatalogTakenOver == 6,
+                page.CatalogItems == 8 && page.CatalogTakenOver == 7,
                 "catalog: tile and catalog counts are exposed");
 
             ControlPage bare = new ControlPage(new MessageLog());
@@ -1408,7 +1408,7 @@ namespace NUCFix.Ui
             ControlPage unreadFeatures = new ControlPage(new MessageLog());
             unreadFeatures.SetCatalog(catalog, noFeatures, true, false);
             Check(report, ref failures, unreadFeatures.TileState("fan") == "unknown" &&
-                unreadFeatures.TileState("shortcuts") == "unknown" &&
+                unreadFeatures.TileState("shortcuts") == "ready" &&
                 unreadFeatures.TileState("performance") == "ready" &&
                 unreadFeatures.UnsupportedTileCount == 0 &&
                 unreadFeatures.TileBadgeText(1) == "特性未知",
@@ -1435,6 +1435,7 @@ namespace NUCFix.Ui
             {
                 FakeCatalogItem("keyWinLock", "KeyWinLock", true),
                 FakeCatalogItem("keyFnLock", "KeyFnLock", true),
+                FakeCatalogItem("keyTouchpadLock", "", true),
                 FakeCatalogItem("keyOsd", "KeyOSD", true)
             }));
             groups.Add(FakeCatalogGroup("display", new object[0]));
@@ -1669,6 +1670,7 @@ namespace NUCFix.Ui
             List<CatalogItem> items = new List<CatalogItem>();
             items.Add(new CatalogItem("shortcuts", "keyWinLock", "KeyWinLock", true));
             items.Add(new CatalogItem("shortcuts", "keyFnLock", "KeyFnLock", true));
+            items.Add(new CatalogItem("shortcuts", "keyTouchpadLock", "", true));
             items.Add(new CatalogItem("shortcuts", "keyOsd", "KeyOSD", true));
 
             Dictionary<string, object> snapshot = Snapshot(true, true, "");
@@ -1676,6 +1678,8 @@ namespace NUCFix.Ui
             snapshot["keyWinLockKnown"] = true;
             snapshot["keyFnLock"] = false;
             snapshot["keyFnLockKnown"] = true;
+            snapshot["keyTouchpadLock"] = false;
+            snapshot["keyTouchpadLockKnown"] = true;
             snapshot["keyOsd"] = false;
             snapshot["keyOsdKnown"] = true;
 
@@ -1687,32 +1691,37 @@ namespace NUCFix.Ui
             SettingsPage page = new SettingsPage();
             page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
             // The numpad row reads the real system toggle, so its current value is not asserted.
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 9 &&
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 10 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
-                page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "屏显提示（OSD）" &&
-                page.RowLabel(4) == "全屏时显示OSD" && page.RowLabel(5) == "全局快捷键" &&
-                page.RowLabel(6) == "切换档位快捷键" &&
-                page.RowLabel(7) == "狂暴模式快捷键" && page.RowLabel(8) == "控制台启动增强" &&
+                page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "触控板切换键" &&
+                page.RowLabel(4) == "屏显提示（OSD）" &&
+                page.RowLabel(5) == "全屏时显示OSD" && page.RowLabel(6) == "全局快捷键" &&
+                page.RowLabel(7) == "切换档位快捷键" &&
+                page.RowLabel(8) == "狂暴模式快捷键" && page.RowLabel(9) == "控制台启动增强" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
                 page.RowState(5) == "ready" && page.RowState(6) == "ready" &&
                 page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
+                page.RowState(9) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
-                page.RowCurrent(3) == "当前：关",
-                "shortcuts: numpad sits above the OSD rows and the switches render live state");
+                page.RowCurrent(3) == "当前：开" && page.RowCurrent(4) == "当前：关",
+                "shortcuts: touchpad toggle key sits under numpad and the switches render live state");
 
             Check(report, ref failures, page.SelectValue("keyWinLock", "true") &&
+                page.SelectValue("keyTouchpadLock", "false") &&
                 page.SelectValue("keyFnLock", "true") &&
                 page.SelectValue("keyOsd", "true") &&
-                page.PendingChanges().Count == 3 &&
+                page.PendingChanges().Count == 4 &&
                 page.PendingChanges()[0].Key == "keyWinLock" &&
                 page.PendingChanges()[0].Value == "false" &&
-                page.PendingChanges()[1].Key == "keyFnLock" &&
+                page.PendingChanges()[1].Key == "keyTouchpadLock" &&
                 page.PendingChanges()[1].Value == "true" &&
-                page.PendingChanges()[2].Key == "keyOsd" &&
+                page.PendingChanges()[2].Key == "keyFnLock" &&
                 page.PendingChanges()[2].Value == "true" &&
+                page.PendingChanges()[3].Key == "keyOsd" &&
+                page.PendingChanges()[3].Value == "true" &&
                 page.ApplyButton.IsEnabled,
-                "shortcuts: staged switches keep the fixed order and invert the Windows-key write");
+                "shortcuts: staged switches keep the fixed order and invert the enable-switch writes");
 
             Check(report, ref failures, SystemNumLock.NeedsPress(false, true)
                 && SystemNumLock.NeedsPress(true, false)
@@ -1724,16 +1733,16 @@ namespace NUCFix.Ui
             string numLockTarget = SystemNumLock.IsOn() ? "false" : "true";
             Check(report, ref failures, page.SelectValue("numLock", numLockTarget) &&
                 page.StagedNumLockPreference() == numLockTarget &&
-                page.PendingChanges().Count == 3 &&
+                page.PendingChanges().Count == 4 &&
                 page.ApplyButton.IsEnabled,
                 "shortcuts: the numpad preference stages locally without a Core write");
-            Check(report, ref failures, page.RowSelected(3) == numLockTarget,
+            Check(report, ref failures, page.RowSelected(2) == numLockTarget,
                 "shortcuts: the numpad row renders the staged value before applying");
 
             string fullscreenTarget = SettingsPage.ReadFullscreenFlag() ? "false" : "true";
             Check(report, ref failures, page.SelectValue("osdFullscreen", fullscreenTarget) &&
                 page.StagedFullscreenPreference() == fullscreenTarget &&
-                page.PendingChanges().Count == 3 &&
+                page.PendingChanges().Count == 4 &&
                 page.ApplyButton.IsEnabled,
                 "shortcuts: the fullscreen preference stages locally without a Core write");
 
@@ -1743,7 +1752,7 @@ namespace NUCFix.Ui
             Check(report, ref failures, page.SelectValue("hotkeyEnabled", hotkeyToggleTarget) &&
                 page.SelectValue("hotkeyProfileNext", bindingTarget) &&
                 page.HasStagedHotkeys() &&
-                page.PendingChanges().Count == 3 &&
+                page.PendingChanges().Count == 4 &&
                 page.ApplyButton.IsEnabled,
                 "shortcuts: hotkey preferences stage locally without a Core write");
             Check(report, ref failures, !page.SelectValue("hotkeyProfileNext", "K") &&
@@ -1754,17 +1763,23 @@ namespace NUCFix.Ui
                 && ControlSpec.CanonicalValue("benchmarkToggle", "true") == "true"
                 && ControlSpec.CanonicalValue("profileNext", "false") == null,
                 "shortcuts: the hotkey command items canonicalize to a trigger for the write sequence");
+            Check(report, ref failures, ControlSpec.Find("keyTouchpadLock") != null
+                && ControlSpec.CanonicalValue("keyTouchpadLock", "true") == "true"
+                && ControlSpec.CanonicalValue("keyTouchpadLock", "false") == "false"
+                && ControlSpec.CanonicalValue("keyTouchpadLock", "on") == null,
+                "shortcuts: the touchpad toggle key item canonicalizes as a bool lock");
 
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 9 &&
+            Check(report, ref failures, unreadPage.RowCount == 10 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "ready" && unreadPage.RowState(3) == "unknown" &&
-                unreadPage.RowState(4) == "ready" && unreadPage.RowState(5) == "ready" &&
+                unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "ready" &&
                 unreadPage.RowState(6) == "ready" && unreadPage.RowState(7) == "ready" &&
-                unreadPage.RowState(8) == "ready" &&
+                unreadPage.RowState(8) == "ready" && unreadPage.RowState(9) == "ready" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(3) &&
+                !unreadPage.RowEnabled(4) &&
                 unreadPage.RowEnabled(2) &&
                 !unreadPage.SelectValue("keyWinLock", "true") &&
                 !unreadPage.SelectValue("keyOsd", "true") &&
@@ -1774,14 +1789,14 @@ namespace NUCFix.Ui
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 9 &&
+            Check(report, ref failures, unsupported.RowCount == 10 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
-                unsupported.RowState(2) == "ready" && unsupported.RowState(3) == "unsupported" &&
-                unsupported.RowState(4) == "ready" && unsupported.RowState(5) == "ready" &&
+                unsupported.RowState(2) == "ready" && unsupported.RowState(3) == "ready" &&
+                unsupported.RowState(4) == "unsupported" && unsupported.RowState(5) == "ready" &&
                 unsupported.RowState(6) == "ready" && unsupported.RowState(7) == "ready" &&
-                unsupported.RowState(8) == "ready" &&
-                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(3) &&
-                unsupported.RowEnabled(2) &&
+                unsupported.RowState(8) == "ready" && unsupported.RowState(9) == "ready" &&
+                !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(4) &&
+                unsupported.RowEnabled(2) && unsupported.RowEnabled(3) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
                 !unsupported.SelectValue("keyOsd", "true") &&
                 unsupported.PendingChanges().Count == 0,
@@ -1789,7 +1804,7 @@ namespace NUCFix.Ui
 
             SettingsPage disconnected = new SettingsPage();
             disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
-            Check(report, ref failures, disconnected.RowCount == 9 &&
+            Check(report, ref failures, disconnected.RowCount == 10 &&
                 disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
                 disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
                 disconnected.RowState(4) == "locked" && !disconnected.RowEnabled(4) &&
@@ -1797,6 +1812,7 @@ namespace NUCFix.Ui
                 disconnected.RowState(6) == "locked" && !disconnected.RowEnabled(6) &&
                 disconnected.RowState(7) == "locked" && !disconnected.RowEnabled(7) &&
                 disconnected.RowState(8) == "locked" && !disconnected.RowEnabled(8) &&
+                disconnected.RowState(9) == "locked" && !disconnected.RowEnabled(9) &&
                 !disconnected.SelectValue("numLock", "true") &&
                 !disconnected.SelectValue("keyOsd", "true") &&
                 !disconnected.SelectValue("hotkeyProfileNext", "Ctrl+Shift+Alt+J") &&
@@ -1813,7 +1829,7 @@ namespace NUCFix.Ui
                 page.ApplyFullscreenPreference();
                 page.ApplyCompleted(0, 0, false, "");
                 Check(report, ref failures, SettingsPage.ReadFullscreenFlag() == (fullscreenTarget == "true") &&
-                    page.RowCurrent(4) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
+                    page.RowCurrent(5) == (fullscreenTarget == "true" ? "当前：开" : "当前：关") &&
                     page.StagedFullscreenPreference().Length == 0,
                     "shortcuts: applying writes the fullscreen preference and clears its staging");
                 // The numpad row reads a system toggle that reacts to the injected key off-frame,
@@ -1823,7 +1839,7 @@ namespace NUCFix.Ui
                     "shortcuts: a completed apply keeps the numpad row on the requested value");
                 string numLockLive = SystemNumLock.IsOn() ? "true" : "false";
                 Check(report, ref failures, page.SelectValue("numLock", numLockLive) &&
-                    page.RowSelected(3) == numLockLive,
+                    page.RowSelected(2) == numLockLive,
                     "shortcuts: reselecting the numpad live value hands the row back to the toggle read");
                 SettingsPage.WriteFullscreenFlag(originalFullscreen);
             }
@@ -1864,7 +1880,7 @@ namespace NUCFix.Ui
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     .Invoke(cleared, new object[] { "hotkeyBenchmark", "" });
                 Check(report, ref failures,
-                    cleared.RowState(7) == "staged" && cleared.RowSelected(7) == HotkeySpec.Off &&
+                    cleared.RowState(8) == "staged" && cleared.RowSelected(8) == HotkeySpec.Off &&
                     cleared.HasStagedHotkeys() && cleared.ApplyButton.IsEnabled,
                     "shortcuts: clearing a hotkey stages an explicit off and lights apply");
                 Check(report, ref failures,
@@ -1881,7 +1897,7 @@ namespace NUCFix.Ui
                 cleared.ApplyCompleted(0, 0, false, "");
                 Check(report, ref failures,
                     SettingsPage.ReadHotkeyBinding("hotkeyBenchmark") == HotkeySpec.Off &&
-                    cleared.RowCurrent(7) == "当前：未设置" && cleared.RowState(7) == "ready",
+                    cleared.RowCurrent(8) == "当前：未设置" && cleared.RowState(8) == "ready",
                     "shortcuts: applying a cleared hotkey writes an empty value and reads back off");
                 Check(report, ref failures,
                     cleared.SelectValue("hotkeyBenchmark", HotkeySpec.Off) &&
@@ -1989,6 +2005,8 @@ namespace NUCFix.Ui
                 snapshot["keyWinLockKnown"] = true;
                 snapshot["keyFnLock"] = false;
                 snapshot["keyFnLockKnown"] = true;
+                snapshot["keyTouchpadLock"] = false;
+                snapshot["keyTouchpadLockKnown"] = true;
                 snapshot["keyOsd"] = false;
                 snapshot["keyOsdKnown"] = true;
                 snapshot["osdSeq"] = 0;
@@ -1997,8 +2015,8 @@ namespace NUCFix.Ui
                 CallWindow(window, "OpenTile", "shortcuts");
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
-                    UiState.GetInt(dump, "shortcutRowCount") == 9,
-                    "osd dump: the shortcuts page renders nine rows");
+                    UiState.GetInt(dump, "shortcutRowCount") == 10,
+                    "osd dump: the shortcuts page renders ten rows");
                 SettingsPage shortcutsPage = (SettingsPage)typeof(MainWindow)
                     .GetProperty("_settingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
                 Check(report, ref failures, shortcutsPage != null && shortcutsPage.ExitButton != null
@@ -4088,7 +4106,7 @@ namespace NUCFix.Ui
                 CallWindow(window, "OnRestoreDefaults");
 
                 Dictionary<string, object> dump = ReadDump(dumpPath);
-                Check(report, ref failures, client.Requests.Count == 42 &&
+                Check(report, ref failures, client.Requests.Count == 43 &&
                     client.Requests[0].Key == "benchmarkMode" && client.Requests[0].Value == "false" &&
                     client.Requests[1].Key == "whisperMode" && client.Requests[1].Value == "Off" &&
                     client.Requests[2].Key == "cpuPower" && client.Requests[2].Value == "Performance|65|90" &&
@@ -4102,26 +4120,27 @@ namespace NUCFix.Ui
                     client.Requests[21].Key == "batteryMode" && client.Requests[21].Value == "AcMode" &&
                     client.Requests[22].Key == "keyWinLock" && client.Requests[22].Value == "false" &&
                     client.Requests[23].Key == "keyFnLock" && client.Requests[23].Value == "true" &&
-                    client.Requests[24].Key == "keyOsd" && client.Requests[24].Value == "false" &&
-                    client.Requests[25].Key == "vendorConsole" && client.Requests[25].Value == "false" &&
-                    client.Requests[26].Key == "displayModeManagement" && client.Requests[26].Value == "false" &&
-                    client.Requests[27].Key == "displayModeRecover" && client.Requests[27].Value == "Gaming" &&
-                    client.Requests[30].Key == "displayModeRecover" && client.Requests[30].Value == "Custom" &&
-                    client.Requests[31].Key == "displayMode" && client.Requests[31].Value == "Video" &&
-                    client.Requests[32].Key == "keyboardLedsEnabled" && client.Requests[32].Value == "true" &&
-                    client.Requests[33].Key == "keyboardColor" && client.Requests[33].Value.ToUpperInvariant() == "FF0000" &&
-                    client.Requests[38].Key == "lightbarResetAc" && client.Requests[38].Value == "true" &&
-                    client.Requests[39].Key == "lightbarColorDc" && client.Requests[39].Value == "100|100|100" &&
-                    client.Requests[41].Key == "lightbarIdleTimerDc" && client.Requests[41].Value == "0",
+                    client.Requests[24].Key == "keyTouchpadLock" && client.Requests[24].Value == "false" &&
+                    client.Requests[25].Key == "keyOsd" && client.Requests[25].Value == "false" &&
+                    client.Requests[26].Key == "vendorConsole" && client.Requests[26].Value == "false" &&
+                    client.Requests[27].Key == "displayModeManagement" && client.Requests[27].Value == "false" &&
+                    client.Requests[28].Key == "displayModeRecover" && client.Requests[28].Value == "Gaming" &&
+                    client.Requests[31].Key == "displayModeRecover" && client.Requests[31].Value == "Custom" &&
+                    client.Requests[32].Key == "displayMode" && client.Requests[32].Value == "Video" &&
+                    client.Requests[33].Key == "keyboardLedsEnabled" && client.Requests[33].Value == "true" &&
+                    client.Requests[34].Key == "keyboardColor" && client.Requests[34].Value.ToUpperInvariant() == "FF0000" &&
+                    client.Requests[39].Key == "lightbarResetAc" && client.Requests[39].Value == "true" &&
+                    client.Requests[40].Key == "lightbarColorDc" && client.Requests[40].Value == "100|100|100" &&
+                    client.Requests[42].Key == "lightbarIdleTimerDc" && client.Requests[42].Value == "0",
                     "defaults: guard unlockers lead, then wall/curve blobs, file items, and extended defaults");
                 Check(report, ref failures, UiState.GetInt(dump, "defaultsConfirmations") == 1 &&
                     UiState.GetString(dump, "lastDefaultsUtc").Length > 0 &&
                     UiState.GetString(dump, "defaultsState") == "done" &&
-                    UiState.GetInt(dump, "defaultsApplied") == 42 &&
+                    UiState.GetInt(dump, "defaultsApplied") == 43 &&
                     UiState.GetInt(dump, "defaultsFailed") == 0 &&
                     UiState.GetInt(dump, "defaultsSkipped") == 2 &&
-                    UiState.GetInt(dump, "writeConfirmed") == 42 &&
-                    UiState.GetString(dump, "lastMessage").IndexOf("42 成功", StringComparison.Ordinal) >= 0 &&
+                    UiState.GetInt(dump, "writeConfirmed") == 43 &&
+                    UiState.GetString(dump, "lastMessage").IndexOf("43 成功", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("平衡", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("关闭", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("100%", StringComparison.Ordinal) >= 0 &&
@@ -4162,10 +4181,10 @@ namespace NUCFix.Ui
                 CallWindow(failed, "OnSnapshot", DefaultsSnapshot(), false, false);
                 CallWindow(failed, "OnRestoreDefaults");
                 Dictionary<string, object> failDump = ReadDump(failPath);
-                Check(report, ref failures, failClient.Requests.Count == 42 &&
+                Check(report, ref failures, failClient.Requests.Count == 43 &&
                     UiState.GetString(failDump, "defaultsState") == "failed" &&
-                    UiState.GetInt(failDump, "defaultsFailed") == 42 &&
-                    UiState.GetString(failDump, "lastMessage").IndexOf("42 失败", StringComparison.Ordinal) >= 0,
+                    UiState.GetInt(failDump, "defaultsFailed") == 43 &&
+                    UiState.GetString(failDump, "lastMessage").IndexOf("43 失败", StringComparison.Ordinal) >= 0,
                     "defaults: a failing item does not stop the remaining writes");
 
                 MainWindow locked = new MainWindow("NUCFix.UiSelftest.Unused", 1000, lockPath, false);
@@ -4183,11 +4202,11 @@ namespace NUCFix.Ui
                 CallWindow(locked, "OnSnapshot", lockedSnapshot, false, false);
                 CallWindow(locked, "OnRestoreDefaults");
                 Dictionary<string, object> lockDump = ReadDump(lockPath);
-                Check(report, ref failures, guardClient.Requests.Count == 42 &&
+                Check(report, ref failures, guardClient.Requests.Count == 43 &&
                     guardClient.Requests[0].Key == "benchmarkMode" &&
                     guardClient.GuardedFailures == 0 &&
                     UiState.GetString(lockDump, "defaultsState") == "done" &&
-                    UiState.GetInt(lockDump, "defaultsApplied") == 42 &&
+                    UiState.GetInt(lockDump, "defaultsApplied") == 43 &&
                     UiState.GetInt(lockDump, "defaultsFailed") == 0,
                     "defaults: a benchmark-on machine clears the gate before the guarded items");
 
@@ -4637,6 +4656,7 @@ namespace NUCFix.Ui
             {
                 FakeCatalogItem("keyWinLock", "KeyWinLock", true),
                 FakeCatalogItem("keyFnLock", "KeyFnLock", true),
+                FakeCatalogItem("keyTouchpadLock", "", true),
                 FakeCatalogItem("keyOsd", "KeyOSD", true)
             }));
             groups.Add(FakeCatalogGroup("display", new object[]

@@ -105,8 +105,9 @@ namespace NUCFix.Osd
                 "osd codes: keyboard brightness is a three-level percent");
             Check(OsdCodes.Describe("TouchpadOn", 1) == "触控板 开"
                 && OsdCodes.Describe("TouchpadOn", 0) == "触控板 关"
-                && OsdCodes.Describe("DisableTouchpadToggle", 1) == "触控板 开",
-                "osd codes: touchpad types are same-direction");
+                && OsdCodes.Describe("DisableTouchpadToggle", 1) == "触控板切换键 关"
+                && OsdCodes.Describe("DisableTouchpadToggle", 0) == "触控板切换键 开",
+                "osd codes: touchpad body same-direction, toggle-key disable inverted");
             Check(OsdCodes.Describe("AirplaneMode", 1) == "飞行模式 开"
                 && OsdCodes.Describe("AirplaneMode", 0) == "飞行模式 关",
                 "osd codes: airplane mode is same-direction");
@@ -382,6 +383,8 @@ namespace NUCFix.Osd
                 "osd text: lock toasts colour only the state word");
             Check(Split("触控板 开", "触控板 ", "开", OsdText.On)
                 && Split("触控板 关", "触控板 ", "关", OsdText.Off)
+                && Split("触控板切换键 开", "触控板切换键 ", "开", OsdText.On)
+                && Split("触控板切换键 关", "触控板切换键 ", "关", OsdText.Off)
                 && Split("飞行模式 开", "飞行模式 ", "开", OsdText.On)
                 && Split("飞行模式 关", "飞行模式 ", "关", OsdText.Off)
                 && Split("麦克风静音 开", "麦克风静音 ", "开", OsdText.On)
@@ -408,7 +411,8 @@ namespace NUCFix.Osd
                 "osd text: an empty wording produces no segment");
 
             string[] all = { "性能", "平衡", "省电", "Win 键已锁定", "Win 键已解锁",
-                "Fn 键已锁定", "Fn 键已解锁", "触控板 开", "触控板 关", "飞行模式 开", "飞行模式 关",
+                "Fn 键已锁定", "Fn 键已解锁", "触控板 开", "触控板 关",
+                "触控板切换键 开", "触控板切换键 关", "飞行模式 开", "飞行模式 关",
                 "麦克风静音 开", "麦克风静音 关", "大写锁定 开", "大写锁定 关",
                 "数字键盘 开", "数字键盘 关",
                 "电源已连接", "电源已断开", "键盘亮度 0%", "键盘亮度 50%", "键盘亮度 100%",

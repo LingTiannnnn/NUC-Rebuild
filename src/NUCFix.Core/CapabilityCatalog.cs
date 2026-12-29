@@ -7,7 +7,7 @@ namespace NUCFix.Core
         public static readonly string[] TakenOverItems = new string[]
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "cpuPower", "gpuPower", "fanPower", "keyboardLed", "lightbarSingleColor", "lightbarMultiColor", "keyWinLock", "keyFnLock",
+            "profileConfig", "cpuPower", "gpuPower", "fanPower", "keyboardLed", "lightbarSingleColor", "lightbarMultiColor", "keyWinLock", "keyFnLock", "keyTouchpadLock",
             "keyOsd", "displayMode", "displaySettings", "vendorConsole", "batteryMode", "batteryChargeLimit"
         };
 
@@ -50,6 +50,7 @@ namespace NUCFix.Core
             {
                 Item("keyWinLock", "KeyWinLock", true),
                 Item("keyFnLock", "KeyFnLock", true),
+                Item("keyTouchpadLock", "", true),
                 Item("keyOsd", "KeyOSD", true)
             }));
 

@@ -38,7 +38,7 @@ namespace NUCFix.Core
         public static readonly string[] KnownItems =
         {
             "profile", "benchmarkMode", "passiveCooling", "whisperMode", "whisperFps",
-            "profileConfig", "cpuPower", "gpuPower", "fanCurve", "keyWinLock", "keyFnLock", "keyOsd", "displayMode", "vendorConsole",
+            "profileConfig", "cpuPower", "gpuPower", "fanCurve", "keyWinLock", "keyFnLock", "keyTouchpadLock", "keyOsd", "displayMode", "vendorConsole",
             "displayModeConfig", "displayModeRecover", "displayModeManagement",
             "batteryMode", "batteryChargeLimit",
             "keyboardLedsEnabled", "keyboardColor", "keyboardBrightnessAc", "keyboardBrightnessDc",
@@ -379,7 +379,7 @@ namespace NUCFix.Core
 
         private static bool IsKeyLockItem(string item)
         {
-            return item == "keyWinLock" || item == "keyFnLock";
+            return item == "keyWinLock" || item == "keyFnLock" || item == "keyTouchpadLock";
         }
 
         // The vendor service debounces a repeated write of the same key (~800 ms observed),
@@ -735,6 +735,14 @@ namespace NUCFix.Core
                 return;
             }
 
+            if (item == "keyTouchpadLock")
+            {
+                // EC bit3 disables the touchpad's double-tap toggle key; it is already a
+                // disable flag, so lock semantics pass through without inversion.
+                client.EnableKey(KeyType.DisableTouchPadToggle, canonical == "true");
+                return;
+            }
+
             if (item == "keyOsd")
             {
                 client.SetOsdEnabled(canonical == "true");
@@ -930,6 +938,7 @@ namespace NUCFix.Core
 
             if (item == "keyWinLock") return client.ReadKeyState(KeyType.WinKey) ? "false" : "true";
             if (item == "keyFnLock") return client.ReadKeyState(KeyType.FnKey) ? "true" : "false";
+            if (item == "keyTouchpadLock") return client.ReadKeyState(KeyType.DisableTouchPadToggle) ? "true" : "false";
 
             if (item == "keyOsd")
             {

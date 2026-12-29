@@ -224,6 +224,8 @@ WCFUniwillConsoleService::_OGKyMT4qcSt7DHYQ6TRtVn5fjOi -> ConsoleRegisterWhisper
 - 屏显开关：`EnableOnScreenDisplay(bool)` 置静态标志并写 `HKLM\SOFTWARE\Uniwill\OSD\Enable`（DWord 1/0），注册表是唯一回读源。
 - 事件源：同一标志门控 `OsdCodeReportHandler`；开启态写 FnKey 收到 1 条 `OsdNotification`，关闭态 0 条；WCF 写键锁也触发屏显事件，不只物理热键。
 - 服务端 `UWOSD::Osd_Event` 全是 EC 码分派（读 ACPI → 执行动作 → 上报），没有渲染代码；渲染原本是 NSS 的事。
+- 触控板有两个切换键：键盘 Fn 组合键不受 EC bit3 控制；触控板左上角双击切换键受 `EnableKey(DisableTouchPadToggle)`（EC 1958 bit6）控制。该位只影响双击键与 type-10 吐司，不碰本体、不碰镜像；NSS 的触控板行（资源名 `TrackPadString`）接的就是该位。
+- 本体切换在固件/驱动层：物理生效 + 写 HKCU `PrecisionTouchPad\Status\Enabled` 镜像 + 报 `TouchpadOn`(2)。外部写镜像（含 `WM_SETTINGCHANGE` 广播）无物理效果；`UniwillConsoleShell` 启动只监控该镜像键，变化时读 `Enabled` 经 `ReportTouchStatus` 上报，是本体吐司的来源。
 
 status 极性按类型不同，不能统一取反：
 
@@ -232,7 +234,8 @@ status 极性按类型不同，不能统一取反：
 | `WindowsKeyLock`(6) | 启用标志：锁定写上报 0、解锁 1 | 反向文案（0→已锁定） |
 | `FnLock`(3) | 未锁定=1，锁定=0 | 反向 |
 | `CapsLock`(5) | 开=0；vendor status 实测不可靠 | 屏显进程 Raw Input 本地触发，文案取系统 `GetKeyState(VK_CAPITAL)` |
-| `TouchpadOn`(2)/`DisableTouchpadToggle`(10) | `state?1:0` | 同向 |
+| `TouchpadOn`(2) | `state?1:0`，本体状态（固件层切换写镜像并上报） | 同向 |
+| `DisableTouchpadToggle`(10) | 禁用标志：1=双击切换键被禁用 | 反向文案（1→切换键 关） |
 | `AirplaneMode`(1) | `SwitchAirplane()` 结果 | 同向 |
 | `PerformanceMode`(0) | `SwitchNextProfileIndex()` 即 `ProfileIndex`（1/2/3） | 性能档吐司；Whisper 开启时先关覆盖再返回保留档 |
 | `RGBKeyboardBrightness`(9) | `FnCycleLight()` 返回元组 `Item2`，循环 1→2→0，对应 0/50/100% | 亮度吐司 |

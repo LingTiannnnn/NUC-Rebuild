@@ -183,7 +183,7 @@ function Set-SystemNumLock([bool]$want) {
 
 function Get-LiveValue($snapshot, [string]$item) {
     if ($item -eq 'benchmarkMode' -or $item -eq 'passiveCooling' -or $item -eq 'keyWinLock' -or
-        $item -eq 'keyFnLock' -or $item -eq 'keyOsd' -or $item -eq 'keyboardLedsEnabled' -or
+        $item -eq 'keyFnLock' -or $item -eq 'keyTouchpadLock' -or $item -eq 'keyOsd' -or $item -eq 'keyboardLedsEnabled' -or
         $item -eq 'displayModeManagement' -or
         $item -eq 'lightbarBreathing') {
         return (Normalize-Bool $snapshot.$item)
@@ -726,7 +726,7 @@ function Start-ReplayCore([string]$pipe, [string]$statePath, [string]$logPath) {
 
 function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
     if ($key -eq 'profile' -or $key -eq 'passiveCooling' -or $key -eq 'whisperMode' -or $key -eq 'whisperFps' -or
-        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'keyOsd' -or $key -eq 'displayMode' -or
+        $key -eq 'keyWinLock' -or $key -eq 'keyFnLock' -or $key -eq 'keyTouchpadLock' -or $key -eq 'keyOsd' -or $key -eq 'displayMode' -or
         $key -eq 'displayModeManagement' -or
         $key -eq 'keyboardLedsEnabled' -or $key -eq 'keyboardColor' -or
         $key -eq 'keyboardBrightnessAc' -or $key -eq 'keyboardBrightnessDc' -or
@@ -767,7 +767,7 @@ function Test-ReplayLive($snapshot, [string]$key, [string]$value) {
 function Test-PerfRestored($snapshot) {
     $mismatch = @()
     foreach ($item in @('profile', 'benchmarkMode', 'passiveCooling', 'whisperMode', 'batteryMode',
-        'keyWinLock', 'keyFnLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor',
+        'keyWinLock', 'keyFnLock', 'keyTouchpadLock', 'keyOsd', 'displayMode', 'displayModeManagement', 'keyboardLedsEnabled', 'keyboardColor',
         'keyboardBrightnessAc', 'keyboardBrightnessDc', 'keyboardIdleTimerAc', 'keyboardIdleTimerDc',
         'lightbarColorAc', 'lightbarColorDc', 'lightbarEffectAc', 'lightbarEffectDc',
         'lightbarBreathing', 'lightbarIdleTimerAc', 'lightbarIdleTimerDc')) {
@@ -876,7 +876,7 @@ function Restore-Perf([string]$pipe = '') {
         }
 
         $keyNow = (Get-Snap $pipe).snapshot
-        foreach ($keyItem in @('keyWinLock', 'keyFnLock', 'keyOsd')) {
+        foreach ($keyItem in @('keyWinLock', 'keyFnLock', 'keyTouchpadLock', 'keyOsd')) {
             $targetKey = [string]$script:perfOriginals[$keyItem]
             if ((Get-LiveValue $keyNow $keyItem) -ne $targetKey) {
                 $response = Invoke-PerfSet $keyItem $targetKey $pipe
@@ -1284,6 +1284,7 @@ try {
         batteryCharge = [string]$perfBefore.batteryCharge
         keyWinLock = Normalize-Bool $perfBefore.keyWinLock
         keyFnLock = Normalize-Bool $perfBefore.keyFnLock
+        keyTouchpadLock = Normalize-Bool $perfBefore.keyTouchpadLock
         keyOsd = Normalize-Bool $perfBefore.keyOsd
         osdRunValue = Get-OsdRunValue
         osdProcessRunning = Get-OsdProcessRunning
@@ -3160,7 +3161,7 @@ try {
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
         else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 23 -and [int]$d1.catalogTakenOver -eq 20 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 21 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
@@ -3367,28 +3368,32 @@ try {
             Fail 'could not invoke the shortcuts tile'
         }
         else {
-            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 9 } 10
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 10 } 10
             if ($ds -eq $null) {
                 $dsLast = Read-Dump $dump1
-                Fail ('shortcuts page did not open with nine rows: page=' + [string]$dsLast.page +
+                Fail ('shortcuts page did not open with ten rows: page=' + [string]$dsLast.page +
                     ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
             }
             else {
                 if ((Normalize-Bool $ds.keyWinLockKnown) -eq 'true' -and
                     (Normalize-Bool $ds.keyFnLockKnown) -eq 'true' -and
+                    (Normalize-Bool $ds.keyTouchpadLockKnown) -eq 'true' -and
                     (Normalize-Bool $ds.keyOsdKnown) -eq 'true' -and
                     (Normalize-Bool $ds.keyWinLock) -eq [string]$script:perfOriginals.keyWinLock -and
                     (Normalize-Bool $ds.keyFnLock) -eq [string]$script:perfOriginals.keyFnLock -and
+                    (Normalize-Bool $ds.keyTouchpadLock) -eq [string]$script:perfOriginals.keyTouchpadLock -and
                     (Normalize-Bool $ds.keyOsd) -eq [string]$script:perfOriginals.keyOsd) {
-                    Pass ('shortcuts page shows three restored switches: ' +
-                        (Normalize-Bool $ds.keyWinLock) + '/' + (Normalize-Bool $ds.keyFnLock) +
-                        '/' + (Normalize-Bool $ds.keyOsd))
+                    Pass ('shortcuts page shows four restored switches: ' +
+                        (Normalize-Bool $ds.keyWinLock) + '/' + (Normalize-Bool $ds.keyFnLock) + '/' +
+                        (Normalize-Bool $ds.keyTouchpadLock) + '/' + (Normalize-Bool $ds.keyOsd))
                 }
                 else {
                     Fail ('shortcuts page state: keys=' + [string]$ds.keyWinLock + '/' + [string]$ds.keyFnLock +
+                        '/' + [string]$ds.keyTouchpadLock +
                         ' osd=' + [string]$ds.keyOsd + '/' + [string]$ds.keyOsdKnown +
                         ' expected=' + [string]$script:perfOriginals.keyWinLock + '/' +
-                        [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.keyOsd)
+                        [string]$script:perfOriginals.keyFnLock + '/' + [string]$script:perfOriginals.keyTouchpadLock +
+                        '/' + [string]$script:perfOriginals.keyOsd)
                 }
                 $null = Invoke-UiElement $ui1.Id 'Setting.osdFullscreen.true'
                 $null = Invoke-UiElement $ui1.Id 'SettingsApply'
@@ -3407,6 +3412,35 @@ try {
                     Pass 'fullscreen preference off writes dword 0'
                 } else {
                     Fail 'fullscreen preference off did not reach HKCU or the dump'
+                }
+                # The touchpad toggle-key row is a Core write with enable-switch polarity:
+                # buttons carry UI semantics, the dump carries lock semantics.
+                $tpLockOriginal = ((Normalize-Bool $ds.keyTouchpadLock) -eq 'true')
+                $tpUiOriginal = 'true'
+                if ($tpLockOriginal) { $tpUiOriginal = 'false' }
+                $tpUiTarget = 'false'
+                if ($tpUiOriginal -eq 'false') { $tpUiTarget = 'true' }
+                $tpWantLock = '$true'
+                if ($tpUiTarget -eq 'true') { $tpWantLock = '$false' }
+                $tpBlock = [scriptblock]::Create('param($d) $d.keyTouchpadLock -eq ' + $tpWantLock)
+                $null = Invoke-UiElement $ui1.Id ('Setting.keyTouchpadLock.' + $tpUiTarget)
+                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $tpDone = Wait-Dump $dump1 $tpBlock 10
+                if ($tpDone -ne $null) {
+                    Pass 'touchpad toggle-key write reaches the vendor and the dump follows'
+                } else {
+                    Fail 'touchpad toggle-key write did not reach the dump'
+                }
+                # Same-key vendor debounce: keep the restore write a full second apart.
+                Start-Sleep -Milliseconds 1100
+                $tpBackBlock = [scriptblock]::Create('param($d) $d.keyTouchpadLock -eq $' + $tpLockOriginal.ToString().ToLowerInvariant())
+                $null = Invoke-UiElement $ui1.Id ('Setting.keyTouchpadLock.' + $tpUiOriginal)
+                $null = Invoke-UiElement $ui1.Id 'SettingsApply'
+                $tpBack = Wait-Dump $dump1 $tpBackBlock 10
+                if ($tpBack -ne $null) {
+                    Pass 'touchpad toggle-key restored to its original lock state'
+                } else {
+                    Fail 'touchpad toggle-key restore did not reach the dump'
                 }
                 # The numpad row is a local system effect, so the verdict is the real NumLock
                 # toggle read independently of the UI, not a vendor flag.

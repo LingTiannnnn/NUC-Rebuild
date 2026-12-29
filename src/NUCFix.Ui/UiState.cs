@@ -453,6 +453,7 @@ namespace NUCFix.Ui
                 case "batteryChargeLimit": return "自定义充电上限";
                 case "keyWinLock": return "Windows 键";
                 case "keyFnLock": return "Fn 锁定";
+                case "keyTouchpadLock": return "触控板切换键";
                 case "numLock": return "数字键盘";
                 case "keyOsd": return "屏显提示（OSD）";
                 case "displayMode": return "显示模式";
@@ -499,7 +500,8 @@ namespace NUCFix.Ui
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "关";
                     return value;
                 case "keyWinLock":
-                    // The switch is a Windows-key enable switch: vendor lock=true means 关.
+                case "keyTouchpadLock":
+                    // Enable-switch semantics: vendor lock=true means 关.
                     if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) return "关";
                     if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) return "开";
                     return value;

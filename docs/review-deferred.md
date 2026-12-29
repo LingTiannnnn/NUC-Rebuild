@@ -95,7 +95,7 @@ CapsLock/NumPad 的「按键→厂商 `OsdNotification`」已实测约 190–210
 主管道 `set` 的回读循环用 `ConfirmPollMs=100`，热键命令项也走这条。实测命令项确认耗时 `profileNext` 约 300–550ms、`benchmarkToggle` 约 280–500ms；把这两项单独改成 25ms 节拍复测无可辨差异（491–755ms / 282–504ms），耗时由 EC 回读与厂商状态翻转主导。保持 100ms，不再压缩；其他写项未单独评估。复现脚本 `staging/run-osd-command.ps1`（打补丁、起 Core 控制台、`CoreCli set` 取 `elapsedMs`、还原）。
 
 ### 其余吐司项仍等厂商回调 [不修]
-CapsLock/NumPad 已由屏显进程 Raw Input（`INPUTSINK`、不按设备名过滤）本地触发，按下即弹，Core 按类型丢弃这两项的厂商码。剩余项不本地接管：FnLock/WinLock 是 EC 侧状态、本地无 API；Touchpad/Airplane/Microphone 无本地读点；RGB 亮度只有 `FnCycleLight` 循环、没有独立事件源。
+CapsLock/NumPad 已由屏显进程 Raw Input（`INPUTSINK`、不按设备名过滤）本地触发，按下即弹，Core 按类型丢弃这两项的厂商码。剩余项不本地接管：FnLock/WinLock 是 EC 侧状态、本地无 API；触控板本体在固件层、无软件写点（切换键位已由 Core `keyTouchpadLock` 接管，本体吐司仍走厂商回调）；Airplane/Microphone 无本地读点；RGB 亮度只有 `FnCycleLight` 循环、没有独立事件源。
 
 ### WPF 首帧地板约 1.4 秒 [不修]
 最小对照探针（裸 `Window` + 一个 `TextBlock`，`staging/WpfStartupProbe.cs`）首帧约 1435ms，本控制台自有构造与连接约占 380ms。地板由 JIT、依赖属性注册与渲染线程决定，自有部分继续压缩收益低，已停手；惰性构造与空闲预加载只消化页构造成本。

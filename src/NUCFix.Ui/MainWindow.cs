@@ -1635,6 +1635,7 @@ namespace NUCFix.Ui
             }
             AddStaticEntry(entries, "keyWinLock", "false", "shortcuts", null);
             AddStaticEntry(entries, "keyFnLock", "true", "shortcuts", null);
+            AddStaticEntry(entries, "keyTouchpadLock", "false", "shortcuts", null);
             AddStaticEntry(entries, "keyOsd", "false", "shortcuts", null);
             AddStaticEntry(entries, "vendorConsole", "false", "display", null);
             AddStaticEntry(entries, "displayModeManagement", "false", "display", "displaySettings");
@@ -1801,6 +1802,8 @@ namespace NUCFix.Ui
                 state["keyWinLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyWinLockKnown");
                 state["keyFnLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLock");
                 state["keyFnLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyFnLockKnown");
+                state["keyTouchpadLock"] = _snapshot != null && UiState.GetBool(_snapshot, "keyTouchpadLock");
+                state["keyTouchpadLockKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyTouchpadLockKnown");
                 state["numLock"] = SystemNumLock.IsOn();
                 state["keyOsd"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsd");
                 state["keyOsdKnown"] = _snapshot != null && UiState.GetBool(_snapshot, "keyOsdKnown");
