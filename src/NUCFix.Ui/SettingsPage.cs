@@ -445,6 +445,7 @@ namespace NUCFix.Ui
             public bool Enabled = true;
             public string LockNote = "";
             public string RenderKey = "";
+            public string HotkeyError = "";
             public HotkeyBox Hotkey;
         }
 
@@ -614,6 +615,7 @@ namespace NUCFix.Ui
                 _staged[item] = value;
                 row.Staged = value;
             }
+            row.HotkeyError = "";
             UpdateRows();
             return true;
         }
@@ -686,10 +688,30 @@ namespace NUCFix.Ui
             return StagedValue("osdFullscreen");
         }
 
+        public bool HasPendingNumLock()
+        {
+            return _pendingNumLock.Length > 0;
+        }
+
+        public bool HasPendingFullscreen()
+        {
+            return _pendingFullscreen.Length > 0;
+        }
+
         public bool HasPendingHotkeys()
         {
             return _pendingHotkeyEnabled.Length > 0 || _pendingHotkeyProfileNext.Length > 0
                 || _pendingHotkeyBenchmark.Length > 0;
+        }
+
+        public void DiscardPendingLocalPreferences()
+        {
+            if (_pendingNumLock.Length > 0) RemoveStaged("numLock");
+            _pendingNumLock = "";
+            _pendingFullscreen = "";
+            _pendingHotkeyEnabled = "";
+            _pendingHotkeyProfileNext = "";
+            _pendingHotkeyBenchmark = "";
         }
 
         public bool HasStagedHotkeys()
@@ -798,7 +820,8 @@ namespace NUCFix.Ui
             if (text.Length == 0)
             {
                 // Clearing is a real preference: stage "off" so Apply can persist it.
-                SelectValue(item, HotkeySpec.Off);
+                if (SelectValue(item, HotkeySpec.Off) && row != null && row.Hotkey != null)
+                    row.Hotkey.Binding = row.Spec.Labeler(HotkeySpec.Off);
                 return;
             }
             string normalized = HotkeySpec.Normalize(text);
@@ -828,9 +851,10 @@ namespace NUCFix.Ui
             {
                 if (row != null)
                 {
-                    row.Note.Text = note;
-                    row.Note.Foreground = Theme.Red;
-                    row.Note.Visibility = Visibility.Visible;
+                    string restored = StagedValue(item).Length > 0 ? StagedValue(item) : LiveValue(item);
+                    if (row.Hotkey != null) row.Hotkey.Binding = row.Spec.Labeler(restored);
+                    row.HotkeyError = note;
+                    UpdateRows();
                 }
                 return;
             }
@@ -1588,6 +1612,11 @@ namespace NUCFix.Ui
                 {
                     row.Note.Text = row.LockNote;
                 }
+                else if (!string.IsNullOrEmpty(row.HotkeyError))
+                {
+                    row.Note.Text = row.HotkeyError;
+                    row.Note.Foreground = Theme.Red;
+                }
                 else if (row.Staged.Length > 0)
                 {
                     row.Note.Text = "待应用：" + row.Spec.Labeler(row.Staged);
@@ -1735,7 +1764,11 @@ namespace NUCFix.Ui
             _applying = true;
             _progressText = "正在应用…";
             _staged.Clear();
-            for (int i = 0; i < _rows.Count; i++) _rows[i].RenderKey = "";
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                _rows[i].HotkeyError = "";
+                _rows[i].RenderKey = "";
+            }
             UpdateRows();
             _applyButton.IsEnabled = false;
             _status.Text = _progressText;

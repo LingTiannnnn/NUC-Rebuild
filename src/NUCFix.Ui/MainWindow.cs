@@ -1291,8 +1291,8 @@ namespace NUCFix.Ui
 
         private void StartSettingsApply(List<KeyValuePair<string, string>> writes)
         {
-            if (writes.Count == 0 && (_settingsPage.StagedNumLockPreference().Length > 0
-                || _settingsPage.StagedFullscreenPreference().Length > 0
+            if (writes.Count == 0 && (_settingsPage.HasPendingNumLock()
+                || _settingsPage.HasPendingFullscreen()
                 || _settingsPage.HasPendingHotkeys()))
             {
                 _settingsPage.ApplyNumLockPreference();
@@ -1306,9 +1306,7 @@ namespace NUCFix.Ui
             string error;
             if (!StartWriteSequence(writes, "settings", _settingsPage, out error))
             {
-                _settingsPage.ApplyNumLockPreference();
-                _settingsPage.ApplyFullscreenPreference();
-                _settingsPage.ApplyHotkeyPreferences();
+                _settingsPage.DiscardPendingLocalPreferences();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
                 Dump();

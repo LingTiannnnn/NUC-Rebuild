@@ -2125,6 +2125,218 @@ namespace NUCFix.Ui
                 UiState.ItemValueText("numLock", "true") == "开" &&
                 UiState.ItemValueText("numLock", "false") == "关",
                 "shortcuts: the OSD switch and the numpad are labelled like the other booleans");
+
+            // Regression (batch 03 item 1): pure-local apply uses _pending* after _staged.Clear(),
+            // and a rejected mixed write discards local preferences instead of leaking them.
+            string localRunPath = @"Software\NUCFix.SelfTest." + Guid.NewGuid().ToString("N");
+            string localDumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            object origFsRaw = null;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                if (key != null) origFsRaw = key.GetValue("OsdShowInFullscreen");
+            }
+            bool origNumLockState = SystemNumLock.IsOn();
+            bool origFsFlag = SettingsPage.ReadFullscreenFlag();
+            try
+            {
+                MainWindow localWin = new MainWindow("NUCFix.UiSelftest.Unused", 1000, localDumpPath, false);
+                localWin.OsdRuntime = new OsdAutostart(localRunPath,
+                    Path.Combine(Path.GetTempPath(), "NUCFix.Osd.Absent.exe"));
+                Dictionary<string, object> localSnap = Snapshot(true, true, "");
+                localSnap["features"] = "KeyWinLock,KeyFnLock,KeyOSD";
+                localSnap["catalog"] = FakeCatalog();
+                localSnap["keyWinLock"] = true;
+                localSnap["keyWinLockKnown"] = true;
+                localSnap["keyFnLock"] = false;
+                localSnap["keyFnLockKnown"] = true;
+                localSnap["keyTouchpadLock"] = false;
+                localSnap["keyTouchpadLockKnown"] = true;
+                localSnap["keyOsd"] = false;
+                localSnap["keyOsdKnown"] = true;
+                CallWindow(localWin, "OnSnapshot", localSnap, false, false);
+                CallWindow(localWin, "OpenTile", "shortcuts");
+                SettingsPage liveShortcuts = (SettingsPage)typeof(MainWindow)
+                    .GetField("_settingsPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(localWin);
+                MethodInfo applyMethod = typeof(SettingsPage).GetMethod("Apply",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+
+                string fsTarget = origFsFlag ? "false" : "true";
+                liveShortcuts.SelectValue("osdFullscreen", fsTarget);
+                applyMethod.Invoke(liveShortcuts, null);
+                Dictionary<string, object> localDump = ReadDump(localDumpPath);
+                Check(report, ref failures,
+                    SettingsPage.ReadFullscreenFlag() == (fsTarget == "true") &&
+                    !liveShortcuts.HasPendingFullscreen() &&
+                    UiState.GetString(localDump, "lastMessage") == "本地偏好已应用" &&
+                    UiState.GetString(localDump, "lastMessageLevel") == "Ok",
+                    "shortcuts: applying only osdFullscreen succeeds without a false empty-write error");
+
+                SettingsPage pendingNumLockPage = new SettingsPage();
+                pendingNumLockPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+                string nlTarget = origNumLockState ? "false" : "true";
+                pendingNumLockPage.SelectValue("numLock", nlTarget);
+                applyMethod.Invoke(pendingNumLockPage, null);
+                Check(report, ref failures,
+                    pendingNumLockPage.StagedNumLockPreference().Length == 0 &&
+                    pendingNumLockPage.HasPendingNumLock(),
+                    "shortcuts: Apply keeps HasPendingNumLock true after clearing _staged");
+                pendingNumLockPage.DiscardPendingLocalPreferences();
+                pendingNumLockPage.ApplyCompleted(0, 0, true, "busy");
+                Check(report, ref failures,
+                    !pendingNumLockPage.HasPendingNumLock() &&
+                    pendingNumLockPage.RowSelected(2) == (origNumLockState ? "true" : "false"),
+                    "shortcuts: discarding pending numLock clears its unapplied display state");
+
+                bool afterFs = SettingsPage.ReadFullscreenFlag();
+                string rejectFsTarget = afterFs ? "false" : "true";
+                liveShortcuts.SelectValue("numLock", nlTarget);
+                liveShortcuts.SelectValue("osdFullscreen", rejectFsTarget);
+                liveShortcuts.SelectValue("keyOsd", "true");
+                FieldInfo writeActiveField = typeof(MainWindow).GetField("_writeActive",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                writeActiveField.SetValue(localWin, true);
+                try
+                {
+                    applyMethod.Invoke(liveShortcuts, null);
+                }
+                finally
+                {
+                    writeActiveField.SetValue(localWin, false);
+                }
+                Dictionary<string, object> rejectDump = ReadDump(localDumpPath);
+                Check(report, ref failures,
+                    SettingsPage.ReadFullscreenFlag() == afterFs &&
+                    SystemNumLock.IsOn() == origNumLockState &&
+                    !liveShortcuts.HasPendingNumLock() &&
+                    !liveShortcuts.HasPendingFullscreen() &&
+                    !liveShortcuts.HasPendingHotkeys() &&
+                    liveShortcuts.RowSelected(2) == (origNumLockState ? "true" : "false") &&
+                    UiState.GetString(rejectDump, "lastMessageLevel") == "Error" &&
+                    UiState.GetString(rejectDump, "lastMessage").IndexOf("已有写入正在进行", StringComparison.Ordinal) >= 0,
+                    "shortcuts: rejected mixed apply discards local preferences instead of leaking writes");
+            }
+            finally
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix", true))
+                {
+                    if (key != null)
+                    {
+                        RestoreRegValue(key, "OsdShowInFullscreen", origFsRaw);
+                        if (key.ValueCount == 0 && key.SubKeyCount == 0)
+                            Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
+                    }
+                }
+                try { Registry.CurrentUser.DeleteSubKeyTree(localRunPath, false); } catch { }
+                try { File.Delete(localDumpPath); } catch { }
+            }
+
+            // Regression (batch 03 item 3): rejected hotkey capture restores the effective binding
+            // and retains its red row error across snapshot updates until replaced/cleared/applied.
+            string hkBenchName = "HotkeyBenchmark";
+            object origBenchRaw = null;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                origBenchRaw = key == null ? null : key.GetValue(hkBenchName);
+            }
+            try
+            {
+                SettingsPage hkPage = new SettingsPage();
+                hkPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+                System.Collections.IList hkRows = (System.Collections.IList)typeof(SettingsPage)
+                    .GetField("_rows", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hkPage);
+                object profileRow = hkRows[7];
+                Type rowType = profileRow.GetType();
+                HotkeyBox profileBox = (HotkeyBox)rowType.GetField("Hotkey").GetValue(profileRow);
+                TextBlock profileNote = (TextBlock)rowType.GetField("Note").GetValue(profileRow);
+                string profileLive = (string)rowType.GetField("Live").GetValue(profileRow);
+                string profileExpected = ControlSpec.HotkeyProfileNextSpec.Labeler(profileLive);
+                MethodInfo captureMethod = typeof(SettingsPage).GetMethod("OnHotkeyCaptured",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                MethodInfo hkApplyMethod = typeof(SettingsPage).GetMethod("Apply",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+
+                profileBox.Binding = "Win+L";
+                captureMethod.Invoke(hkPage, new object[] { "hotkeyProfileNext", "Win+L" });
+                Check(report, ref failures,
+                    profileBox.Binding == profileExpected &&
+                    profileNote.Text == "该组合被系统保留" &&
+                    ReferenceEquals(profileNote.Foreground, Theme.Red) &&
+                    profileNote.Visibility == Visibility.Visible,
+                    "shortcuts: reserved hotkey capture restores binding and shows red error");
+
+                hkPage.Update(snapshot, items, features, true);
+                Check(report, ref failures,
+                    profileBox.Binding == profileExpected &&
+                    profileNote.Text == "该组合被系统保留" &&
+                    ReferenceEquals(profileNote.Foreground, Theme.Red) &&
+                    profileNote.Visibility == Visibility.Visible,
+                    "shortcuts: snapshot update preserves rejected hotkey error and restored binding");
+
+                string benchLive = (string)rowType.GetField("Live").GetValue(hkRows[8]);
+                string stageTarget = "Ctrl+Shift+Alt+H";
+                if (stageTarget == profileLive || stageTarget == benchLive) stageTarget = "Ctrl+Shift+Alt+G";
+                if (stageTarget == profileLive || stageTarget == benchLive) stageTarget = "Ctrl+Shift+Alt+F";
+                Check(report, ref failures, hkPage.SelectValue("hotkeyProfileNext", stageTarget) &&
+                    profileNote.Text == "待应用：" + stageTarget &&
+                    ReferenceEquals(profileNote.Foreground, Theme.Amber),
+                    "shortcuts: valid selection clears rejected hotkey error and shows staged note");
+
+                if (benchLive != HotkeySpec.Off)
+                {
+                    profileBox.Binding = benchLive;
+                    captureMethod.Invoke(hkPage, new object[] { "hotkeyProfileNext", benchLive });
+                    Check(report, ref failures,
+                        profileBox.Binding == stageTarget &&
+                        profileNote.Text == "与另一个快捷键冲突" &&
+                        ReferenceEquals(profileNote.Foreground, Theme.Red) &&
+                        profileNote.Visibility == Visibility.Visible,
+                        "shortcuts: conflicting hotkey restores staged value and prioritizes red error");
+                    hkPage.Update(snapshot, items, features, true);
+                    Check(report, ref failures,
+                        profileBox.Binding == stageTarget &&
+                        profileNote.Text == "与另一个快捷键冲突" &&
+                        ReferenceEquals(profileNote.Foreground, Theme.Red),
+                        "shortcuts: snapshot update preserves internal hotkey conflict error");
+                }
+
+                captureMethod.Invoke(hkPage, new object[] { "hotkeyProfileNext", "" });
+                Check(report, ref failures,
+                    profileBox.Binding == "未设置" &&
+                    profileNote.Text == "待应用：未设置" &&
+                    ReferenceEquals(profileNote.Foreground, Theme.Amber),
+                    "shortcuts: clearing hotkey clears the rejected error");
+
+                profileBox.Binding = "Win+L";
+                captureMethod.Invoke(hkPage, new object[] { "hotkeyProfileNext", "Win+L" });
+                hkApplyMethod.Invoke(hkPage, null);
+                Check(report, ref failures,
+                    (string)rowType.GetField("HotkeyError").GetValue(profileRow) == "",
+                    "shortcuts: Apply clears rejected hotkey error");
+
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.SetValue(hkBenchName, "", RegistryValueKind.String);
+                }
+                SettingsPage offHkPage = new SettingsPage();
+                offHkPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
+                System.Collections.IList offRows = (System.Collections.IList)typeof(SettingsPage)
+                    .GetField("_rows", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(offHkPage);
+                HotkeyBox offBenchBox = (HotkeyBox)rowType.GetField("Hotkey").GetValue(offRows[8]);
+                offBenchBox.Binding = "";
+                captureMethod.Invoke(offHkPage, new object[] { "hotkeyBenchmark", "" });
+                Check(report, ref failures, offBenchBox.Binding == "未设置",
+                    "shortcuts: clearing an already-off hotkey restores the unset label");
+            }
+            finally
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    if (origBenchRaw == null) key.DeleteValue(hkBenchName, false);
+                    else key.SetValue(hkBenchName, origBenchRaw);
+                    if (key.ValueCount == 0)
+                        Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
+                }
+            }
         }
 
         private static void OsdAutostartTest(StringBuilder report, ref int failures)
