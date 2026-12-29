@@ -53,6 +53,7 @@ namespace NUCFix.Ui
         private string _page = "control";
         private string _group = "";
         private string _groupState = "";
+        private string _profileConfigReturnPage = "settings";
         private CatalogModel _catalog;
         private HashSet<string> _features = new HashSet<string>(StringComparer.Ordinal);
         private bool _featuresKnown;
@@ -163,7 +164,7 @@ namespace NUCFix.Ui
                 {
                     _profileConfigPageStore = new ProfileConfigPage();
                     _profileConfigPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartProfileConfigApply(writes); };
-                    _profileConfigPageStore.BackRequested += delegate { BackToSettings(); };
+                    _profileConfigPageStore.BackRequested += delegate { BackFromProfileConfig(); };
                 }
                 return _profileConfigPageStore;
             }
@@ -211,6 +212,7 @@ namespace NUCFix.Ui
                     _fanPageStore.SetRecommendedPreset(_defaults.RecommendedFanCurves, _defaults.RecommendedError);
                     _fanPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
                     _fanPageStore.BackRequested += delegate { BackToControl(); };
+                    _fanPageStore.ProfileConfigRequested += delegate { OpenProfileConfigFromFan(); };
                 }
                 return _fanPageStore;
             }
@@ -509,11 +511,11 @@ namespace NUCFix.Ui
                 _group = _settingsPage.CurrentGroup;
                 _groupState = "ready";
             }
-            else if (page == "profileConfig" && _settingsPage.CurrentGroup == "performance")
+            else if (page == "profileConfig" && (_profileConfigReturnPage == "fan" || _settingsPage.CurrentGroup == "performance"))
             {
                 _host.Content = _profileConfigPage.Root;
                 _page = "profileConfig";
-                _group = "performance";
+                _group = _profileConfigReturnPage == "fan" ? "fan" : "performance";
                 _groupState = "ready";
             }
             else if (page == "powerWall" && _settingsPage.CurrentGroup == "performance")
@@ -597,9 +599,28 @@ namespace NUCFix.Ui
         private void OpenProfileConfig()
         {
             if (_settingsPage.CurrentGroup != "performance") return;
+            _profileConfigReturnPage = "settings";
             _profileConfigPage.Show(_snapshot,
-                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn());
+                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), "返回性能");
             NavigateTo("profileConfig");
+        }
+
+        private void OpenProfileConfigFromFan()
+        {
+            _profileConfigReturnPage = "fan";
+            _profileConfigPage.Show(_snapshot,
+                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), "返回风扇");
+            NavigateTo("profileConfig");
+        }
+
+        private void BackFromProfileConfig()
+        {
+            if (_profileConfigReturnPage == "fan")
+            {
+                NavigateTo("fan");
+                return;
+            }
+            BackToSettings();
         }
 
         private void OpenPowerWall()
@@ -1916,11 +1937,11 @@ namespace NUCFix.Ui
                     wallRows.Add(wallRow);
                 }
                 state["powerWallRowDetail"] = wallRows;
-                state["fanRowCount"] = _fanPage.RowCount;
                 state["fanStaged"] = _fanPage.StagedCount;
                 state["fanLocked"] = _fanPage.IsLocked;
                 state["fanRpm"] = _fanPage.RpmText;
                 state["fanPower"] = _fanPage.PowerText;
+                state["fanProfileSummary"] = _fanPage.ProfileSummaryText;
                 state["fanCurveDefaultsKnown"] = _fanPage.CurveKnown;
                 state["fanCurveTableCount"] = _fanPage.CurveTableCount;
                 state["fanCurveRowCount"] = _fanPage.CurveRowCount;
@@ -1935,18 +1956,6 @@ namespace NUCFix.Ui
                 state["fanCurveNote"] = _fanPage.CurveNote;
                 state["fanCurvePresetReady"] = _fanPage.CurvePresetReady;
                 state["fanCurvePresetNote"] = _fanPage.CurvePresetNote;
-
-                List<Dictionary<string, object>> fanRows = new List<Dictionary<string, object>>();
-                for (int i = 0; i < _fanPage.RowCount; i++)
-                {
-                    Dictionary<string, object> fanRow = new Dictionary<string, object>();
-                    fanRow["label"] = _fanPage.RowLabel(i);
-                    fanRow["index"] = _fanPage.RowIndex(i);
-                    fanRow["values"] = _fanPage.RowValues(i);
-                    fanRow["changed"] = _fanPage.RowChanged(i);
-                    fanRows.Add(fanRow);
-                }
-                state["fanRows"] = fanRows;
 
                 object desiredValue;
                 if (_snapshot != null && _snapshot.TryGetValue("desired", out desiredValue))

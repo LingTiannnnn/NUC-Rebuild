@@ -2727,7 +2727,8 @@ namespace NUCFix.Ui
 
             Check(report, ref failures, page.RowCount == 3 &&
                 page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" && page.RowLabel(2) == "省电" &&
-                page.RowValues(0) == "1/1/1/1" && page.PendingChanges().Count == 0,
+                page.RowValues(0) == "1/1/1/1" && page.PendingChanges().Count == 0 &&
+                page.BackButtonText == "返回性能",
                 "profile config: three profiles render as advanced settings");
             Check(report, ref failures, page.SelectMode("Balanced", true, true, 2) &&
                 page.RowChanged(1) && page.RowValues(1) == "2/2/2/1" &&
@@ -2735,15 +2736,30 @@ namespace NUCFix.Ui
                 page.PendingChanges()[0].Key == "profileConfig" &&
                 page.PendingChanges()[0].Value == "Balanced|2|2|2|1",
                 "profile config: an ac fan change is staged");
-            Check(report, ref failures, page.SelectMode("Performance", true, true, 3) &&
+            Check(report, ref failures, !page.SelectMode("Performance", true, true, 3) &&
+                !page.IsOptionEnabled("Performance", true, true, 3) &&
+                page.IsOptionEnabled("Performance", true, true, 1) &&
                 page.RowValues(0) == "1/1/1/1" && !page.RowChanged(0),
-                "profile config: quiet fan is forced to performance with performance power");
+                "profile config: quiet fan is disabled and refused with performance power");
 
             page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(report, ref failures, applied.Count == 1 &&
                 applied[0].Key == "profileConfig" && applied[0].Value == "Balanced|2|2|2|1",
                 "profile config: apply sends only the profile configuration");
             page.ApplyCompleted(1, 0, false, "");
+
+            Check(report, ref failures, page.IsOptionEnabled("Balanced", true, true, 3) &&
+                page.SelectMode("Balanced", true, true, 3) && page.RowValues(1) == "2/3/2/1" &&
+                page.SelectMode("Balanced", true, false, 1) && page.RowValues(1) == "1/1/2/1" &&
+                !page.IsOptionEnabled("Balanced", true, true, 3),
+                "profile config: switching power mode to performance resets quiet fan and disables it");
+
+            page.Show(DefaultsSnapshot(), true, false, "返回风扇");
+            Check(report, ref failures, page.BackButtonText == "返回风扇",
+                "profile config: custom back button text reflects entry source");
+            page.Show(DefaultsSnapshot(), true, false);
+            Check(report, ref failures, page.BackButtonText == "返回性能",
+                "profile config: default show resets back button text to performance");
 
             Dictionary<string, object> locked = DefaultsSnapshot();
             locked["benchmarkMode"] = true;
@@ -3055,11 +3071,9 @@ namespace NUCFix.Ui
             page.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { applied = writes; };
             page.Show(FanSnapshot(), true, false, false);
 
-            Check(report, ref failures, page.RowCount == 3 &&
-                page.RowLabel(0) == "性能" && page.RowLabel(1) == "平衡" && page.RowLabel(2) == "省电" &&
-                page.RowValues(0) == "1/1" && page.RowValues(1) == "1/1" && page.RowValues(2) == "1/1" &&
-                page.PendingChanges().Count == 0,
-                "fan: three profiles render with live fan modes");
+            Check(report, ref failures, page.PendingChanges().Count == 0 &&
+                page.ProfileSummaryText == "档位风扇策略（外接电源）：性能：性能 · 平衡：性能 · 省电：性能",
+                "fan: the summary bar shows the active power side fan strategy");
             Check(report, ref failures, page.CurveKnown && page.FanCurveKnown && !page.CurveLocked &&
                 page.CurveTableCount == 12 && page.CurveRowCount == 8 &&
                 page.CurveMode == 1 && page.CurveType == "Cpu" && page.SelectedCurveRow == 1 &&
@@ -3070,24 +3084,38 @@ namespace NUCFix.Ui
                 page.PowerText.IndexOf("外接电源", StringComparison.Ordinal) >= 0,
                 "fan: live rpm and the current power side are shown");
 
-            Check(report, ref failures, page.SelectMode("Balanced", true, 2) &&
-                page.RowChanged(1) && page.RowValues(1) == "2/1" &&
-                page.PendingChanges().Count == 1 &&
-                page.PendingChanges()[0].Key == "profileConfig" &&
-                page.PendingChanges()[0].Value == "Balanced|2|2|2|1",
-                "fan: an ac fan change stages a profileConfig that keeps the live power modes");
-            Check(report, ref failures, !page.SelectMode("Performance", true, 3) &&
-                page.RowValues(0) == "1/1" && !page.RowChanged(0),
-                "fan: quiet fan is refused while the power mode is performance");
+            Dictionary<string, object> dcSnap = FanSnapshot();
+            dcSnap["powerPluggedIn"] = false;
+            List<object> dcProfiles = new List<object>
+            {
+                ProfileMap("Performance", 1, 1, 1, 1),
+                ProfileMap("Balanced", 2, 1, 2, 2),
+                ProfileMap("BatterySaver", 3, 1, 3, 3)
+            };
+            dcSnap["profiles"] = dcProfiles;
+            page.Update(dcSnap, true, false, false);
+            Check(report, ref failures,
+                page.ProfileSummaryText == "档位风扇策略（电池）：性能：性能 · 平衡：标准 · 省电：静音",
+                "fan: battery power switches the summary bar to the dc fan strategy");
 
-            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(report, ref failures, applied.Count == 1 &&
-                applied[0].Key == "profileConfig" && applied[0].Value == "Balanced|2|2|2|1",
-                "fan: apply sends only the profile configuration");
-            page.ApplyCompleted(1, 0, false, "");
-            Check(report, ref failures, page.PendingChanges().Count == 0 && !page.RowChanged(1),
-                "fan: a completed apply clears the staged batch");
+            Dictionary<string, object> unknownPower = FanSnapshot();
+            unknownPower["powerKnown"] = false;
+            unknownPower["profiles"] = dcProfiles;
+            page.Update(unknownPower, true, false, false);
+            Check(report, ref failures,
+                page.ProfileSummaryText == "档位风扇策略（外接/电池）：性能：性能/性能 · 平衡：性能/标准 · 省电：性能/静音",
+                "fan: unknown power shows both ac and dc fan modes in the summary bar");
 
+            Dictionary<string, object> missingProfiles = FanSnapshot();
+            missingProfiles.Remove("profiles");
+            page.Update(missingProfiles, true, false, false);
+            Check(report, ref failures, page.ProfileSummaryText == "档位风扇策略：暂不可用",
+                "fan: missing profiles show an unavailable summary");
+            page.Update(missingProfiles, false, false, false);
+            Check(report, ref failures, page.ProfileSummaryText == "档位风扇策略：控制服务未连接",
+                "fan: disconnected without profiles shows a disconnected summary");
+
+            page.Show(FanSnapshot(), true, false, false);
             Check(report, ref failures, page.SelectCurveMode(3) && page.SelectCurveType("Gpu") &&
                 page.CurveMode == 3 && page.CurveType == "Gpu" && page.CurveRowCount == 8 &&
                 page.SelectedCurveRow == 1,
@@ -3146,12 +3174,18 @@ namespace NUCFix.Ui
                 "fan: a customised table is reported as custom");
 
             page.Show(FanSnapshot(), true, false, false);
-            page.SelectMode("Balanced", true, 2);
             page.NudgeCurve("duty", 20);
-            Check(report, ref failures, page.PendingChanges().Count == 2 &&
-                page.PendingChanges()[0].Key == "fanCurve" &&
-                page.PendingChanges()[1].Key == "profileConfig",
-                "fan: curve writes are applied before the profile configuration");
+            Check(report, ref failures, page.PendingChanges().Count == 1 &&
+                page.PendingChanges()[0].Key == "fanCurve",
+                "fan: curve edit stages only a fanCurve write");
+            applied.Clear();
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, applied.Count == 1 &&
+                applied[0].Key == "fanCurve",
+                "fan: apply sends only the staged curve");
+            page.ApplyCompleted(1, 0, false, "");
+            Check(report, ref failures, page.PendingChanges().Count == 0,
+                "fan: a completed apply clears the staged curve batch");
 
             page.Show(FanSnapshot(), true, false, true);
             Check(report, ref failures, page.CurveLocked && !page.NudgeCurve("duty", 20) &&
@@ -3175,11 +3209,11 @@ namespace NUCFix.Ui
                 "fan: benchmark mode rising clears the staged curves and fan modes");
 
             page.Show(FanSnapshot(), true, false, false);
-            page.SelectMode("Balanced", false, 3);
+            page.NudgeCurve("duty", 20);
             page.Update(FanSnapshot(), false, false, false);
             Check(report, ref failures, page.IsLocked && page.CurveLocked && page.StagedCount == 1 &&
-                page.CurveNote == "控制服务未连接。" && !page.SelectMode("Balanced", true, 1),
-                "fan: disconnect locks both editors and keeps the staged batch");
+                page.CurveNote == "控制服务未连接。" && !page.NudgeCurve("duty", 20),
+                "fan: disconnect locks the editor and keeps the staged batch");
 
             Dictionary<string, object> noCurve = FanSnapshot();
             noCurve["fanCurveDefaultsKnown"] = false;
@@ -3285,7 +3319,7 @@ namespace NUCFix.Ui
                 Check(report, ref failures, UiState.GetString(dump, "page") == "fan" &&
                     UiState.GetString(dump, "group") == "fan" &&
                     UiState.GetString(dump, "groupState") == "ready" &&
-                    UiState.GetInt(dump, "fanRowCount") == 3 &&
+                    UiState.GetString(dump, "fanProfileSummary").IndexOf("外接电源", StringComparison.Ordinal) >= 0 &&
                     UiState.GetBool(dump, "fanCurveDefaultsKnown") &&
                     UiState.GetInt(dump, "fanCurveTableCount") == 12 &&
                     UiState.GetInt(dump, "fanCurveRowCount") == 8 &&
@@ -3300,6 +3334,27 @@ namespace NUCFix.Ui
                     !UiState.GetBool(dump, "fanCurveCustomized") &&
                     UiState.GetString(dump, "fanRpm").IndexOf("2400", StringComparison.Ordinal) >= 0,
                     "fan navigation: the fan tile opens the fan page and dumps its fields");
+
+                FanPage fanPage = typeof(MainWindow).GetProperty("_fanPage",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null) as FanPage;
+                ProfileConfigPage profileConfigPage = typeof(MainWindow).GetProperty("_profileConfigPage",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null) as ProfileConfigPage;
+                Check(report, ref failures, fanPage != null && fanPage.NudgeCurve("duty", 20),
+                    "fan navigation: curve edit stages before opening profile config");
+
+                CallWindow(window, "OpenProfileConfigFromFan");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "profileConfig" &&
+                    UiState.GetString(dump, "group") == "fan" &&
+                    UiState.GetInt(dump, "profileConfigRows") == 3 &&
+                    profileConfigPage != null && profileConfigPage.BackButtonText == "返回风扇",
+                    "fan navigation: fan page opens profile config with return to fan");
+
+                CallWindow(window, "BackFromProfileConfig");
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "fan" &&
+                    UiState.GetInt(dump, "fanCurveStaged") == 1,
+                    "fan navigation: returning from profile config keeps staged curve edits");
 
                 CallWindow(window, "BackToControl");
                 dump = ReadDump(dumpPath);

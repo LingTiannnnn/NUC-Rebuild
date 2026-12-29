@@ -37,7 +37,10 @@ namespace NUCFix.Ui
         private TextBlock _title;
         private StackPanel _rowsPanel;
         private TextBlock _status;
+        private Button _backButton;
         private Button _applyButton;
+        private TextBlock _acActiveBadge;
+        private TextBlock _dcActiveBadge;
         private readonly List<ProfileRow> _rows = new List<ProfileRow>();
         private Dictionary<string, object> _snapshot;
         private bool _connected;
@@ -51,6 +54,7 @@ namespace NUCFix.Ui
 
         public FrameworkElement Root { get; private set; }
         public Button ApplyButton { get { return _applyButton; } }
+        public string BackButtonText { get { return _backButton != null ? Convert.ToString(_backButton.Content, CultureInfo.InvariantCulture) : ""; } }
         public int RowCount { get { return _rows.Count; } }
         public bool IsLocked { get { return _benchmarkOn || !_connected || !_profilesAvailable; } }
         public string StatusText { get { return _status.Text; } }
@@ -62,11 +66,20 @@ namespace NUCFix.Ui
 
         public void Show(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn)
         {
+            Show(snapshot, connected, benchmarkOn, "返回性能");
+        }
+
+        public void Show(Dictionary<string, object> snapshot, bool connected, bool benchmarkOn, string backText)
+        {
             _snapshot = snapshot;
             _connected = connected;
             _benchmarkOn = benchmarkOn;
             _applying = false;
             _progressText = "";
+            if (_backButton != null)
+            {
+                _backButton.Content = string.IsNullOrEmpty(backText) ? "返回性能" : backText;
+            }
             BuildRows();
             UpdateStatus();
         }
@@ -108,8 +121,28 @@ namespace NUCFix.Ui
                     }
                 }
                 RenderRows();
+                UpdatePowerBadges();
             }
             UpdateStatus();
+        }
+
+        public bool IsOptionEnabled(string index, bool ac, bool fan, int value)
+        {
+            ProfileRow row = FindRow(index);
+            if (row == null) return false;
+            WrapPanel panel = fan ? (ac ? row.AcFanOptions : row.DcFanOptions) : (ac ? row.AcCpuOptions : row.DcCpuOptions);
+            if (panel == null) return false;
+            string id = "ProfileConfig." + (ac ? "Ac" : "Dc") + (fan ? "Fan" : "Cpu") + "." + index + "."
+                + value.ToString(CultureInfo.InvariantCulture);
+            for (int i = 0; i < panel.Children.Count; i++)
+            {
+                Button option = panel.Children[i] as Button;
+                if (option != null && AutomationProperties.GetAutomationId(option) == id)
+                {
+                    return option.IsEnabled;
+                }
+            }
+            return false;
         }
 
         public string RowLabel(int index)
@@ -135,6 +168,7 @@ namespace NUCFix.Ui
             if (value < 1 || value > 3) return false;
             ProfileRow row = FindRow(index);
             if (row == null) return false;
+            if (fan && value == 3 && (ac ? row.AcCpu : row.DcCpu) == 1) return false;
 
             if (fan)
             {
@@ -219,6 +253,15 @@ namespace NUCFix.Ui
             Grid.SetRow(header, 0);
             cardGrid.Children.Add(header);
 
+            TextBlock subtitle = new TextBlock();
+            subtitle.Text = "配置各档位在外接电源与电池下的电源与风扇模式；电源模式为性能时，风扇不可选静音。";
+            subtitle.FontSize = 11;
+            subtitle.Foreground = Theme.Muted;
+            subtitle.TextWrapping = TextWrapping.Wrap;
+            subtitle.Margin = new Thickness(0, 10, 0, 0);
+            Grid.SetRow(subtitle, 1);
+            cardGrid.Children.Add(subtitle);
+
             _rowsPanel = new StackPanel();
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -239,10 +282,10 @@ namespace NUCFix.Ui
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            Button back = Theme.OutlinedButton("返回性能", delegate { RequestBack(); });
-            AutomationProperties.SetAutomationId(back, "ProfileConfigBack");
-            Grid.SetColumn(back, 0);
-            footer.Children.Add(back);
+            _backButton = Theme.OutlinedButton("返回性能", delegate { RequestBack(); });
+            AutomationProperties.SetAutomationId(_backButton, "ProfileConfigBack");
+            Grid.SetColumn(_backButton, 0);
+            footer.Children.Add(_backButton);
 
             _status = new TextBlock();
             _status.FontSize = 11;
@@ -271,6 +314,8 @@ namespace NUCFix.Ui
         {
             _rowsPanel.Children.Clear();
             _rows.Clear();
+            _acActiveBadge = null;
+            _dcActiveBadge = null;
 
             List<ProfileRow> parsed = ParseProfiles(_snapshot);
             _profilesAvailable = parsed.Count > 0;
@@ -292,6 +337,7 @@ namespace NUCFix.Ui
                 BuildRowView(row);
                 _rows.Add(row);
             }
+            UpdatePowerBadges();
             RenderRows();
         }
 
@@ -302,8 +348,8 @@ namespace NUCFix.Ui
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             AddHeaderCell(header, 0, "档位", 0);
-            AddHeaderCell(header, 1, "外接电源", 0);
-            AddHeaderCell(header, 2, "电池", 24);
+            _acActiveBadge = AddPowerHeaderCell(header, 1, "外接电源", 0);
+            _dcActiveBadge = AddPowerHeaderCell(header, 2, "电池", 24);
 
             Border border = new Border();
             border.BorderBrush = Theme.Line;
@@ -323,6 +369,42 @@ namespace NUCFix.Ui
             block.Margin = new Thickness(left, 0, 10, 0);
             Grid.SetColumn(block, column);
             grid.Children.Add(block);
+        }
+
+        private static TextBlock AddPowerHeaderCell(Grid grid, int column, string text, double left)
+        {
+            StackPanel panel = new StackPanel();
+            panel.Orientation = Orientation.Horizontal;
+            panel.Margin = new Thickness(left, 0, 10, 0);
+
+            TextBlock block = new TextBlock();
+            block.Text = text;
+            block.FontSize = 11;
+            block.FontWeight = FontWeights.Bold;
+            block.Foreground = Theme.Ink;
+            block.VerticalAlignment = VerticalAlignment.Bottom;
+            panel.Children.Add(block);
+
+            TextBlock badge = new TextBlock();
+            badge.Text = " · 生效中";
+            badge.FontSize = 10;
+            badge.Foreground = Theme.Green;
+            badge.VerticalAlignment = VerticalAlignment.Bottom;
+            badge.Visibility = Visibility.Collapsed;
+            panel.Children.Add(badge);
+
+            Grid.SetColumn(panel, column);
+            grid.Children.Add(panel);
+            return badge;
+        }
+
+        private void UpdatePowerBadges()
+        {
+            if (_acActiveBadge == null || _dcActiveBadge == null) return;
+            bool powerKnown = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
+            bool pluggedIn = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
+            _acActiveBadge.Visibility = powerKnown && pluggedIn ? Visibility.Visible : Visibility.Collapsed;
+            _dcActiveBadge.Visibility = powerKnown && !pluggedIn ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void BuildRowView(ProfileRow row)
@@ -411,14 +493,14 @@ namespace NUCFix.Ui
                     + "/" + row.DcCpu.ToString(CultureInfo.InvariantCulture) + "/" + row.DcFan.ToString(CultureInfo.InvariantCulture);
                 if (renderKey == row.RenderKey) continue;
                 row.RenderKey = renderKey;
-                RenderOptions(row.AcCpuOptions, row.Index, true, false, PowerLabels, row.AcCpu);
-                RenderOptions(row.AcFanOptions, row.Index, true, true, FanLabels, row.AcFan);
-                RenderOptions(row.DcCpuOptions, row.Index, false, false, PowerLabels, row.DcCpu);
-                RenderOptions(row.DcFanOptions, row.Index, false, true, FanLabels, row.DcFan);
+                RenderOptions(row.AcCpuOptions, row.Index, true, false, PowerLabels, row.AcCpu, row.AcCpu);
+                RenderOptions(row.AcFanOptions, row.Index, true, true, FanLabels, row.AcFan, row.AcCpu);
+                RenderOptions(row.DcCpuOptions, row.Index, false, false, PowerLabels, row.DcCpu, row.DcCpu);
+                RenderOptions(row.DcFanOptions, row.Index, false, true, FanLabels, row.DcFan, row.DcCpu);
             }
         }
 
-        private void RenderOptions(WrapPanel panel, string index, bool ac, bool fan, string[] labels, int selected)
+        private void RenderOptions(WrapPanel panel, string index, bool ac, bool fan, string[] labels, int selected, int cpuMode)
         {
             panel.Children.Clear();
             for (int i = 0; i < labels.Length; i++)
@@ -434,7 +516,7 @@ namespace NUCFix.Ui
                 option.MinHeight = 30;
                 option.Padding = new Thickness(10, 3, 10, 3);
                 option.Margin = new Thickness(0, 0, 6, 4);
-                option.IsEnabled = !IsLocked && !_applying;
+                option.IsEnabled = !IsLocked && !_applying && !(fan && value == 3 && cpuMode == 1);
                 AutomationProperties.SetAutomationId(option,
                     "ProfileConfig." + (ac ? "Ac" : "Dc") + (fan ? "Fan" : "Cpu") + "." + index + "." +
                     value.ToString(CultureInfo.InvariantCulture));
@@ -500,6 +582,7 @@ namespace NUCFix.Ui
                 row.DcFan = row.LiveDcFan;
                 row.Changed = false;
                 row.Note.Text = "";
+                row.RenderKey = "";
             }
         }
 

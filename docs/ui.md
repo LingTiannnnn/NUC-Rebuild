@@ -39,7 +39,7 @@
 | 一级格 | 进入页 | 内容 |
 |---|---|---|
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
-| 风扇 | `fan` | 电源/转速、三档 AC/DC 风扇模式、风扇曲线编辑 |
+| 风扇 | `fan` | 电源/转速、档位风扇策略摘要（跳转高级设置）、风扇曲线编辑 |
 | 灯效 | `lighting` | 键盘背光 6 行、灯条 7 行 |
 | 快捷开关 | `shortcuts` | 左右两半：左 6 行（4 个 Core 写项 + 数字键盘 + 全屏吐司），右 4 行（3 个全局快捷键 + 控制台启动增强）；右半底部「退出控制台」按钮 |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
@@ -68,8 +68,8 @@
 
 - 设置页「功耗墙」行的标签与 `配置 ›` 同处一条带，下行整行显示四档当前值摘要；该行是性能组最后一行，行尾不留额外间距。
 - 狂暴互斥：UI 锁灰 + Core 写入口拒绝；Whisper 或被动散热开启时不能开狂暴；电池页不受影响。
-- 三级页只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位；暂存后只写各档 `profileConfig`。
-- 电源模式性能（CPU=1）时风扇不能选静音，选择会被强制回到性能；dGPU 模式跟随 CPU。
+- 三级页（性能档位高级设置）只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位；暂存后只写各档 `profileConfig`。支持从性能设置页或风扇页进入并原路返回；表头标注当前生效电源侧（`· 生效中`）。
+- 电源模式性能（CPU=1）时该侧风扇「静音」按钮置灰禁用，切换电源模式到性能时同侧已选静音自动复位到性能；dGPU 模式跟随 CPU。
 - 自定义上限只显示后端存档值，不是 EC 生效阈值；切到 65%/100% 时该行锁灰、暂存清除、不发送自定义上限。
 - 页面只提供 70/80/90；后端存档值不在三档内时只读显示，不自动改写。
 
@@ -91,13 +91,10 @@
 
 ## 风扇页
 
-- 四块：电源与转速行、三档风扇模式区、风扇曲线编辑区、底栏；副标题「控制台 · 风扇」，`page`/`group` 都是 `fan`。
+- 四块：电源与转速行、档位风扇策略摘要条（含 `修改档位策略 ›` 跳转按钮）、风扇曲线编辑区、底栏；副标题「控制台 · 风扇」，`page`/`group` 都是 `fan`。
 - 电源：外接电源/电池/未知，取 `powerPluggedIn` + `powerKnown`。
 - 转速：`metrics.Fan.fields` 的 `CpuFanSpeed`/`GpuFanSpeed`（RPM），显示「风扇转速 CPU <值> / GPU <值> RPM · <年龄>」；两键缺失显示「风扇转速 —」，只有 CPU 有值不显示 GPU；占空字段不显示。
-- 模式区三行（性能/平衡/省电），每行两个三档分段按钮（AC/DC），标签性能/标准/静音；值来自 `profiles[].ac.fanMode`/`dc.fanMode`。
-- CPU=1 时该侧「静音」锁灰，选择被拒绝并回到当前值。
-- 暂存只改风扇列；应用按性能→平衡→省电为每个有暂存的档位写 `profileConfig`，CPU 段从 live `profiles[]` 原样保留。
-- 锁灰：狂暴开启、断连、`profiles` 不可用时整页只读；断连保留暂存，狂暴开启时清空暂存。
+- 策略摘要条：只读展示三档在当前电源侧的风扇模式（电源未知时同时展示外接/电池），点击右侧 `修改档位策略 ›` 跳转到性能档位高级设置页，返回风扇页时保留已暂存的曲线修改；写入进行中或断连时按钮禁用。
 - 曲线区：模式（1/2/3）与 CPU/GPU 两个选择器（灰字「目标档位」「目标风扇」），没有 AC/DC 选择器——AC/DC 共用同一张表。选择器下方是左右两列：左侧自绘曲线图，右侧点表格（点/升温阈值 °C/降温阈值 °C/风扇转速，行间 1px 浅线、表头下列一条线）；两列下方是整行的选中点精确编辑（升温阈值/降温阈值/风扇转速各一组「− 值 +」阶梯按钮，步长 1）加「应用推荐预设」与「恢复该表默认」。
 - 推荐预设：从 `console-defaults.json` 的 `recommendedFanCurves` 读取，只涵盖性能档 CPU 与 GPU 两张表。点击「应用推荐预设」仅把这两张表暂存到对应编辑缓冲区并把「目标档位」切到「性能」，仍由底栏「应用更改」提交；若当前值已等于推荐预设则清空对应暂存并提示「已是推荐预设」。点击前对照本机原厂基线逐行校验（沿用 UI 钳制下限、第 0 行与尾部过渡/填充行不偏离基线），文件无效或与基线冲突时不自动修正，直接置灰并在曲线说明末尾追加原因。
 - 曲线图横轴 40–100 °C，纵轴 0%–100%（EC duty 0–200 的显示换算）；虚线是原厂基线，实线是当前值；每点两个把手：实心圆点是升温阈值，空心圆点是降温阈值，纵向位置是该点风扇转速；粗体点是选中点，拖动与点击都会选中。
@@ -105,12 +102,12 @@
 - 拖拽与阶梯按钮都先本地钳制：升温阈值只能提前（不小于 40，不晚于原厂与前后相邻点）、降温阈值不高于原厂且不递减、风扇转速 ≥ ceil(原厂×0.8)（原厂升温阈值 ≥ 80 °C 的行不低于原厂）、≤ 200，且不低于前一点、不高于后一点（允许相邻相等；这条跨点规则只在 UI 侧，Core 校验不含它）；「后一点」只比较可编辑行，最后一个可编辑点只受 200 上限约束，不受尾部过渡行 duty 限制；最终以 Core 的校验为准，拒绝信息显示在页内。
 - 第 1 点的升温阈值不受隐藏的第 0 点（原厂 70 °C）限制，可降到 40 °C；第 1 点低于 70 °C 时隐藏的第 0 行跟随下调，整表保持有序。这条跟随只发生在编辑时，「恢复该表默认」把 16 行（含第 0 行）全部还原为原厂基线。
 - `255` 渲染为 `—`（无温度阈值）；风扇转速按 `duty/2` 显示为 0%–100%，奇数原始值显示为 `.5%`；暂存串、注册表 blob 与快照仍是原始 0–200。
-- 暂存：按（模式, CPU/GPU）记 16 行；每个有改动的表产生一条 `fanCurve`，应用时排在 `profileConfig` 之前提交；应用完成后清空暂存。
+- 暂存：按（模式, CPU/GPU）记 16 行；每个有改动的表产生一条 `fanCurve`；应用完成后清空暂存。
 - 曲线区锁灰：Whisper 开启、狂暴开启、断连、`fanCurveKnown=false` 或 `fanCurveDefaultsKnown=false` 时只读（该表仍可浏览）；Whisper/狂暴进入时清空曲线暂存。
 - 进页时发一次 `refresh`：曲线 blob 只在刷新或曲线写入后重读，watch 帧只服务缓存。
 - 提示：可编辑时「拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。」；`fanCurveDefaultsKnown=false`「厂商默认曲线不可用。」；`fanCurveKnown=false`「自定义曲线状态不可用。」；锁灰原因显示「Whisper 已开启，风扇曲线由厂商接管。」/「狂暴模式已开启，无法调整风扇曲线。」/「控制服务未连接。」。
 - 曲线区没有 UIA 拖拽通道：门禁用行按钮与阶梯按钮驱动，拖拽算法由 UiSelfTest 直调 `DragCurve` 覆盖。
-- AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.AcFan.<档位>.<1|2|3>`、`Fan.DcFan.<档位>.<1|2|3>`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Preset`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
+- AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.ProfileSummary`、`Fan.ProfileConfig`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Preset`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
 
 ## 灯效页
 
@@ -236,7 +233,7 @@
 | 电池 | `batteryChargeLimit`（仅自定义）→ 自定义上限 |
 | 快捷开关 | Windows 键 → 触控板切换键 → Fn 锁定 → 屏显提示；全屏偏好、驻留开关与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
-| 风扇 | 曲线（每个有改动的表一条 `fanCurve`）→ 性能→平衡→省电，每个有暂存的档位一条 `profileConfig` |
+| 风扇 | 曲线（每个有改动的表一条 `fanCurve`） |
 | 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
 | 灯效 | 键盘段（开关开→颜色→AC/DC 亮度→AC/DC 空闲→开关关）→ 灯条段（AC/DC 颜色→AC/DC 效果→呼吸→AC/DC 空闲） |
 
@@ -346,7 +343,7 @@ batteryChargeLimit=80
 | 灯条暂存 | `lightingStagedLightbarColorAc`、`lightingStagedLightbarColorDc`、`lightingStagedLightbarEffectAc`、`lightingStagedLightbarEffectDc`、`lightingStagedLightbarBreathing`、`lightingStagedLightbarIdleTimerAc`、`lightingStagedLightbarIdleTimerDc` |
 | 性能 | `profile`、`profiles`、`profileCount`、`whisperFps`、`batteryCharge`、`profileConfigRows`、`profileConfigStaged`、`profileConfigLocked` |
 | 功耗墙 | `powerWallRows`（4）、`powerWallStaged`、`powerWallLocked`、`powerWallRowDetail`（逐行 `label`/`values`/`gpuValues`/`changed`/`cpuChanged`/`gpuChanged`/`locked`，`values` 为 `PL1/PL2`、`gpuValues` 为 `TGP/DB`） |
-| 风扇 | `fanRowCount`、`fanStaged`、`fanLocked`、`fanRpm`、`fanPower`、`fanCurveDefaultsKnown`、`fanCurveTableCount`、`fanCurveRowCount`、`fanCurveMode`、`fanCurveType`、`fanCurveKnown`、`fanCurveCustomized`、`fanCurveSelectedRow`、`fanCurveRowText`、`fanCurveStaged`、`fanCurveLocked`、`fanCurveNote`、`fanRows` |
+| 风扇 | `fanStaged`、`fanLocked`、`fanRpm`、`fanPower`、`fanProfileSummary`、`fanCurveDefaultsKnown`、`fanCurveTableCount`、`fanCurveRowCount`、`fanCurveMode`、`fanCurveType`、`fanCurveKnown`、`fanCurveCustomized`、`fanCurveSelectedRow`、`fanCurveRowText`、`fanCurveStaged`、`fanCurveLocked`、`fanCurveNote` |
 | 写/默认值 | `desired`、`lastWriteItem`、`lastWriteRequested`、`lastWriteObserved`、`lastWriteConfirmed`、`lastWriteError`、`lastWriteAtUtc`、`defaultsState`、`defaultsEntries`、`defaultsConfirmations`、`lastDefaultsUtc`、`defaultsApplied`、`defaultsFailed`、`defaultsSkipped`、`defaultsLastError`、`defaultsPath` |
 | 写进度 | `writeActive`、`writeSource`（`settings`/`defaults`/`set-once`）、`writeState`、`writeTotal`、`writeDone`、`writeConfirmed`、`writeFailed`、`writeLastError`、`writeCurrentItem` |
 | 测试写入 | `setOnceTotal`、`setOnceDone`、`setOnceConfirmed`、`setOnceFailed`、`setOnceLastError`、`setOnceResults`（逐项 `item`/`requested`/`observed`/`confirmed`/`error`/`timedOut`） |
@@ -371,7 +368,7 @@ batteryChargeLimit=80
 
 - UI 只发意图：写请求经 Core 36 个数据写项白名单 `set` 执行并回读；`profileNext`/`benchmarkToggle` 两个命令项供 OSD 热键和测试使用。
 - 六格全部可用；设备不支持、目录未知与特性未知不渲染控件、不发写请求。
-- 风扇接管三档 AC/DC 风扇模式、实时转速、默认曲线只读与六张曲线表的编辑（补丁在缺口接管，`GetFanCurve`/`SetFanTable` 本身仍是厂商缺陷，不修）。
+- 风扇接管实时转速、默认曲线只读与六张曲线表的编辑（补丁在缺口接管，`GetFanCurve`/`SetFanTable` 本身仍是厂商缺陷，不修），顶部摘要三档当前风扇策略并提供性能档位高级设置跳转。
 - 快捷开关接管 Windows 键、Fn 锁定、触控板切换键、屏显提示；数字键盘与全屏吐司/热键是 UI 本地效果，不进期望状态；厂商 NumPad 写项不接管。
 - 显示设置接管组件开关、色彩管理、模式选择、五模式色彩编辑与恢复默认；物理生效依赖厂商色彩组件，屏蔽态只改存档与注册表。
 - 灯效接管键盘整灯/单色/两侧亮度/两侧空闲与灯条每侧颜色/效果、全局呼吸、两侧空闲、分侧开关；分侧开关行只暂存该侧颜色与效果，`lightbarEnabled` 是 Core 写项、UI 不渲染也不发；键盘开关关闭时回放只应用关闭与空闲；灯条熄灭以 `Monocolor` + `0|0|0` 回放。

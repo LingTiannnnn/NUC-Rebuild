@@ -11,23 +11,6 @@ namespace NUCFix.Ui
 {
     internal sealed class FanPage : IWriteProgress
     {
-        private sealed class FanRow
-        {
-            public string Index;
-            public string Title;
-            public int LiveAcCpu;
-            public int LiveDcCpu;
-            public int LiveAcFan;
-            public int LiveDcFan;
-            public int AcFan;
-            public int DcFan;
-            public bool Changed;
-            public string RenderKey = "";
-            public TextBlock Note;
-            public WrapPanel AcFanOptions;
-            public WrapPanel DcFanOptions;
-        }
-
         private sealed class CurveTable
         {
             public int Mode;
@@ -60,12 +43,12 @@ namespace NUCFix.Ui
         private TextBlock _powerText;
         private TextBlock _rpmText;
         private StackPanel _body;
-        private StackPanel _rowsPanel;
+        private TextBlock _profileSummaryText;
+        private Button _profileConfigButton;
         private TextBlock _status;
         private Button _applyButton;
         private ScrollViewer _scroll;
 
-        private readonly List<FanRow> _rows = new List<FanRow>();
         private List<CurveTable> _curves = new List<CurveTable>();
         private bool _curveDefaultsKnown;
         private List<CurveTable> _effective = new List<CurveTable>();
@@ -99,12 +82,12 @@ namespace NUCFix.Ui
         private bool _connected;
         private bool _benchmarkOn;
         private bool _whisperOn;
-        private bool _profilesAvailable;
         private bool _applying;
         private string _progressText = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
+        public event Action ProfileConfigRequested;
 
         public FanPage()
         {
@@ -113,11 +96,11 @@ namespace NUCFix.Ui
 
         public FrameworkElement Root { get; private set; }
         public Button ApplyButton { get { return _applyButton; } }
-        public int RowCount { get { return _rows.Count; } }
-        public bool IsLocked { get { return _benchmarkOn || !_connected || !_profilesAvailable; } }
+        public bool IsLocked { get { return CurveLocked; } }
         public string StatusText { get { return _status.Text; } }
         public string PowerText { get { return _powerText.Text; } }
         public string RpmText { get { return _rpmText.Text; } }
+        public string ProfileSummaryText { get { return _profileSummaryText != null ? _profileSummaryText.Text : ""; } }
         public bool CurveKnown { get { return _curveDefaultsKnown; } }
         public bool FanCurveKnown { get { return _fanCurveKnown; } }
         public bool CurveLocked { get { return _whisperOn || _benchmarkOn || !_connected || !_fanCurveKnown || !_curveDefaultsKnown; } }
@@ -144,27 +127,6 @@ namespace NUCFix.Ui
             }
         }
         public int StagedCount { get { return PendingChanges().Count; } }
-
-        public string RowLabel(int index)
-        {
-            return _rows[index].Title;
-        }
-
-        public string RowIndex(int index)
-        {
-            return _rows[index].Index;
-        }
-
-        public string RowValues(int index)
-        {
-            FanRow row = _rows[index];
-            return row.AcFan.ToString(CultureInfo.InvariantCulture) + "/" + row.DcFan.ToString(CultureInfo.InvariantCulture);
-        }
-
-        public bool RowChanged(int index)
-        {
-            return _rows[index].Changed;
-        }
 
         public int CurveRowCount
         {
@@ -201,10 +163,11 @@ namespace NUCFix.Ui
             _applying = false;
             _progressText = "";
             _title.Text = "风扇";
-            BuildRows();
+            UpdateInfo();
+            UpdateProfileSummary();
             RefreshCurves(true);
+            _status.Text = "";
             UpdateStatus();
-            _status.Text = "调整后点击应用更改";
             if (_scroll != null)
             {
                 _scroll.Dispatcher.BeginInvoke(new Action(delegate { _scroll.ScrollToTop(); }),
@@ -219,55 +182,10 @@ namespace NUCFix.Ui
             if ((benchmarkOn && !_benchmarkOn) || (whisperOn && !_whisperOn)) ClearStaged();
             _benchmarkOn = benchmarkOn;
             _whisperOn = whisperOn;
-
-            List<FanRow> parsed = ParseProfiles(snapshot);
-            _profilesAvailable = parsed.Count > 0;
-            if (parsed.Count != _rows.Count)
-            {
-                BuildRows();
-            }
-            else
-            {
-                for (int i = 0; i < _rows.Count; i++)
-                {
-                    FanRow row = _rows[i];
-                    FanRow live = FindParsed(parsed, row.Index);
-                    if (live == null) continue;
-                    row.LiveAcCpu = live.LiveAcCpu;
-                    row.LiveDcCpu = live.LiveDcCpu;
-                    row.LiveAcFan = live.LiveAcFan;
-                    row.LiveDcFan = live.LiveDcFan;
-                    if (!row.Changed)
-                    {
-                        row.AcFan = row.LiveAcFan;
-                        row.DcFan = row.LiveDcFan;
-                    }
-                    else
-                    {
-                        NormalizeRow(row);
-                        UpdateChanged(row);
-                    }
-                }
-                RenderRows();
-            }
+            UpdateInfo();
+            UpdateProfileSummary();
             RefreshCurves(false);
             UpdateStatus();
-        }
-
-        public bool SelectMode(string index, bool ac, int value)
-        {
-            if (IsLocked || _applying) return false;
-            if (value < 1 || value > 3) return false;
-            FanRow row = FindRow(index);
-            if (row == null) return false;
-            if (value == 3 && (ac ? row.LiveAcCpu : row.LiveDcCpu) == 1) return false;
-
-            if (ac) row.AcFan = value; else row.DcFan = value;
-            NormalizeRow(row);
-            UpdateChanged(row);
-            RenderRows();
-            UpdateStatus();
-            return true;
         }
 
         public bool SelectCurveMode(int value)
@@ -409,18 +327,6 @@ namespace NUCFix.Ui
                 if (!edit.Changed) continue;
                 changes.Add(new KeyValuePair<string, string>("fanCurve", FormatCurve(edit)));
             }
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                FanRow row = _rows[i];
-                if (!row.Changed) continue;
-                // The fan page only owns the fan columns; the power columns are carried
-                // through from live so applying here cannot rewrite the CPU modes.
-                string value = row.Index + "|" + row.LiveAcCpu.ToString(CultureInfo.InvariantCulture)
-                    + "|" + row.AcFan.ToString(CultureInfo.InvariantCulture)
-                    + "|" + row.LiveDcCpu.ToString(CultureInfo.InvariantCulture)
-                    + "|" + row.DcFan.ToString(CultureInfo.InvariantCulture);
-                changes.Add(new KeyValuePair<string, string>("profileConfig", value));
-            }
             return changes;
         }
 
@@ -437,7 +343,7 @@ namespace NUCFix.Ui
             _applying = false;
             _progressText = "";
             ClearStaged();
-            RenderRows();
+            UpdateProfileSummary();
             string text = "已应用 " + confirmed.ToString(CultureInfo.InvariantCulture) + " 项";
             if (failed > 0) text += "，失败 " + failed.ToString(CultureInfo.InvariantCulture) + " 项";
             if (stopped && !string.IsNullOrEmpty(reason)) text += "；" + reason;
@@ -460,7 +366,6 @@ namespace NUCFix.Ui
             Grid cardGrid = new Grid();
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel header = new DockPanel();
@@ -477,7 +382,7 @@ namespace NUCFix.Ui
             cardGrid.Children.Add(header);
 
             Grid info = new Grid();
-            info.Margin = new Thickness(0, 10, 0, 4);
+            info.Margin = new Thickness(0, 10, 0, 8);
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _powerText = new TextBlock();
@@ -497,7 +402,7 @@ namespace NUCFix.Ui
             AutomationProperties.SetAutomationId(_rpmText, "Fan.Rpm");
             Grid.SetColumn(_rpmText, 1);
             info.Children.Add(_rpmText);
-            Grid.SetRow(info, 2);
+            Grid.SetRow(info, 1);
             cardGrid.Children.Add(info);
 
             _body = new StackPanel();
@@ -507,13 +412,16 @@ namespace NUCFix.Ui
             _curveNote.TextWrapping = TextWrapping.Wrap;
             _curveNote.Margin = new Thickness(0, 0, 0, 8);
             AutomationProperties.SetAutomationId(_curveNote, "Fan.Curve.Note");
+            BuildProfileSummaryBar();
+            BuildCurveSection();
+
             _scroll = new ScrollViewer();
             _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            _scroll.Margin = new Thickness(0, 8, 0, 0);
+            _scroll.Margin = new Thickness(0, 2, 0, 0);
             Theme.Chrome(_scroll);
             _scroll.Content = _body;
-            Grid.SetRow(_scroll, 3);
+            Grid.SetRow(_scroll, 2);
             cardGrid.Children.Add(_scroll);
 
             card.Child = cardGrid;
@@ -554,131 +462,40 @@ namespace NUCFix.Ui
             Root = root;
         }
 
-        private void BuildRows()
+        private void BuildProfileSummaryBar()
         {
-            _body.Children.Clear();
-            _rows.Clear();
-            _rowsPanel = new StackPanel();
-
-            _body.Children.Add(SectionTitle("风扇模式"));
-
-            List<FanRow> parsed = ParseProfiles(_snapshot);
-            _profilesAvailable = parsed.Count > 0;
-            if (parsed.Count == 0)
-            {
-                TextBlock empty = new TextBlock();
-                empty.Text = _connected ? "性能配置数据不可用" : "控制服务未连接";
-                empty.FontSize = 12;
-                empty.Foreground = Theme.Muted;
-                empty.Margin = new Thickness(0, 6, 0, 10);
-                _rowsPanel.Children.Add(empty);
-            }
-            else
-            {
-                AddHeaderRow();
-                for (int i = 0; i < parsed.Count; i++)
-                {
-                    FanRow row = parsed[i];
-                    BuildRowView(row);
-                    _rows.Add(row);
-                }
-            }
-            _body.Children.Add(_rowsPanel);
-
-            _body.Children.Add(SectionTitle("曲线编辑"));
-            BuildCurveSection();
-            RenderRows();
-            UpdateInfo();
-        }
-
-        private static TextBlock SectionTitle(string text)
-        {
-            TextBlock block = new TextBlock();
-            block.Text = text;
-            block.FontSize = 13;
-            block.FontWeight = FontWeights.Bold;
-            block.Foreground = Theme.Ink;
-            block.Margin = new Thickness(0, 10, 0, 8);
-            return block;
-        }
-
-        private void AddHeaderRow()
-        {
-            Grid header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            AddHeaderCell(header, 0, "档位", 0);
-            AddHeaderCell(header, 1, "外接电源", 0);
-            AddHeaderCell(header, 2, "电池", 24);
-
-            Border border = new Border();
-            border.BorderBrush = Theme.Line;
-            border.BorderThickness = new Thickness(0, 0, 0, 1);
-            border.Padding = new Thickness(0, 0, 0, 8);
-            border.Child = header;
-            _rowsPanel.Children.Add(border);
-        }
-
-        private static void AddHeaderCell(Grid grid, int column, string text, double left)
-        {
-            TextBlock block = new TextBlock();
-            block.Text = text;
-            block.FontSize = 11;
-            block.FontWeight = FontWeights.Bold;
-            block.Foreground = Theme.Ink;
-            block.Margin = new Thickness(left, 0, 10, 0);
-            Grid.SetColumn(block, column);
-            grid.Children.Add(block);
-        }
-
-        private void BuildRowView(FanRow row)
-        {
-            Border block = new Border();
-            block.BorderBrush = Theme.Line;
-            block.BorderThickness = new Thickness(0, 0, 0, 1);
-            block.Padding = new Thickness(0, 12, 0, 12);
+            Border bar = new Border();
+            bar.BorderBrush = Theme.Line;
+            bar.BorderThickness = new Thickness(0, 0, 0, 1);
+            bar.Padding = new Thickness(0, 2, 0, 10);
+            bar.Margin = new Thickness(0, 0, 0, 10);
 
             Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            StackPanel label = new StackPanel();
-            label.VerticalAlignment = VerticalAlignment.Center;
-            TextBlock title = new TextBlock();
-            title.Text = row.Title;
-            title.FontSize = 14;
-            title.FontWeight = FontWeights.Bold;
-            title.Foreground = Theme.Ink;
-            label.Children.Add(title);
+            _profileSummaryText = new TextBlock();
+            _profileSummaryText.FontSize = 11;
+            _profileSummaryText.Foreground = Theme.Muted;
+            _profileSummaryText.TextWrapping = TextWrapping.Wrap;
+            _profileSummaryText.VerticalAlignment = VerticalAlignment.Center;
+            _profileSummaryText.Text = "档位风扇策略：—";
+            AutomationProperties.SetAutomationId(_profileSummaryText, "Fan.ProfileSummary");
+            Grid.SetColumn(_profileSummaryText, 0);
+            grid.Children.Add(_profileSummaryText);
 
-            row.Note = new TextBlock();
-            row.Note.FontSize = 10;
-            row.Note.Foreground = Theme.Muted;
-            row.Note.Margin = new Thickness(0, 4, 0, 0);
-            label.Children.Add(row.Note);
-            Grid.SetColumn(label, 0);
-            grid.Children.Add(label);
+            _profileConfigButton = Theme.OutlinedButton("修改档位策略 ›", delegate { RequestProfileConfig(); });
+            _profileConfigButton.MinWidth = 110;
+            _profileConfigButton.MinHeight = 28;
+            _profileConfigButton.Padding = new Thickness(10, 2, 10, 2);
+            _profileConfigButton.Margin = new Thickness(12, 0, 0, 0);
+            _profileConfigButton.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(_profileConfigButton, "Fan.ProfileConfig");
+            Grid.SetColumn(_profileConfigButton, 1);
+            grid.Children.Add(_profileConfigButton);
 
-            row.AcFanOptions = new WrapPanel();
-            row.AcFanOptions.VerticalAlignment = VerticalAlignment.Center;
-            row.AcFanOptions.Margin = new Thickness(0, 0, 24, 0);
-            Grid.SetColumn(row.AcFanOptions, 1);
-            grid.Children.Add(row.AcFanOptions);
-
-            Border divider = new Border();
-            divider.BorderBrush = Theme.Line;
-            divider.BorderThickness = new Thickness(1, 0, 0, 0);
-            divider.Padding = new Thickness(24, 0, 0, 0);
-            row.DcFanOptions = new WrapPanel();
-            row.DcFanOptions.VerticalAlignment = VerticalAlignment.Center;
-            divider.Child = row.DcFanOptions;
-            Grid.SetColumn(divider, 2);
-            grid.Children.Add(divider);
-
-            block.Child = grid;
-            _rowsPanel.Children.Add(block);
+            bar.Child = grid;
+            _body.Children.Add(bar);
         }
 
         private void BuildCurveSection()
@@ -699,7 +516,7 @@ namespace NUCFix.Ui
             pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             _chart = new FanCurveChart();
-            _chart.Height = 240;
+            _chart.Height = 224;
             _chart.Margin = new Thickness(0, 0, 16, 0);
             _chart.PointSelected += delegate(int row) { _selectedCurveRow = row; RenderCurve(); };
             _chart.PointDragged += delegate(int row, bool down, int temp, int duty) { DragCurve(row, down, temp, duty); };
@@ -823,47 +640,6 @@ namespace NUCFix.Ui
             Grid.SetColumn(panel, column);
             grid.Children.Add(panel);
             return options;
-        }
-
-        private void RenderRows()
-        {
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                FanRow row = _rows[i];
-                row.Note.Text = row.Changed ? "待应用" : "";
-                string renderKey = (IsLocked ? "1" : "0") + (_applying ? "1" : "0") + "|"
-                    + row.AcFan.ToString(CultureInfo.InvariantCulture) + "/" + row.DcFan.ToString(CultureInfo.InvariantCulture)
-                    + "|" + row.LiveAcCpu.ToString(CultureInfo.InvariantCulture) + "/" + row.LiveDcCpu.ToString(CultureInfo.InvariantCulture);
-                if (renderKey == row.RenderKey) continue;
-                row.RenderKey = renderKey;
-                RenderOptions(row.AcFanOptions, row, true);
-                RenderOptions(row.DcFanOptions, row, false);
-            }
-        }
-
-        private void RenderOptions(WrapPanel panel, FanRow row, bool ac)
-        {
-            panel.Children.Clear();
-            int selected = ac ? row.AcFan : row.DcFan;
-            int cpu = ac ? row.LiveAcCpu : row.LiveDcCpu;
-            for (int value = 1; value <= 3; value++)
-            {
-                int captured = value;
-                bool isAc = ac;
-                string profileIndex = row.Index;
-                Button option = value == selected
-                    ? Theme.PrimaryButton(UiState.FanModeText(value), delegate { SelectMode(profileIndex, isAc, captured); })
-                    : Theme.OutlinedButton(UiState.FanModeText(value), delegate { SelectMode(profileIndex, isAc, captured); });
-                option.MinWidth = 62;
-                option.MinHeight = 30;
-                option.Padding = new Thickness(10, 3, 10, 3);
-                option.Margin = new Thickness(0, 0, 6, 4);
-                // The vendor rejects a quiet fan while the power mode is performance.
-                option.IsEnabled = !IsLocked && !_applying && !(value == 3 && cpu == 1);
-                AutomationProperties.SetAutomationId(option,
-                    "Fan." + (ac ? "AcFan" : "DcFan") + "." + row.Index + "." + value.ToString(CultureInfo.InvariantCulture));
-                panel.Children.Add(option);
-            }
         }
 
         private void RefreshCurves(bool resetStaged)
@@ -1400,6 +1176,63 @@ namespace NUCFix.Ui
             _rpmText.Text = "风扇转速 " + text + " RPM · " + UiState.FormatAge(UiState.GetLong(fan, "ageMs"));
         }
 
+        private void UpdateProfileSummary()
+        {
+            if (_profileSummaryText == null || _profileConfigButton == null) return;
+            _profileConfigButton.IsEnabled = _connected && !_applying;
+
+            object profilesValue;
+            IList profiles = _snapshot != null && _snapshot.TryGetValue("profiles", out profilesValue)
+                ? profilesValue as IList
+                : null;
+            if (profiles == null || profiles.Count == 0)
+            {
+                _profileSummaryText.Text = _connected ? "档位风扇策略：暂不可用" : "档位风扇策略：控制服务未连接";
+                return;
+            }
+
+            bool powerKnown = _snapshot != null && UiState.GetBool(_snapshot, "powerKnown");
+            bool pluggedIn = _snapshot != null && UiState.GetBool(_snapshot, "powerPluggedIn");
+            List<string> parts = new List<string>();
+            for (int i = 0; i < profiles.Count; i++)
+            {
+                Dictionary<string, object> map = profiles[i] as Dictionary<string, object>;
+                if (map == null) continue;
+                string index = Convert.ToString(map.ContainsKey("index") ? map["index"] : "", CultureInfo.InvariantCulture);
+                Dictionary<string, object> ac = map.ContainsKey("ac") ? map["ac"] as Dictionary<string, object> : null;
+                Dictionary<string, object> dc = map.ContainsKey("dc") ? map["dc"] as Dictionary<string, object> : null;
+                if (index.Length == 0 || ac == null || dc == null) continue;
+                int acFan = ReadInt(ac, "fanMode");
+                int dcFan = ReadInt(dc, "fanMode");
+                if (powerKnown)
+                {
+                    int activeFan = pluggedIn ? acFan : dcFan;
+                    parts.Add(UiState.ProfileText(index) + "：" + UiState.FanModeText(activeFan));
+                }
+                else
+                {
+                    parts.Add(UiState.ProfileText(index) + "：" + UiState.FanModeText(acFan) + "/" + UiState.FanModeText(dcFan));
+                }
+            }
+
+            if (parts.Count == 0)
+            {
+                _profileSummaryText.Text = _connected ? "档位风扇策略：暂不可用" : "档位风扇策略：控制服务未连接";
+                return;
+            }
+
+            if (powerKnown)
+            {
+                _profileSummaryText.Text = "档位风扇策略（" + (pluggedIn ? "外接电源" : "电池") + "）："
+                    + string.Join(" · ", parts.ToArray());
+            }
+            else
+            {
+                _profileSummaryText.Text = "档位风扇策略（外接/电池）："
+                    + string.Join(" · ", parts.ToArray());
+            }
+        }
+
         private void UpdateStatus()
         {
             UpdateInfo();
@@ -1411,22 +1244,26 @@ namespace NUCFix.Ui
             }
 
             int pending = PendingChanges().Count;
-            _applyButton.IsEnabled = !IsLocked && pending > 0;
+            _applyButton.IsEnabled = !CurveLocked && pending > 0;
             if (!_connected)
             {
                 _status.Text = "控制服务未连接";
             }
-            else if (!_profilesAvailable)
-            {
-                _status.Text = "性能配置数据不可用";
-            }
             else if (_benchmarkOn)
             {
-                _status.Text = "狂暴模式已开启，无法调整风扇模式";
+                _status.Text = "狂暴模式已开启，无法调整风扇曲线";
             }
             else if (_whisperOn)
             {
                 _status.Text = "Whisper 已开启，无法调整风扇曲线";
+            }
+            else if (!_curveDefaultsKnown)
+            {
+                _status.Text = "厂商默认曲线不可用";
+            }
+            else if (!_fanCurveKnown)
+            {
+                _status.Text = "自定义曲线状态不可用";
             }
             else if (pending > 0)
             {
@@ -1440,7 +1277,7 @@ namespace NUCFix.Ui
 
         private void Apply()
         {
-            if (_applying || IsLocked) return;
+            if (_applying || CurveLocked) return;
             List<KeyValuePair<string, string>> changes = PendingChanges();
             if (changes.Count == 0) return;
 
@@ -1448,21 +1285,13 @@ namespace NUCFix.Ui
             _progressText = "正在应用…";
             _status.Text = _progressText;
             _applyButton.IsEnabled = false;
+            UpdateProfileSummary();
             Action<List<KeyValuePair<string, string>>> handler = ApplyRequested;
             if (handler != null) handler(changes);
         }
 
         private void ClearStaged()
         {
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                FanRow row = _rows[i];
-                row.AcFan = row.LiveAcFan;
-                row.DcFan = row.LiveDcFan;
-                row.Changed = false;
-                row.Note.Text = "";
-                row.RenderKey = "";
-            }
             for (int i = 0; i < _edits.Count; i++)
             {
                 CurveEdit edit = _edits[i];
@@ -1471,69 +1300,7 @@ namespace NUCFix.Ui
                 Array.Copy(edit.LiveDuty, edit.Duty, 16);
                 edit.Changed = false;
             }
-            RenderRows();
             RenderCurve();
-        }
-
-        private void UpdateChanged(FanRow row)
-        {
-            row.Changed = row.AcFan != row.LiveAcFan || row.DcFan != row.LiveDcFan;
-        }
-
-        private static void NormalizeRow(FanRow row)
-        {
-            if (row.LiveAcCpu == 1 && row.AcFan == 3) row.AcFan = 1;
-            if (row.LiveDcCpu == 1 && row.DcFan == 3) row.DcFan = 1;
-        }
-
-        private FanRow FindRow(string index)
-        {
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                if (_rows[i].Index == index) return _rows[i];
-            }
-            return null;
-        }
-
-        private static FanRow FindParsed(List<FanRow> rows, string index)
-        {
-            for (int i = 0; i < rows.Count; i++)
-            {
-                if (rows[i].Index == index) return rows[i];
-            }
-            return null;
-        }
-
-        private static List<FanRow> ParseProfiles(Dictionary<string, object> snapshot)
-        {
-            List<FanRow> rows = new List<FanRow>();
-            if (snapshot == null) return rows;
-            object profilesValue;
-            if (!snapshot.TryGetValue("profiles", out profilesValue)) return rows;
-            IList profiles = profilesValue as IList;
-            if (profiles == null) return rows;
-
-            for (int i = 0; i < profiles.Count; i++)
-            {
-                Dictionary<string, object> map = profiles[i] as Dictionary<string, object>;
-                if (map == null) continue;
-                string index = Convert.ToString(map.ContainsKey("index") ? map["index"] : "", CultureInfo.InvariantCulture);
-                Dictionary<string, object> ac = map.ContainsKey("ac") ? map["ac"] as Dictionary<string, object> : null;
-                Dictionary<string, object> dc = map.ContainsKey("dc") ? map["dc"] as Dictionary<string, object> : null;
-                if (index.Length == 0 || ac == null || dc == null) continue;
-
-                FanRow row = new FanRow();
-                row.Index = index;
-                row.Title = UiState.ProfileText(index);
-                row.LiveAcCpu = ReadInt(ac, "cpuMode");
-                row.LiveDcCpu = ReadInt(dc, "cpuMode");
-                row.LiveAcFan = ReadInt(ac, "fanMode");
-                row.LiveDcFan = ReadInt(dc, "fanMode");
-                row.AcFan = row.LiveAcFan;
-                row.DcFan = row.LiveDcFan;
-                rows.Add(row);
-            }
-            return rows;
         }
 
         private static List<CurveTable> ParseCurves(Dictionary<string, object> snapshot)
@@ -1601,6 +1368,12 @@ namespace NUCFix.Ui
         private void RequestBack()
         {
             Action handler = BackRequested;
+            if (handler != null) handler();
+        }
+
+        private void RequestProfileConfig()
+        {
+            Action handler = ProfileConfigRequested;
             if (handler != null) handler();
         }
     }

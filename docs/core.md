@@ -148,7 +148,7 @@ profileConfig = <档位>|<acCpu>|<acFan>|<dcCpu>|<dcFan>
 - CPU 模式 1/2/3 = 性能/平衡/省电；风扇模式 1/2/3 = 性能/标准/静音；dGPU 模式跟随 CPU 模式。
 - CPU 模式为 1 时风扇 3（静音）被拒绝。
 - 写入后回读整套 profile 表；目标档位是当前活动档位时再调 `ApplyProfile`。
-- 风扇模式没有独立写项：`fanPower` 只是目录 umbrella id，风扇页与三级性能页都经 `profileConfig` 写入。
+- 风扇模式没有独立写项：`fanPower` 只是目录 umbrella id，性能档位高级设置页经 `profileConfig` 写入。
 
 ```text
 cpuPower = <档位>|<PL1>|<PL2>

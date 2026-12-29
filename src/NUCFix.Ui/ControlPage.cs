@@ -32,7 +32,7 @@ namespace NUCFix.Ui
         private static readonly ControlGroup[] Groups = new ControlGroup[]
         {
             new ControlGroup("performance", "性能", "性能配置、自定义功耗墙"),
-            new ControlGroup("fan", "风扇", "风扇档位、曲线设置"),
+            new ControlGroup("fan", "风扇", "风扇转速、曲线设置"),
             new ControlGroup("lighting", "灯效", "键盘背光、笔记本灯条"),
             new ControlGroup("shortcuts", "快捷开关", "按键锁定、屏显提示、性能快捷键"),
             new ControlGroup("display", "显示设置", "厂商色彩组件、色彩模式"),

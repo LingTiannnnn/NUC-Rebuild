@@ -3161,11 +3161,11 @@ try {
         else { Fail ('ui refresh health: lastError=' + [string]$d1.lastError + ' errorSource=' + [string]$d1.errorSource) }
         if ([string]$d1.metricsStaleNote -eq '') { Pass 'a live push carries no stale banner' }
         else { Fail ('stale banner on a live push: ' + [string]$d1.metricsStaleNote) }
-        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 21 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and [int]$d1.fanRowCount -eq 3 -and $d1.profileConfigLocked -eq $false) {
+        if ($d1.page -eq 'control' -and [int]$d1.tiles -eq 6 -and [int]$d1.tilePending -eq 0 -and [int]$d1.tileReady -eq 6 -and [int]$d1.tileUnsupported -eq 0 -and [int]$d1.tileUnknown -eq 0 -and [int]$d1.catalogItems -eq 24 -and [int]$d1.catalogTakenOver -eq 21 -and [int]$d1.profileCount -eq 3 -and [int]$d1.profileConfigRows -eq 3 -and [int]$d1.lightingRowCount -eq 13 -and $d1.profileConfigLocked -eq $false) {
             Pass 'ui control page shows six ready groups and no pending group'
         }
         else {
-            Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver + ' lightingRows=' + [string]$d1.lightingRowCount + ' fanRows=' + [string]$d1.fanRowCount)
+            Fail ('ui control page structure: page=' + [string]$d1.page + ' tiles=' + [string]$d1.tiles + ' pending=' + [string]$d1.tilePending + ' ready=' + [string]$d1.tileReady + ' unsupported=' + [string]$d1.tileUnsupported + ' unknown=' + [string]$d1.tileUnknown + ' catalog=' + [string]$d1.catalogItems + '/' + [string]$d1.catalogTakenOver + ' lightingRows=' + [string]$d1.lightingRowCount + ' profileConfigRows=' + [string]$d1.profileConfigRows)
         }
         if ((Normalize-Bool $d1.keyWinLockKnown) -eq 'true' -and (Normalize-Bool $d1.keyFnLockKnown) -eq 'true' -and
             (Normalize-Bool $d1.keyOsdKnown) -eq 'true' -and
@@ -3565,7 +3565,7 @@ try {
             Fail 'could not invoke the fan tile'
         }
         else {
-            $df = Wait-Dump $dump1 { param($d) $d.page -eq 'fan' -and $d.group -eq 'fan' -and [int]$d.fanRowCount -eq 3 } 10
+            $df = Wait-Dump $dump1 { param($d) $d.page -eq 'fan' -and $d.group -eq 'fan' -and -not [string]::IsNullOrEmpty([string]$d.fanProfileSummary) } 10
             $fanRefresh = Wait-Dump $dump1 {
                 param($d) [int]$d.refreshCount -ge $refreshBeforeFan + 1 -and $d.lastRefreshOutcome -eq 'fresh'
             } 10
@@ -3573,23 +3573,47 @@ try {
             else { Pass ('fan page open refreshed the curve blob: ' + $refreshBeforeFan + ' -> ' + [int]$fanRefresh.refreshCount) }
             if ($df -eq $null) {
                 $dfLast = Read-Dump $dump1
-                Fail ('fan page did not open: page=' + [string]$dfLast.page + ' group=' + [string]$dfLast.group + ' rows=' + [string]$dfLast.fanRowCount)
+                Fail ('fan page did not open: page=' + [string]$dfLast.page + ' group=' + [string]$dfLast.group + ' summary=' + [string]$dfLast.fanProfileSummary)
             }
             else {
-                $fanRowsOk = $true
+                $fanSummary = [string]$df.fanProfileSummary
+                $fanPowerStr = [string]$df.fanPower
+                $fanPowerUnknown = ($fanPowerStr.IndexOf('未知') -ge 0)
+                $useDcSummary = ($fanPowerStr.IndexOf('电池') -ge 0)
+                $fanModeLabel = {
+                    param([int]$m)
+                    if ($m -eq 1) { return '性能' }
+                    if ($m -eq 2) { return '标准' }
+                    if ($m -eq 3) { return '静音' }
+                    return '—'
+                }
+                $fanRowsOk = -not [string]::IsNullOrEmpty($fanSummary)
                 $fanDetail = @()
-                foreach ($row in @($df.fanRows)) {
-                    $orig = [string]$script:perfOriginals.profiles[[string]$row.index]
+                foreach ($idx in @('Performance', 'Balanced', 'BatterySaver')) {
+                    $orig = [string]$script:perfOriginals.profiles[$idx]
                     $parts = $orig.Split('|')
-                    $fanDetail += ([string]$row.index + '=' + [string]$row.values)
-                    if ($parts.Count -ne 5 -or [string]$row.values -ne ($parts[2] + '/' + $parts[4])) { $fanRowsOk = $false }
+                    $title = if ($idx -eq 'Performance') { '性能' } elseif ($idx -eq 'Balanced') { '平衡' } else { '省电' }
+                    if ($parts.Count -ne 5) {
+                        $fanRowsOk = $false
+                    }
+                    else {
+                        $expectedToken = if ($fanPowerUnknown) {
+                            $title + '：' + (& $fanModeLabel ([int]$parts[2])) + '/' + (& $fanModeLabel ([int]$parts[4]))
+                        }
+                        else {
+                            $modeVal = if ($useDcSummary) { [int]$parts[4] } else { [int]$parts[2] }
+                            $title + '：' + (& $fanModeLabel $modeVal)
+                        }
+                        $fanDetail += $expectedToken
+                        if ($fanSummary.IndexOf($expectedToken) -lt 0) { $fanRowsOk = $false }
+                    }
                 }
                 if ($fanRowsOk -and (Normalize-Bool $df.fanCurveDefaultsKnown) -eq 'true' -and
                     [int]$df.fanCurveTableCount -eq 12) {
-                    Pass ('fan page shows the restored fan modes and the vendor default curve: ' + ($fanDetail -join ' '))
+                    Pass ('fan page shows the restored fan strategy summary and the vendor default curve: ' + $fanSummary)
                 }
                 else {
-                    Fail ('fan page state: rows=' + ($fanDetail -join ' ') + ' curveKnown=' + [string]$df.fanCurveDefaultsKnown +
+                    Fail ('fan page state: summary=' + $fanSummary + ' expected=' + ($fanDetail -join ' · ') + ' curveKnown=' + [string]$df.fanCurveDefaultsKnown +
                         ' tables=' + [string]$df.fanCurveTableCount)
                 }
                 if ([string]$df.fanRpm -ne '风扇转速 —') { Pass ('fan page shows live rpm: ' + [string]$df.fanRpm) }
