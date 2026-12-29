@@ -21,7 +21,7 @@
 | `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Tray.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
 | `%ProgramData%\NUCFix\installer-state.json` | 版本 1 状态：`Stage`/`MaxStage`、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
 | `%ProgramData%\NUCFix\backups\install-<UTC>` | T0 快照：`manifest.json`、files、registry、drivers |
-| `%ProgramData%\NUCFix\logs` | Core 与 installer 日志；卸载保留 |
+| `%ProgramData%\NUCFix\logs` | Core、installer 与热键日志；卸载保留 |
 | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
 
 - 安装器不复制自身；输出目录同时是默认载荷目录（构建把 Core、Contracts、UI、Osd、Tray、默认值、Patcher、Mono.Cecil、`uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`）；卸载使用同一份包；`--payload` 可指向同布局目录。

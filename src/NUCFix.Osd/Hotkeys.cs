@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Interop;
 
 namespace NUCFix.Osd
@@ -166,9 +167,12 @@ namespace NUCFix.Osd
         private HotkeyBinding _benchmark;
         private bool _profileNextRegistered;
         private bool _benchmarkRegistered;
+        private int _profileNextError;
+        private int _benchmarkError;
         private IntPtr _rawBuffer;
         private int _rawHeaderSize;
         private bool _rawRegistered;
+        private int _rawError;
 
         public event Action<string> Pressed;
 
@@ -180,6 +184,9 @@ namespace NUCFix.Osd
         public bool ProfileNextRegistered { get { return _profileNextRegistered; } }
         public bool BenchmarkRegistered { get { return _benchmarkRegistered; } }
         public bool RawInputRegistered { get { return _rawRegistered; } }
+        public int ProfileNextError { get { return _profileNextError; } }
+        public int BenchmarkError { get { return _benchmarkError; } }
+        public int RawInputError { get { return _rawError; } }
 
         public void Apply(HotkeyBinding profileNext, HotkeyBinding benchmark)
         {
@@ -187,8 +194,8 @@ namespace NUCFix.Osd
             if (_source == null) return;
             _profileNext = profileNext;
             _benchmark = benchmark;
-            _profileNextRegistered = Register(ProfileNextId, profileNext);
-            _benchmarkRegistered = Register(BenchmarkId, benchmark);
+            _profileNextRegistered = Register(ProfileNextId, profileNext, out _profileNextError);
+            _benchmarkRegistered = Register(BenchmarkId, benchmark, out _benchmarkError);
         }
 
         // Re-registering a binding that already holds its key would unregister it first, so a
@@ -198,8 +205,8 @@ namespace NUCFix.Osd
         {
             EnsureWindow();
             if (_source == null) return;
-            if (!_profileNextRegistered) _profileNextRegistered = Register(ProfileNextId, _profileNext);
-            if (!_benchmarkRegistered) _benchmarkRegistered = Register(BenchmarkId, _benchmark);
+            if (!_profileNextRegistered) _profileNextRegistered = Register(ProfileNextId, _profileNext, out _profileNextError);
+            if (!_benchmarkRegistered) _benchmarkRegistered = Register(BenchmarkId, _benchmark, out _benchmarkError);
         }
 
         private void EnsureWindow()
@@ -227,6 +234,8 @@ namespace NUCFix.Osd
             UnregisterHotKey(_source.Handle, BenchmarkId);
             _profileNextRegistered = false;
             _benchmarkRegistered = false;
+            _profileNextError = 0;
+            _benchmarkError = 0;
         }
 
         private void RegisterRaw()
@@ -239,6 +248,7 @@ namespace NUCFix.Osd
             devices[0].Flags = RidevInputSink;
             devices[0].Target = _source.Handle;
             _rawRegistered = RegisterRawInputDevices(devices, 1, (uint)Marshal.SizeOf(typeof(RawInputDevice)));
+            _rawError = _rawRegistered ? 0 : Marshal.GetLastWin32Error();
         }
 
         // Raw Input only timestamps the key-down; the text is read from the OS toggle when the
@@ -263,13 +273,16 @@ namespace NUCFix.Osd
             catch { }
         }
 
-        private bool Register(int id, HotkeyBinding binding)
+        private bool Register(int id, HotkeyBinding binding, out int error)
         {
+            error = 0;
             UnregisterHotKey(_source.Handle, id);
             // A cleared binding holds nothing; report it as satisfied so Tick retries neither it
             // nor its sibling.
             if (binding.Key == 0) return true;
-            return RegisterHotKey(_source.Handle, id, binding.Modifiers, binding.Key);
+            bool ok = RegisterHotKey(_source.Handle, id, binding.Modifiers, binding.Key);
+            if (!ok) error = Marshal.GetLastWin32Error();
+            return ok;
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -319,6 +332,9 @@ namespace NUCFix.Osd
             _source = null;
             _profileNextRegistered = false;
             _benchmarkRegistered = false;
+            _profileNextError = 0;
+            _benchmarkError = 0;
+            _rawError = 0;
         }
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -364,10 +380,18 @@ namespace NUCFix.Osd
 
     internal sealed class HotkeyHost
     {
+        internal const long LogMaxBytes = 256L * 1024;
+        internal const int LogBackups = LogStore.DefaultBackups;
+        internal const string LogFileName = "hotkeys.log";
+
+        private static readonly Mutex SharedLog = LogStore.TryCreateMutex(
+            @"Global\NUCFix.Hotkeys.log", @"Local\NUCFix.Hotkeys.log");
+
         private readonly Hotkeys _hotkeys = new Hotkeys();
         private string _appliedProfile;
         private string _appliedBenchmark;
         private string _lastLog;
+        private bool _hadFailure;
         private bool _registered;
 
         public bool Enabled { get; private set; }
@@ -427,6 +451,7 @@ namespace NUCFix.Osd
                 _appliedProfile = null;
                 _appliedBenchmark = null;
                 _lastLog = null;
+                _hadFailure = false;
                 return;
             }
 
@@ -449,33 +474,54 @@ namespace NUCFix.Osd
                 _appliedBenchmark = benchmarkText;
             }
             _registered = true;
-            LogOnce("profileNext=" + (profileText.Length == 0 ? "(off)" : profileText)
-                + " ok=" + _hotkeys.ProfileNextRegistered
-                + " | benchmark=" + (benchmarkText.Length == 0 ? "(off)" : benchmarkText)
-                + " ok=" + _hotkeys.BenchmarkRegistered
-                + " | raw=" + _hotkeys.RawInputRegistered);
+            string entry = DecideLogLine(
+                profileText, _hotkeys.ProfileNextRegistered, _hotkeys.ProfileNextError,
+                benchmarkText, _hotkeys.BenchmarkRegistered, _hotkeys.BenchmarkError,
+                _hotkeys.RawInputRegistered, _hotkeys.RawInputError,
+                ref _hadFailure, ref _lastLog);
+            if (entry != null) WriteLog(LogStore.DirectoryPath, entry, LogMaxBytes, LogBackups);
         }
 
-        // The retry runs every second, so an unchanged result must not append a line every
-        // second. The timestamp is added at write time, never compared.
-        private void LogOnce(string text)
+        // Healthy startups write nothing to disk: hotkeys.log records registration failures
+        // (deduplicated while unchanged across 1s retries) and the matching recovery once
+        // all registrations succeed again.
+        internal static string DecideLogLine(
+            string profileText, bool profileOk, int profileErr,
+            string benchmarkText, bool benchmarkOk, int benchmarkErr,
+            bool rawOk, int rawErr,
+            ref bool hadFailure, ref string lastLog)
         {
-            if (text == _lastLog) return;
-            _lastLog = text;
-            Log(text);
+            string profileSlot = string.IsNullOrEmpty(profileText) ? "(off)" : profileText;
+            string benchmarkSlot = string.IsNullOrEmpty(benchmarkText) ? "(off)" : benchmarkText;
+            if (profileOk && benchmarkOk && rawOk)
+            {
+                if (!hadFailure) return null;
+                hadFailure = false;
+                lastLog = null;
+                return "recovered profileNext=" + profileSlot + " ok=True | benchmark="
+                    + benchmarkSlot + " ok=True | raw=True";
+            }
+
+            hadFailure = true;
+            string line = "profileNext=" + profileSlot + " ok=" + profileOk
+                + (profileOk ? "" : " err=" + profileErr)
+                + " | benchmark=" + benchmarkSlot + " ok=" + benchmarkOk
+                + (benchmarkOk ? "" : " err=" + benchmarkErr)
+                + " | raw=" + rawOk
+                + (rawOk ? "" : " err=" + rawErr);
+            if (line == lastLog) return null;
+            lastLog = line;
+            return line;
         }
 
         // Registration failures are otherwise invisible: the process has no window and the
         // user only notices that one of the two keys does nothing.
-        private static void Log(string text)
+        internal static void WriteLog(string directory, string text, long maxBytes, int maxBackups)
         {
             try
             {
-                string dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NUCFix");
-                System.IO.Directory.CreateDirectory(dir);
-                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "hotkeys.log"),
-                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + text + "\r\n");
+                string line = LogStore.FormatTimestamp(DateTime.Now) + " " + text;
+                LogStore.AppendLine(directory, LogFileName, line, maxBytes, maxBackups, SharedLog);
             }
             catch
             {

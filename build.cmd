@@ -88,7 +88,7 @@ if not exist "src\NUCFix.Osd\bin" mkdir "src\NUCFix.Osd\bin"
   /lib:"%CSCDIR%WPF" ^
   /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
-  src\NUCFix.Osd\*.cs
+  src\Shared\LogStore.cs src\NUCFix.Osd\*.cs
 if errorlevel 1 exit /b 1
 copy /y "src\NUCFix.Osd\bin\NUCFix.Osd.exe" "src\NUCFix.Ui\bin\NUCFix.Osd.exe" >nul
 if errorlevel 1 exit /b 1

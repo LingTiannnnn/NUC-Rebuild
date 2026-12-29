@@ -26,6 +26,7 @@ namespace NUCFix.Osd
             FrameDecisions();
             HotkeyParsing();
             HotkeyRetry();
+            HotkeyLogging();
             TimingConstants();
             TextSegments();
             FullscreenGeometry();
@@ -235,6 +236,110 @@ namespace NUCFix.Osd
                 && HotkeyHost.TickAction(true, true, true, false) == "retry"
                 && HotkeyHost.TickAction(true, true, false, false) == "retry",
                 "osd hotkey: a failed registration is retried without re-applying the held one");
+        }
+
+        private static void HotkeyLogging()
+        {
+            string expectedDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                @"NUCFix\logs");
+            Check(string.Equals(LogStore.DirectoryPath, expectedDir, StringComparison.OrdinalIgnoreCase),
+                "osd hotkey log: unified log directory points to ProgramData\\NUCFix\\logs");
+            Check(HotkeyHost.LogMaxBytes == 256L * 1024 && HotkeyHost.LogBackups == 3,
+                "osd hotkey log: rotation cap is 256 KB with 3 backups");
+
+            bool hadFailure = false;
+            string lastLog = null;
+            Check(HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, true, 0,
+                HotkeySpec.DefaultBenchmark, true, 0,
+                true, 0, ref hadFailure, ref lastLog) == null && !hadFailure,
+                "osd hotkey log: healthy startup writes nothing");
+
+            string fail1 = HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, false, 1409,
+                HotkeySpec.DefaultBenchmark, true, 0,
+                true, 0, ref hadFailure, ref lastLog);
+            Check(fail1 != null && fail1.Contains("ok=False err=1409") && hadFailure,
+                "osd hotkey log: registration failure records the Win32 error code");
+
+            Check(HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, false, 1409,
+                HotkeySpec.DefaultBenchmark, true, 0,
+                true, 0, ref hadFailure, ref lastLog) == null,
+                "osd hotkey log: identical failure across 1s retries is deduplicated");
+
+            string fail2 = HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, false, 1409,
+                HotkeySpec.DefaultBenchmark, false, 1409,
+                true, 0, ref hadFailure, ref lastLog);
+            Check(fail2 != null && fail2.Contains("benchmark=" + HotkeySpec.DefaultBenchmark + " ok=False err=1409"),
+                "osd hotkey log: a changed failure state writes a new entry");
+
+            string recovered = HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, true, 0,
+                HotkeySpec.DefaultBenchmark, true, 0,
+                true, 0, ref hadFailure, ref lastLog);
+            Check(recovered != null && recovered.StartsWith("recovered ", StringComparison.Ordinal)
+                && !hadFailure && lastLog == null,
+                "osd hotkey log: full recovery after a failure emits one closing entry");
+
+            Check(HotkeyHost.DecideLogLine(
+                HotkeySpec.DefaultProfileNext, true, 0,
+                HotkeySpec.DefaultBenchmark, true, 0,
+                true, 0, ref hadFailure, ref lastLog) == null,
+                "osd hotkey log: subsequent healthy ticks after recovery write nothing");
+
+            string refail = HotkeyHost.DecideLogLine(
+                "", false, 5,
+                HotkeySpec.DefaultBenchmark, false, 1409,
+                false, 87, ref hadFailure, ref lastLog);
+            Check(refail != null && refail.Contains("profileNext=(off)") && refail.Contains("raw=False err=87"),
+                "osd hotkey log: re-failure after recovery logs again and formats cleared slots");
+
+            string dir = Path.Combine(Path.GetTempPath(), "NUCFix.Osd.LogTest." + Guid.NewGuid().ToString("N"));
+            try
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    HotkeyHost.WriteLog(dir, "msg-" + i.ToString("D2"), 90, HotkeyHost.LogBackups);
+                }
+
+                string active = Path.Combine(dir, HotkeyHost.LogFileName);
+                string bak1 = active + ".bak1";
+                string bak2 = active + ".bak2";
+                string bak3 = active + ".bak3";
+                string bak4 = active + ".bak4";
+                Check(File.Exists(active) && File.Exists(bak1) && File.Exists(bak2)
+                    && File.Exists(bak3) && !File.Exists(bak4),
+                    "osd hotkey log: size rotation keeps active plus three backups");
+
+                byte[] raw = File.ReadAllBytes(active);
+                Check(!(raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF),
+                    "osd hotkey log: files are written as UTF-8 without BOM");
+
+                string[] activeLines = File.ReadAllLines(active, Encoding.UTF8);
+                Check(activeLines.Length > 0
+                    && activeLines[0].Length > 23
+                    && activeLines[0][4] == '-' && activeLines[0][7] == '-' && activeLines[0][10] == ' ',
+                    "osd hotkey log: timestamps use yyyy-MM-dd HH:mm:ss.fff");
+
+                string activeText = File.ReadAllText(active, Encoding.UTF8);
+                string bak1Text = File.ReadAllText(bak1, Encoding.UTF8);
+                string bak2Text = File.ReadAllText(bak2, Encoding.UTF8);
+                string bak3Text = File.ReadAllText(bak3, Encoding.UTF8);
+                Check(activeText.Contains("msg-11")
+                    && !bak1Text.Contains("msg-11")
+                    && bak1Text.Contains("msg-09")
+                    && bak2Text.Contains("msg-07")
+                    && bak3Text.Contains("msg-05")
+                    && !bak3Text.Contains("msg-00"),
+                    "osd hotkey log: newest entries stay active while older generations shift and evict");
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static Dictionary<string, object> Frame(bool known, bool enabled)
