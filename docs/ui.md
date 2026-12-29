@@ -208,7 +208,7 @@
 - 吐司栈：每条淡入 200ms，从出现起约 1.5 秒后原位淡出 200ms，各条独立计时，新事件不给旧条续命。新条淡入时，屏上的每一条上移一格（行距 44，200ms）：当前行成为历史行、整体不透明度降到 30%；历史行再上移一格并淡出移除；已在淡出的条只上移、按原节奏淡完。
 - 条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。每次快照按观察到的 `keyOsd` 与热键开关对账，同时看进程：需要屏显而进程不在时重拉（10 秒冷却），关而进程/Run 值仍在时清理，未知不动作；按映像路径匹配，不只按进程名。
 - 管道：经 `NUCFix.Osd.v1` 取事件，回送 `{"event":"intent","item":"profileNext"|"benchmarkToggle"}`；不连厂商服务；退避预算内管道始终不可达即自行退出，由 UI 冷却后重拉。
-- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；常态全成功不写日志，仅在注册失败（含 Win32 错误码与 `raw=` 状态，连续相同失败不重复写）及后续恢复全成功时写入 `%ProgramData%\NUCFix\logs\hotkeys.log`（单文件 256 KB 按体积轮转，保留 `.bak1`–`.bak3` 共 3 份备份）。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。热键关闭只注销绑定，窗口与 Raw Input 常驻。
+- 热键：message-only 窗口注册，不建可见窗口、不抢焦点；绑定每秒轮询 `HKCU\Software\NUCFix`，变化即重注册；空绑定跳过注册，也不算注册失败（不重试）；注册失败每秒只重试失败的那个绑定，已持有的键不重注册；常态全成功不写日志，仅在注册失败（含 Win32 错误码与 `raw=` 状态，连续相同失败不重复写）及后续恢复全成功时写入 `%LocalAppData%\NUCFix\logs\hotkeys.log`（单文件 256 KB 按体积轮转，保留 `.bak1`–`.bak3` 共 3 份备份）。默认 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`。热键关闭只注销绑定，窗口与 Raw Input 常驻。
 - CapsLock/NumPad：屏显进程用 Raw Input（INPUTSINK、**不按设备名过滤**，覆盖外接键盘）检测裸按，文案取系统 `GetKeyState`（读前 `PeekMessage` 同步）；Core 不再转发这两类的厂商码（不推进 `osdSeq`）。裸按、物理 Fn 组合与 UI 改数字键盘都会弹；厂商回调本身约晚 200ms，本地检测消除了这段。
 - 全屏抑制：读 `HKCU\Software\NUCFix\OsdShowInFullscreen`；为 0 且前景窗口覆盖吐司所在屏的整个显示器矩形（排除桌面与 shell 窗口）时跳过。默认关；主显示器恒含 (0,0)，按 (0,0) 取屏与按主屏工作区定位是同一块。
 - 分段着色：三档性能（性能/平衡/省电）整串加粗，色 `#6AC7E5`/白/`#00B260`；「狂暴模式」整串 `#E74856` 加粗；开关类与电源只染尾部状态词，开/已开启/已解锁/已连接 `#6AC7E5`，关/已关闭/已锁定/已断开 `#E74856`，其余白色；键盘亮度三档与未知文案白色。由 `OsdText.Segment` 决定，文案由 `OsdCodes` 拥有；面板底色 `0x22,0x26,0x2E`、alpha `0xCE`。

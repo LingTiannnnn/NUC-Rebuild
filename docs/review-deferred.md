@@ -86,7 +86,7 @@ p3 用「调用耗时 ≥700 ms」代理 1 秒同键间隔，该耗时受两次 
 强杀 `NUCFix.Osd` 后，新渲染进程约 25–33 秒周期反复退出，期间热键注册成功但按键无 Core 意图；重启 Core 后稳定。候选机制是 `OsdPipeServer.AcceptLoop` 在 `_activeClient==1` 时丢弃新连接，而该标记只在 `PushLoop` 返回后清零；`server.IsConnected` 未及时转假、`TryWrite` 因缓冲继续成功，会话就不退出。方向是给 `PushLoop` 加会话存活判据，并把 p3 断言从进程存在改成管道会话建立。
 
 ### 热键注册失败对用户不可见 [候选]
-注册失败只写 `%ProgramData%\NUCFix\logs\hotkeys.log`，UI 没有读取渲染进程注册状态的通道。录入侧已有试注册探测与 self/external/invalid 分类；缺口在「注册成功后被别的程序占住」与「登录时被占住」。方向是管道加注册状态上报，或 UI 读日志尾行。
+注册失败只写 `%LocalAppData%\NUCFix\logs\hotkeys.log`，UI 没有读取渲染进程注册状态的通道。录入侧已有试注册探测与 self/external/invalid 分类；缺口在「注册成功后被别的程序占住」与「登录时被占住」。方向是管道加注册状态上报，或 UI 读日志尾行。
 
 ### FnLock/WinLock 的厂商 OSD 通知时机未实测 [取证]
 CapsLock/NumPad 的「按键→厂商 `OsdNotification`」已实测约 190–210ms（首按冷启 300–420ms），这两项已改由屏显进程 Raw Input 本地触发。FnLock/WinLock 仍是厂商回调，本地无读点；若要评估另找触发源，需人工按 Fn+ 组合键，用 `staging/OsdLatencyProbe.cs`（已带回调与按键打点）量出「按键→回调」时机，并同步其 HKLM OSD 开关的开启与还原。

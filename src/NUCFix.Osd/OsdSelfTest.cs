@@ -241,11 +241,16 @@ namespace NUCFix.Osd
 
         private static void HotkeyLogging()
         {
-            string expectedDir = Path.Combine(
+            string expectedLogDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"NUCFix\logs");
+            string expectedSharedDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 @"NUCFix\logs");
-            Check(string.Equals(LogStore.DirectoryPath, expectedDir, StringComparison.OrdinalIgnoreCase),
-                "osd hotkey log: unified log directory points to ProgramData\\NUCFix\\logs");
+            Check(string.Equals(HotkeyHost.LogDirectory, expectedLogDir, StringComparison.OrdinalIgnoreCase),
+                "osd hotkey log: hotkey log directory points to LocalAppData\\NUCFix\\logs");
+            Check(string.Equals(LogStore.DirectoryPath, expectedSharedDir, StringComparison.OrdinalIgnoreCase),
+                "osd hotkey log: unified log directory remains ProgramData\\NUCFix\\logs");
             Check(HotkeyHost.LogMaxBytes == 256L * 1024 && HotkeyHost.LogBackups == 3,
                 "osd hotkey log: rotation cap is 256 KB with 3 backups");
 

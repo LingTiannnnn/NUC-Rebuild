@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Interop;
@@ -384,6 +385,16 @@ namespace NUCFix.Osd
         internal const int LogBackups = LogStore.DefaultBackups;
         internal const string LogFileName = "hotkeys.log";
 
+        internal static string LogDirectory
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    @"NUCFix\logs");
+            }
+        }
+
         private static readonly Mutex SharedLog = LogStore.TryCreateMutex(
             @"Global\NUCFix.Hotkeys.log", @"Local\NUCFix.Hotkeys.log");
 
@@ -479,7 +490,7 @@ namespace NUCFix.Osd
                 benchmarkText, _hotkeys.BenchmarkRegistered, _hotkeys.BenchmarkError,
                 _hotkeys.RawInputRegistered, _hotkeys.RawInputError,
                 ref _hadFailure, ref _lastLog);
-            if (entry != null) WriteLog(LogStore.DirectoryPath, entry, LogMaxBytes, LogBackups);
+            if (entry != null) WriteLog(LogDirectory, entry, LogMaxBytes, LogBackups);
         }
 
         // Healthy startups write nothing to disk: hotkeys.log records registration failures
