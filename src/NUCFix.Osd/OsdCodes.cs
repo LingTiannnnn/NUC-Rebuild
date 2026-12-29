@@ -39,7 +39,7 @@ namespace NUCFix.Osd
                     return false;
                 case "TouchpadOn":
                 case "DisableTouchpadToggle":
-                    text = status != 0 ? "触摸板 开" : "触摸板 关";
+                    text = status != 0 ? "触控板 开" : "触控板 关";
                     return true;
                 case "AirplaneMode":
                     text = status != 0 ? "飞行模式 开" : "飞行模式 关";
