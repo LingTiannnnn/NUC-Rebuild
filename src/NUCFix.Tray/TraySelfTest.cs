@@ -129,6 +129,31 @@ namespace NUCFix.Tray
                 && light.Good.ToArgb() == Color.FromArgb(0x2E, 0x7D, 0x32).ToArgb()
                 && light.Muted.ToArgb() == Color.FromArgb(0x6B, 0x72, 0x80).ToArgb();
             Record(lines, ref failures, ok, "palette: light theme darkens the same hues");
+
+            TrayPalette crimsonDark = TrayPalette.For(false, true, new RgbColor(0x62, 0x13, 0x15));
+            TrayPalette yellowLight = TrayPalette.For(true, true, new RgbColor(0xFF, 0xB9, 0x00));
+            bool accentOk = crimsonDark.Header.ToArgb() != dark.Header.ToArgb()
+                && yellowLight.Header.ToArgb() != light.Header.ToArgb()
+                && ThemePrefs.ContrastRatio(
+                    new RgbColor(crimsonDark.Header.R, crimsonDark.Header.G, crimsonDark.Header.B),
+                    new RgbColor(crimsonDark.HeaderInk.R, crimsonDark.HeaderInk.G, crimsonDark.HeaderInk.B)) >= 5.0
+                && ThemePrefs.ContrastRatio(
+                    new RgbColor(yellowLight.Header.R, yellowLight.Header.G, yellowLight.Header.B),
+                    new RgbColor(yellowLight.HeaderInk.R, yellowLight.HeaderInk.G, yellowLight.HeaderInk.B)) >= 5.0
+                && crimsonDark.Good.ToArgb() == dark.Good.ToArgb()
+                && crimsonDark.Alert.ToArgb() == dark.Alert.ToArgb()
+                && crimsonDark.Accent.ToArgb() == dark.Accent.ToArgb()
+                && crimsonDark.Eco.ToArgb() == dark.Eco.ToArgb()
+                && crimsonDark.Off.ToArgb() == dark.Off.ToArgb()
+                && yellowLight.Good.ToArgb() == light.Good.ToArgb()
+                && yellowLight.Alert.ToArgb() == light.Alert.ToArgb()
+                && yellowLight.Accent.ToArgb() == light.Accent.ToArgb()
+                && ThemePrefs.ResolveTrayLight(ThemeMode.Auto, true)
+                && !ThemePrefs.ResolveTrayLight(ThemeMode.Auto, false)
+                && ThemePrefs.ResolveTrayLight(ThemeMode.Light, false)
+                && !ThemePrefs.ResolveTrayLight(ThemeMode.Dark, true);
+            Record(lines, ref failures, accentOk,
+                "palette: windows accent colors header/border while keeping semantic status hues intact");
         }
 
         private static void CheckTextMapping(List<string> lines, ref int failures)

@@ -1,30 +1,23 @@
-using System;
-using Microsoft.Win32;
-
 namespace NUCFix.Tray
 {
     internal static class TrayTheme
     {
-        private const string PersonalizeKey =
-            @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-        private const string TaskbarLightValue = "SystemUsesLightTheme";
-
         public static bool SystemUsesLight()
         {
-            try
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PersonalizeKey, false))
-                {
-                    if (key == null) return true;
-                    object value = key.GetValue(TaskbarLightValue);
-                    if (!(value is int)) return true;
-                    return (int)value != 0;
-                }
-            }
-            catch
-            {
-                return true;
-            }
+            return ThemePrefs.SystemTaskbarUseLight();
+        }
+
+        public static bool ResolvePanelLight()
+        {
+            return ThemePrefs.ResolveTrayLight(ThemePrefs.ReadTrayThemeMode(), SystemUsesLight());
+        }
+
+        public static TrayPalette BuildCurrentPalette()
+        {
+            bool light = ResolvePanelLight();
+            bool followAccent = ThemePrefs.ReadTrayFollowAccent();
+            RgbColor accent = followAccent ? ThemePrefs.ReadWindowsAccentColor() : default(RgbColor);
+            return TrayPalette.For(light, followAccent, accent);
         }
 
         public static string ResourceName(bool systemUsesLight)

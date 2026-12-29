@@ -37,7 +37,7 @@ namespace NUCFix.Tray
                     NativeMethods.SetProcessDPIAware();
                     bool light = TrayTheme.SystemUsesLight();
                     TrayOptions options = TrayOptions.Parse(args);
-                    using (TrayHost host = new TrayHost(light, options, TrayPalette.For(light)))
+                    using (TrayHost host = new TrayHost(light, options))
                     {
                         host.Show();
                         Application.Run(new ApplicationContext());

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -13,28 +14,29 @@ namespace NUCFix.Tray
         private const int LeftDebounceMs = 5000;
         private const int PanelSuppressMs = 300;
 
-        private readonly Stream _stream;
-        private readonly Icon _icon;
+        private Stream _stream;
+        private Icon _icon;
         private readonly NotifyIcon _notify;
         private readonly TrayOptions _options;
-        private readonly TrayPalette _palette;
         private readonly string _uiPath;
         private readonly int _sessionId;
+        private readonly ThemeWatcherWindow _themeWatcher;
 
+        private bool _systemUsesLight;
         private StatusPanel _panel;
         private IdleMonitor _idleMonitor;
         private int _lastLeftTicks;
         private int _suppressTicks;
         private bool _disposed;
 
-        public TrayHost(bool systemUsesLight, TrayOptions options, TrayPalette palette)
+        public TrayHost(bool systemUsesLight, TrayOptions options)
         {
+            _systemUsesLight = systemUsesLight;
             string name = TrayTheme.ResourceName(systemUsesLight);
             _stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
             if (_stream == null) throw new InvalidOperationException("missing tray resource " + name);
 
             _options = options;
-            _palette = palette;
             _uiPath = UiActivation.ResolveUiPath(AppDomain.CurrentDomain.BaseDirectory);
             _sessionId = Process.GetCurrentProcess().SessionId;
 
@@ -43,6 +45,7 @@ namespace NUCFix.Tray
             _notify.Icon = _icon;
             _notify.Text = "NUC控制服务";
             _notify.MouseClick += OnMouseClick;
+            _themeWatcher = new ThemeWatcherWindow(delegate { RefreshTrayIcon(); });
         }
 
         public void Show()
@@ -103,7 +106,7 @@ namespace NUCFix.Tray
 
         private void OpenPanel()
         {
-            StatusPanel panel = new StatusPanel(_palette);
+            StatusPanel panel = new StatusPanel(TrayTheme.BuildCurrentPalette());
             panel.FormClosed += OnPanelClosed;
             _panel = panel;
             panel.PlaceNearCursor();
@@ -168,15 +171,85 @@ namespace NUCFix.Tray
             try { panel.Close(); } catch (ObjectDisposedException) { }
         }
 
+        private void RefreshTrayIcon()
+        {
+            if (_disposed) return;
+            bool systemUsesLight = TrayTheme.SystemUsesLight();
+            if (systemUsesLight == _systemUsesLight) return;
+
+            string name = TrayTheme.ResourceName(systemUsesLight);
+            Stream nextStream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+            if (nextStream == null) return;
+
+            Icon nextIcon;
+            try
+            {
+                nextIcon = new Icon(nextStream, SystemInformation.SmallIconSize);
+            }
+            catch
+            {
+                nextStream.Dispose();
+                return;
+            }
+
+            Stream oldStream = _stream;
+            Icon oldIcon = _icon;
+            _stream = nextStream;
+            _icon = nextIcon;
+            _systemUsesLight = systemUsesLight;
+            _notify.Icon = nextIcon;
+            if (oldIcon != null) oldIcon.Dispose();
+            if (oldStream != null) oldStream.Dispose();
+        }
+
         public void Dispose()
         {
             _disposed = true;
+            if (_themeWatcher != null) _themeWatcher.Dispose();
             if (_idleMonitor != null) { _idleMonitor.Dispose(); _idleMonitor = null; }
             ClosePanel();
             _notify.Visible = false;
             _notify.Dispose();
-            _icon.Dispose();
-            _stream.Dispose();
+            if (_icon != null) { _icon.Dispose(); _icon = null; }
+            if (_stream != null) { _stream.Dispose(); _stream = null; }
+        }
+
+        // Hidden top-level window (not HWND_MESSAGE) so broadcast WM_SETTINGCHANGE messages
+        // reach this host even though NotifyIcon does not expose theme changes directly.
+        private sealed class ThemeWatcherWindow : NativeWindow, IDisposable
+        {
+            private const int WmSettingChange = 0x001A;
+            private readonly Action _onSettingChange;
+            private bool _disposed;
+
+            public ThemeWatcherWindow(Action onSettingChange)
+            {
+                _onSettingChange = onSettingChange;
+                CreateParams cp = new CreateParams();
+                cp.Caption = "NUCFix.Tray.ThemeWatcher";
+                cp.ExStyle = 0x80; // WS_EX_TOOLWINDOW
+                CreateHandle(cp);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmSettingChange && !_disposed)
+                {
+                    string area = m.LParam == IntPtr.Zero ? null : Marshal.PtrToStringUni(m.LParam);
+                    if (string.IsNullOrEmpty(area) || string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (_onSettingChange != null) _onSettingChange();
+                    }
+                }
+                base.WndProc(ref m);
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (Handle != IntPtr.Zero) DestroyHandle();
+            }
         }
     }
 }
