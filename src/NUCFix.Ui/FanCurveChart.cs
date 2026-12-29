@@ -64,6 +64,11 @@ namespace NUCFix.Ui
         public void SetEnabled(bool enabled)
         {
             _enabled = enabled;
+            if (!enabled)
+            {
+                _dragRow = -1;
+                if (IsMouseCaptured) ReleaseMouseCapture();
+            }
             InvalidateVisual();
         }
 
@@ -364,7 +369,7 @@ namespace NUCFix.Ui
             _dragRow = row;
             _dragDown = down;
             _selected = row;
-            CaptureMouse();
+            if (!CaptureMouse()) _dragRow = -1;
             e.Handled = true;
             InvalidateVisual();
 
@@ -372,10 +377,22 @@ namespace NUCFix.Ui
             if (handler != null) handler(row);
         }
 
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            _dragRow = -1;
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             if (_dragRow < 0 || !_enabled) return;
+            if (!IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed)
+            {
+                _dragRow = -1;
+                if (IsMouseCaptured) ReleaseMouseCapture();
+                return;
+            }
 
             Point position = e.GetPosition(this);
             int temp = TempForX(position.X, ActualWidth);

@@ -83,6 +83,7 @@ namespace NUCFix.Ui
         private bool _benchmarkOn;
         private bool _whisperOn;
         private bool _applying;
+        private bool _hasApplyResult;
         private string _progressText = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
@@ -161,6 +162,7 @@ namespace NUCFix.Ui
             _benchmarkOn = benchmarkOn;
             _whisperOn = whisperOn;
             _applying = false;
+            _hasApplyResult = false;
             _progressText = "";
             _title.Text = "风扇";
             UpdateInfo();
@@ -226,6 +228,7 @@ namespace NUCFix.Ui
             else if (field == "down") ApplyPoint(edit, row, true, edit.Down[row] + delta, edit.Duty[row]);
             else if (field == "duty") ApplyPoint(edit, row, false, edit.Up[row], edit.Duty[row] + delta);
             else return false;
+            _hasApplyResult = false;
             RenderCurve();
             UpdateStatus();
             return true;
@@ -237,6 +240,7 @@ namespace NUCFix.Ui
             if (CurveLocked || _applying || edit == null || row < 0 || row >= edit.ValidRows) return false;
             ApplyPoint(edit, row, downHandle, temp, duty);
             _selectedCurveRow = row;
+            _hasApplyResult = false;
             RenderCurve();
             UpdateStatus();
             return true;
@@ -254,6 +258,7 @@ namespace NUCFix.Ui
             // match the baseline, otherwise the restore could never clear the custom flag.
             CurveTable live = FindTable(_effective, edit.Mode, edit.Type);
             if (live != null && live.Custom) edit.Changed = true;
+            _hasApplyResult = false;
             RenderCurve();
             UpdateStatus();
             return true;
@@ -290,6 +295,7 @@ namespace NUCFix.Ui
 
             _presetTables = parsed;
             _presetError = nextError;
+            _hasApplyResult = false;
             RenderCurve();
             if (_status != null) UpdateStatus();
         }
@@ -311,10 +317,14 @@ namespace NUCFix.Ui
             if (current == null || _selectedCurveRow < 1 || _selectedCurveRow >= current.ValidRows)
                 _selectedCurveRow = FirstValidRow(current);
 
+            _hasApplyResult = false;
             RenderCurve();
             UpdateStatus();
             if (!cpuEdit.Changed && !gpuEdit.Changed && PendingChanges().Count == 0)
+            {
                 _status.Text = "已是推荐预设";
+                _hasApplyResult = true;
+            }
             return true;
         }
 
@@ -348,6 +358,7 @@ namespace NUCFix.Ui
             if (failed > 0) text += "，失败 " + failed.ToString(CultureInfo.InvariantCulture) + " 项";
             if (stopped && !string.IsNullOrEmpty(reason)) text += "；" + reason;
             _status.Text = text;
+            _hasApplyResult = true;
         }
 
         private void BuildLayout()
@@ -1024,8 +1035,16 @@ namespace NUCFix.Ui
             }
             else
             {
+                int oldUp = edit.Up[row];
                 edit.Up[row] = ClampUp(edit, row, temp);
-                if (row == 1 && edit.Up[0] > edit.Up[1]) edit.Up[0] = edit.Up[1];
+                // Keep the hidden boundary row monotonic while letting row 1 pull it back up
+                // toward LiveUp[0] without touching it on duty-only edits or post-restore edits.
+                if (row == 1)
+                {
+                    if (edit.Up[0] > edit.Up[1]) edit.Up[0] = edit.Up[1];
+                    else if (edit.Up[1] > oldUp && edit.Up[0] < edit.LiveUp[0])
+                        edit.Up[0] = Math.Min(edit.LiveUp[0], edit.Up[1]);
+                }
             }
             MarkCurveChanged(edit);
         }
@@ -1291,17 +1310,20 @@ namespace NUCFix.Ui
             _applyButton.IsEnabled = !CurveLocked && pending > 0;
             if (!_connected)
             {
+                _hasApplyResult = false;
                 _status.Text = "控制服务未连接";
             }
             else if (_benchmarkOn || _whisperOn || !_curveDefaultsKnown || !_fanCurveKnown)
             {
+                _hasApplyResult = false;
                 _status.Text = "当前不可调整风扇曲线";
             }
             else if (pending > 0)
             {
+                _hasApplyResult = false;
                 _status.Text = "有 " + pending.ToString(CultureInfo.InvariantCulture) + " 项未应用";
             }
-            else if (string.IsNullOrEmpty(_status.Text) || _status.Text.StartsWith("有 ", StringComparison.Ordinal))
+            else if (!_hasApplyResult)
             {
                 _status.Text = "调整后点击应用更改";
             }
@@ -1314,6 +1336,7 @@ namespace NUCFix.Ui
             if (changes.Count == 0) return;
 
             _applying = true;
+            _hasApplyResult = false;
             _progressText = "正在应用…";
             _status.Text = _progressText;
             _applyButton.IsEnabled = false;

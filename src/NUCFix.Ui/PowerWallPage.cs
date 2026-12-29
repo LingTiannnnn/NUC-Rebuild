@@ -78,6 +78,7 @@ namespace NUCFix.Ui
         private bool _gpuWallsKnown;
         private bool _applying;
         private bool _syncing;
+        private bool _hasApplyResult;
         private string _progressText = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
@@ -105,6 +106,7 @@ namespace NUCFix.Ui
             _benchmarkOn = benchmarkOn;
             _whisperOn = whisperOn;
             _applying = false;
+            _hasApplyResult = false;
             _progressText = "";
             BuildRows();
             UpdateStatus();
@@ -223,6 +225,7 @@ namespace NUCFix.Ui
 
             NormalizeRow(row);
             UpdateChanged(row);
+            _hasApplyResult = false;
             RenderRows();
             UpdateStatus();
             return true;
@@ -239,6 +242,7 @@ namespace NUCFix.Ui
             else row.Tgp = Clamp(value, MinTgp, MaxTgp);
 
             UpdateChanged(row);
+            _hasApplyResult = false;
             RenderRows();
             UpdateStatus();
             return true;
@@ -286,6 +290,7 @@ namespace NUCFix.Ui
             _presetCpu = parsedCpu;
             _presetGpu = parsedGpu;
             _presetError = nextError;
+            _hasApplyResult = false;
             if (_status != null) UpdateStatus();
         }
 
@@ -311,9 +316,14 @@ namespace NUCFix.Ui
                 NormalizeRow(row);
                 UpdateChanged(row);
             }
+            _hasApplyResult = false;
             RenderRows();
             UpdateStatus();
-            if (PendingChanges().Count == 0) _status.Text = "已是推荐预设";
+            if (PendingChanges().Count == 0)
+            {
+                _status.Text = "已是推荐预设";
+                _hasApplyResult = true;
+            }
             return true;
         }
 
@@ -365,6 +375,8 @@ namespace NUCFix.Ui
             if (failed > 0) text += "，失败 " + failed.ToString() + " 项";
             if (stopped && !string.IsNullOrEmpty(reason)) text += "；" + reason;
             _status.Text = text;
+            _hasApplyResult = true;
+            UpdateStatus();
         }
 
         private void BuildLayout()
@@ -667,10 +679,11 @@ namespace NUCFix.Ui
                 {
                     WallRow row = _rows[i];
                     bool locked = RowLocked(i);
-                    SetKnobEnabled(row.Pl1Slider, !locked);
-                    SetKnobEnabled(row.Pl2Slider, !locked);
-                    SetKnobEnabled(row.TgpSlider, !locked && !KnobLocked(row.Mode, false));
-                    SetKnobEnabled(row.DbSlider, !locked && !KnobLocked(row.Mode, true));
+                    bool interactive = !locked && !_applying;
+                    SetKnobEnabled(row.Pl1Slider, interactive);
+                    SetKnobEnabled(row.Pl2Slider, interactive);
+                    SetKnobEnabled(row.TgpSlider, interactive && !KnobLocked(row.Mode, false));
+                    SetKnobEnabled(row.DbSlider, interactive && !KnobLocked(row.Mode, true));
                     row.Pl1Slider.Value = row.Pl1;
                     row.Pl2Slider.Value = row.Pl2;
                     row.TgpSlider.Value = row.Tgp;
@@ -750,34 +763,33 @@ namespace NUCFix.Ui
             _presetButton.IsEnabled = PresetReady;
             if (!_connected)
             {
+                _hasApplyResult = false;
                 _status.Text = "控制服务未连接";
             }
-            else if (!_wallsKnown)
+            else if (!_wallsKnown || !_gpuWallsKnown)
             {
+                _hasApplyResult = false;
                 _status.Text = "功耗墙状态未知";
             }
             else if (_whisperOn)
             {
+                _hasApplyResult = false;
                 _status.Text = "Whisper 已开启，功耗墙由厂商接管";
             }
             else if (_benchmarkOn)
             {
+                _hasApplyResult = false;
                 _status.Text = pending > 0
                     ? "有 " + pending.ToString() + " 项未应用（狂暴开启，仅狂暴档可改）"
                     : "狂暴开启，仅狂暴档可改";
             }
             else if (pending > 0)
             {
+                _hasApplyResult = false;
                 _status.Text = "有 " + pending.ToString() + " 项未应用";
             }
-            else if (string.IsNullOrEmpty(_status.Text)
-                || _status.Text.StartsWith("有 ", StringComparison.Ordinal)
-                || _status.Text.StartsWith("狂暴开启", StringComparison.Ordinal)
-                || _status.Text.StartsWith("Whisper 已开启", StringComparison.Ordinal)
-                || _status.Text == "已是推荐预设"
-                || _status.Text.StartsWith("推荐预设不可用：", StringComparison.Ordinal))
+            else if (!_hasApplyResult)
             {
-                // Clearing benchmark or whisper must also clear the banner they left behind.
                 string problem = PresetProblem();
                 _status.Text = problem != null && _presetError != "未配置推荐预设"
                     ? "推荐预设不可用：" + problem
@@ -792,10 +804,11 @@ namespace NUCFix.Ui
             if (changes.Count == 0) return;
 
             _applying = true;
+            _hasApplyResult = false;
             _progressText = "正在应用…";
             _status.Text = _progressText;
-            _applyButton.IsEnabled = false;
-            _presetButton.IsEnabled = false;
+            RenderRows();
+            UpdateStatus();
             Action<List<KeyValuePair<string, string>>> handler = ApplyRequested;
             if (handler != null) handler(changes);
         }
@@ -816,6 +829,7 @@ namespace NUCFix.Ui
                 NormalizeRow(row);
                 UpdateChanged(row);
             }
+            _hasApplyResult = false;
             RenderRows();
             UpdateStatus();
         }

@@ -48,6 +48,7 @@ namespace NUCFix.Ui
         private bool _benchmarkOn;
         private bool _profilesAvailable;
         private bool _applying;
+        private bool _hasApplyResult;
         private string _progressText = "";
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
@@ -76,6 +77,7 @@ namespace NUCFix.Ui
             _connected = connected;
             _benchmarkOn = benchmarkOn;
             _applying = false;
+            _hasApplyResult = false;
             _progressText = "";
             if (_backButton != null)
             {
@@ -182,6 +184,7 @@ namespace NUCFix.Ui
 
             NormalizeRow(row);
             UpdateChanged(row);
+            _hasApplyResult = false;
             RenderRows();
             UpdateStatus();
             return true;
@@ -213,6 +216,7 @@ namespace NUCFix.Ui
         public void ApplyCompleted(int confirmed, int failed, bool stopped, string reason)
         {
             _applying = false;
+            _hasApplyResult = false;
             _progressText = "";
             ClearStaged();
             RenderRows();
@@ -220,6 +224,7 @@ namespace NUCFix.Ui
             if (failed > 0) text += "，失败 " + failed.ToString() + " 项";
             if (stopped && !string.IsNullOrEmpty(reason)) text += "；" + reason;
             _status.Text = text;
+            _hasApplyResult = true;
         }
 
         private void BuildLayout()
@@ -564,21 +569,25 @@ namespace NUCFix.Ui
             _applyButton.IsEnabled = !IsLocked && pending > 0;
             if (!_connected)
             {
+                _hasApplyResult = false;
                 _status.Text = "控制服务未连接";
             }
             else if (!_profilesAvailable)
             {
+                _hasApplyResult = false;
                 _status.Text = "性能配置数据不可用";
             }
             else if (_benchmarkOn)
             {
+                _hasApplyResult = false;
                 _status.Text = "狂暴模式已开启，无法调整高级设置";
             }
             else if (pending > 0)
             {
+                _hasApplyResult = false;
                 _status.Text = "有 " + pending.ToString() + " 项未应用";
             }
-            else if (string.IsNullOrEmpty(_status.Text) || _status.Text.StartsWith("有 ", StringComparison.Ordinal))
+            else if (!_hasApplyResult)
             {
                 _status.Text = "调整后点击应用更改";
             }
@@ -591,6 +600,7 @@ namespace NUCFix.Ui
             if (changes.Count == 0) return;
 
             _applying = true;
+            _hasApplyResult = false;
             _progressText = "正在应用…";
             _status.Text = _progressText;
             _applyButton.IsEnabled = false;

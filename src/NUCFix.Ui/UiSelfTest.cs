@@ -3297,8 +3297,28 @@ namespace NUCFix.Ui
             locked["profile"] = "Performance";
             page.Update(locked, true, true);
             Check(report, ref failures, page.IsLocked && !page.SelectMode("Balanced", false, false, 2) &&
-                page.PendingChanges().Count == 0,
+                page.PendingChanges().Count == 0 &&
+                page.StatusText == "狂暴模式已开启，无法调整高级设置",
                 "profile config: benchmark mode locks the page");
+            page.Update(DefaultsSnapshot(), true, false);
+            Check(report, ref failures, !page.IsLocked && page.StatusText == "调整后点击应用更改",
+                "profile config: clearing benchmark restores default guidance");
+            page.Update(DefaultsSnapshot(), false, false);
+            Check(report, ref failures, page.IsLocked && page.StatusText == "控制服务未连接",
+                "profile config: disconnect sets status text");
+            page.Update(DefaultsSnapshot(), true, false);
+            Check(report, ref failures, !page.IsLocked && page.StatusText == "调整后点击应用更改",
+                "profile config: reconnect clears disconnect status text");
+            page.SelectMode("Balanced", true, true, 2);
+            page.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.ApplyCompleted(1, 0, false, "");
+            page.Update(DefaultsSnapshot(), true, false);
+            Check(report, ref failures, page.StatusText == "已应用 1 项",
+                "profile config: periodic update preserves apply result text");
+            page.Update(DefaultsSnapshot(), false, false);
+            page.Update(DefaultsSnapshot(), true, false);
+            Check(report, ref failures, page.StatusText == "调整后点击应用更改",
+                "profile config: reconnect after apply result restores default guidance");
         }
 
         private static Dictionary<string, object> PowerWallSnapshot()
@@ -3609,6 +3629,53 @@ namespace NUCFix.Ui
             }
             Check(report, ref failures, lockedTgp != null && !lockedTgp.IsEnabled && tgpSiblingsFaded,
                 "power wall: locked knob row keeps parent opaque and fades only non-slider siblings");
+
+            PowerWallPage statusPage = new PowerWallPage();
+            statusPage.SetRecommendedPreset(recCpu, recGpu, "");
+            statusPage.Show(PowerWallSnapshot(), true, false, false);
+            statusPage.Update(PowerWallSnapshot(), false, false, false);
+            Check(report, ref failures, statusPage.StatusText == "控制服务未连接",
+                "power wall: disconnect sets status text");
+            statusPage.Update(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "调整后点击应用更改",
+                "power wall: reconnect clears disconnect status text");
+            Dictionary<string, object> gpuUnknownOnly = PowerWallSnapshot();
+            gpuUnknownOnly["gpuPowerKnown"] = false;
+            statusPage.Update(gpuUnknownOnly, true, false, false);
+            Check(report, ref failures, statusPage.IsLocked && statusPage.StatusText == "功耗墙状态未知",
+                "power wall: unknown gpu blob sets unknown status text");
+            statusPage.Update(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, !statusPage.IsLocked && statusPage.StatusText == "调整后点击应用更改",
+                "power wall: recovering gpu blob restores default guidance");
+            statusPage.SetWall("Performance", false, 55);
+            Slider perfPl1 = FindControlById<Slider>(statusPage.Root, "PowerWall.Performance.Pl1");
+            statusPage.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(report, ref failures, !statusPage.ApplyButton.IsEnabled &&
+                !statusPage.ResetButton.IsEnabled &&
+                !statusPage.PresetButton.IsEnabled &&
+                perfPl1 != null && !perfPl1.IsEnabled && !statusPage.RowLocked(0),
+                "power wall: applying disables apply, reset, preset and sliders without altering RowLocked");
+            statusPage.ApplyCompleted(0, 0, true, "已有写入正在进行");
+            Check(report, ref failures, statusPage.ResetButton.IsEnabled &&
+                statusPage.PresetButton.IsEnabled &&
+                perfPl1 != null && perfPl1.IsEnabled &&
+                statusPage.StatusText.IndexOf("已有写入正在进行", StringComparison.Ordinal) >= 0,
+                "power wall: rejected apply re-enables reset, preset and sliders while preserving reason");
+            statusPage.Update(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText.IndexOf("已有写入正在进行", StringComparison.Ordinal) >= 0,
+                "power wall: periodic update preserves apply result text");
+            statusPage.Update(PowerWallSnapshot(), false, false, false);
+            statusPage.Update(PowerWallSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "调整后点击应用更改",
+                "power wall: reconnect after apply result restores default guidance");
+            statusPage.Show(alreadyPreset, true, false, false);
+            statusPage.ApplyRecommendedPreset();
+            statusPage.Update(alreadyPreset, true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "已是推荐预设",
+                "power wall: already-preset status survives periodic update");
+            statusPage.SetRecommendedPreset(recCpu, new List<string> { "Performance|25|0" }, "");
+            Check(report, ref failures, statusPage.StatusText.StartsWith("推荐预设不可用：", StringComparison.Ordinal),
+                "power wall: invalid preset update replaces already-preset status with preset error");
         }
 
         private static void FanPageTest(StringBuilder report, ref int failures)
@@ -3692,7 +3759,7 @@ namespace NUCFix.Ui
                 page.CurveStagedCount == 1 && page.PendingChanges().Count == 1 &&
                 page.PendingChanges()[0].Key == "fanCurve" &&
                 page.PendingChanges()[0].Value.StartsWith(
-                    "Performance|Cpu|40/40/40;41/40/80;72/42/90;", StringComparison.Ordinal),
+                    "Performance|Cpu|41/40/40;41/40/80;72/42/90;", StringComparison.Ordinal),
                 "fan: a dragged point clamps and stages one fanCurve write for its table");
 
             Check(report, ref failures, page.NudgeCurve("duty", -1000) &&
@@ -3704,6 +3771,30 @@ namespace NUCFix.Ui
                 page.CurveRowText(1) == "71 / 41 / 30%" && page.CurveRowText(2) == "72 / 42 / 40%" &&
                 page.CurveStagedCount == 0 && page.PendingChanges().Count == 0,
                 "fan: restore returns every row, including the hidden base row, to the factory baseline");
+
+            page.SelectCurveRow(1);
+            Check(report, ref failures, page.NudgeCurve("up", -50) &&
+                page.CurveRowText(0).StartsWith("40 /", StringComparison.Ordinal) &&
+                page.PendingChanges().Count == 1 &&
+                page.NudgeCurve("up", 50) &&
+                page.CurveRowText(0).StartsWith("70 /", StringComparison.Ordinal) &&
+                page.CurveRowText(1).StartsWith("71 /", StringComparison.Ordinal) &&
+                page.CurveStagedCount == 0 && page.PendingChanges().Count == 0,
+                "fan: raising point 1 back restores hidden row 0 and clears ghost pending change");
+
+            Dictionary<string, object> customRow0Snap = FanSnapshot();
+            List<object> customRow0Tables = FanCurveTables(true);
+            Dictionary<string, object> perfCpuCustom = (Dictionary<string, object>)customRow0Tables[0];
+            ((List<object>)perfCpuCustom["up"])[0] = 55;
+            ((List<object>)perfCpuCustom["up"])[1] = 55;
+            customRow0Snap["fanCurve"] = customRow0Tables;
+            page.Show(customRow0Snap, true, false, false);
+            Check(report, ref failures, page.RestoreCurveTable() &&
+                page.CurveRowText(0).StartsWith("70 /", StringComparison.Ordinal) &&
+                page.NudgeCurve("duty", 1) &&
+                page.CurveRowText(0).StartsWith("70 /", StringComparison.Ordinal),
+                "fan: nudging duty on row 1 after restore does not pull hidden row 0 back to live");
+            page.Show(FanSnapshot(), true, false, false);
 
             Dictionary<string, object> sentinel = FanSnapshot();
             sentinel["fanCurve"] = RealCurveTables();
@@ -3846,6 +3937,59 @@ namespace NUCFix.Ui
             presetPage.Show(FanSnapshot(), false, false, false);
             Check(report, ref failures, !presetPage.CurvePresetReady && !presetPage.ApplyRecommendedPreset(),
                 "fan: disconnect locks out the recommended preset");
+
+            FanPage statusPage = new FanPage();
+            statusPage.SetRecommendedPreset(new List<string> { baseCpu, baseCpu.Replace("|Cpu|", "|Gpu|") }, "");
+            statusPage.Show(FanSnapshot(), true, false, false);
+            statusPage.Update(FanSnapshot(), false, false, false);
+            Check(report, ref failures, statusPage.StatusText == "控制服务未连接",
+                "fan: disconnect sets status text");
+            statusPage.Update(FanSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "调整后点击应用更改",
+                "fan: reconnect clears disconnect status text");
+            statusPage.Update(FanSnapshot(), true, false, true);
+            Check(report, ref failures, statusPage.StatusText == "当前不可调整风扇曲线",
+                "fan: whisper lock sets status text");
+            statusPage.Update(FanSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "调整后点击应用更改",
+                "fan: clearing whisper restores default guidance");
+            statusPage.NudgeCurve("duty", 20);
+            statusPage.ApplyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            statusPage.ApplyCompleted(1, 0, false, "");
+            statusPage.Update(FanSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "已应用 1 项",
+                "fan: periodic update preserves apply result text");
+            statusPage.Update(FanSnapshot(), false, false, false);
+            statusPage.Update(FanSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "调整后点击应用更改",
+                "fan: reconnect after apply result restores default guidance");
+            statusPage.ApplyRecommendedPreset();
+            statusPage.Update(FanSnapshot(), true, false, false);
+            Check(report, ref failures, statusPage.StatusText == "已是推荐预设",
+                "fan: already-preset status survives periodic update");
+
+            FanCurveChart chart = new FanCurveChart();
+            FieldInfo dragRowField = typeof(FanCurveChart).GetField("_dragRow",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo lostCapture = typeof(FanCurveChart).GetMethod("OnLostMouseCapture",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo mouseMove = typeof(FanCurveChart).GetMethod("OnMouseMove",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            int draggedEvents = 0;
+            chart.PointDragged += delegate(int row, bool down, int temp, int duty) { draggedEvents++; };
+            MouseEventArgs moveArgs = new MouseEventArgs(Mouse.PrimaryDevice, 0);
+            dragRowField.SetValue(chart, 1);
+            lostCapture.Invoke(chart, new object[] { moveArgs });
+            Check(report, ref failures, (int)dragRowField.GetValue(chart) == -1,
+                "fan chart: losing mouse capture cancels active drag");
+            dragRowField.SetValue(chart, 1);
+            mouseMove.Invoke(chart, new object[] { moveArgs });
+            Check(report, ref failures, (int)dragRowField.GetValue(chart) == -1 && draggedEvents == 0,
+                "fan chart: mouse move without capture or pressed left button cancels drag without moving");
+            dragRowField.SetValue(chart, 1);
+            chart.SetEnabled(false);
+            Check(report, ref failures, (int)dragRowField.GetValue(chart) == -1,
+                "fan chart: disabling chart cancels active drag");
         }
 
         private static void FanNavigationTest(StringBuilder report, ref int failures)
