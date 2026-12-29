@@ -17,9 +17,9 @@ namespace NUCFix.Ui
         public const int MaxDuty = 200;
         public const int RowCount = 16;
 
-        private const double LeftMargin = 36;
+        private const double LeftMargin = 40;
         private const double RightMargin = 14;
-        private const double TopMargin = 12;
+        private const double TopMargin = 24;
         private const double BottomMargin = 22;
         private const double HitRadius = 9;
 
@@ -121,28 +121,40 @@ namespace NUCFix.Ui
 
             if (!_enabled) dc.PushOpacity(0.45);
 
-            Pen grid = new Pen(Theme.Line, 1);
+            Pen grid = new Pen(Theme.LineSubtle, 1);
+            Pen frame = new Pen(Theme.Line, 1);
             Pen axis = new Pen(Theme.Muted, 1);
-            Pen baseline = new Pen(Theme.Line, 1);
+            Pen baseline = new Pen(Theme.Muted, 1);
             baseline.DashStyle = DashStyles.Dash;
-            Pen curve = new Pen(Theme.Accent, 1.6);
+            Pen link = new Pen(Theme.Muted, 1);
+            link.DashStyle = DashStyles.Dot;
+            Pen curve = new Pen(Theme.Accent, 1.8);
+
+            Rect plotRect = new Rect(LeftMargin, TopMargin,
+                Math.Max(1, width - LeftMargin - RightMargin),
+                Math.Max(1, height - TopMargin - BottomMargin));
+            dc.DrawRectangle(Theme.SurfaceSubtle, frame, plotRect);
+
+            DrawLegend(dc, width);
 
             for (int duty = MinDuty; duty <= MaxDuty; duty += 50)
             {
                 double y = YForDuty(duty, height);
-                dc.DrawLine(grid, new Point(LeftMargin, y), new Point(width - RightMargin, y));
-                DrawText(dc, UiState.DutyPercentText(duty),
-                    new Point(2, y - 6), Theme.Muted, 9);
+                if (duty > MinDuty && duty < MaxDuty)
+                    dc.DrawLine(grid, new Point(LeftMargin, y), new Point(width - RightMargin, y));
+                FormattedText yLabel = MakeText(UiState.DutyPercentText(duty), Theme.Muted, 10);
+                dc.DrawText(yLabel, new Point(Math.Max(0, LeftMargin - yLabel.Width - 6), y - yLabel.Height / 2));
             }
 
             for (int temp = MinTemp; temp <= MaxTemp; temp += 10)
             {
                 double x = XForTemp(temp, width);
-                dc.DrawLine(grid, new Point(x, TopMargin), new Point(x, height - BottomMargin));
+                if (temp > MinTemp && temp < MaxTemp)
+                    dc.DrawLine(grid, new Point(x, TopMargin), new Point(x, height - BottomMargin));
                 if ((temp - MinTemp) % 20 == 0)
                 {
-                    DrawText(dc, temp.ToString(CultureInfo.InvariantCulture) + "°",
-                        new Point(x - 8, height - BottomMargin + 3), Theme.Muted, 9);
+                    FormattedText xLabel = MakeText(temp.ToString(CultureInfo.InvariantCulture) + "°", Theme.Muted, 10);
+                    dc.DrawText(xLabel, new Point(x - xLabel.Width / 2, height - BottomMargin + 3));
                 }
             }
 
@@ -150,7 +162,9 @@ namespace NUCFix.Ui
             dc.DrawLine(axis, origin, new Point(width - RightMargin, origin.Y));
             dc.DrawLine(axis, origin, new Point(LeftMargin, TopMargin));
 
+            dc.PushOpacity(0.55);
             DrawSeries(dc, baseline, _baseUp, _baseDuty);
+            dc.Pop();
             DrawSeries(dc, curve, _up, _duty);
 
             for (int row = _firstRow; row < _validRows; row++)
@@ -160,6 +174,13 @@ namespace NUCFix.Ui
                 double y = YForDuty(_duty[row], height);
                 bool selected = row == _selected;
                 double radius = selected ? 5.5 : 4;
+
+                if (Math.Abs(upX - downX) > 2)
+                {
+                    dc.PushOpacity(selected ? 0.85 : 0.45);
+                    dc.DrawLine(link, new Point(downX, y), new Point(upX, y));
+                    dc.Pop();
+                }
 
                 dc.DrawEllipse(Theme.Green, new Pen(Theme.White, selected ? 2 : 1),
                     new Point(upX, y), radius, radius);
@@ -173,6 +194,39 @@ namespace NUCFix.Ui
             }
 
             if (!_enabled) dc.Pop();
+        }
+
+        private void DrawLegend(DrawingContext dc, double width)
+        {
+            double y = 10;
+            double x = LeftMargin;
+
+            dc.DrawEllipse(Theme.Green, new Pen(Theme.White, 1), new Point(x + 4, y), 3.5, 3.5);
+            FormattedText upText = MakeText("升温", Theme.Muted, 10);
+            dc.DrawText(upText, new Point(x + 11, y - upText.Height / 2));
+            x += 11 + upText.Width + 12;
+
+            dc.DrawEllipse(Theme.White, new Pen(Theme.Amber, 1.5), new Point(x + 4, y), 3.5, 3.5);
+            FormattedText downText = MakeText("降温", Theme.Muted, 10);
+            dc.DrawText(downText, new Point(x + 11, y - downText.Height / 2));
+            x += 11 + downText.Width + 12;
+
+            Pen basePen = new Pen(Theme.Muted, 1.2);
+            basePen.DashStyle = DashStyles.Dash;
+            dc.PushOpacity(0.65);
+            dc.DrawLine(basePen, new Point(x, y), new Point(x + 14, y));
+            dc.Pop();
+            FormattedText baseText = MakeText("原厂", Theme.Muted, 10);
+            dc.DrawText(baseText, new Point(x + 18, y - baseText.Height / 2));
+            x += 18 + baseText.Width + 12;
+
+            if (x + 42 <= width - RightMargin)
+            {
+                Pen curPen = new Pen(Theme.Accent, 1.8);
+                dc.DrawLine(curPen, new Point(x, y), new Point(x + 14, y));
+                FormattedText curText = MakeText("当前", Theme.Muted, 10);
+                dc.DrawText(curText, new Point(x + 18, y - curText.Height / 2));
+            }
         }
 
         private void DrawSelectedLabel(DrawingContext dc, int row, double width, double height)

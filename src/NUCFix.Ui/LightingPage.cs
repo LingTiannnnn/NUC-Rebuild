@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -134,6 +135,10 @@ namespace NUCFix.Ui
         private readonly TextBlock[] _lightbarAcValues = new TextBlock[3];
         private readonly TextBlock[] _lightbarDcValues = new TextBlock[3];
         private readonly Border[] _lightbarSwatches = new Border[2];
+        private TextBlock _kbAcActiveBadge;
+        private TextBlock _kbDcActiveBadge;
+        private TextBlock _lbAcActiveBadge;
+        private TextBlock _lbDcActiveBadge;
 
         public event Action<List<KeyValuePair<string, string>>> ApplyRequested;
         public event Action BackRequested;
@@ -224,7 +229,7 @@ namespace NUCFix.Ui
             _stagedIdleDc = "";
             ClearLightbarStaged();
             _title.Text = "灯效";
-            _colorInputNote.Text = "";
+            SetColorInputNote("");
             Refresh();
             _status.Text = "选择后点击应用更改";
             if (_scroll != null)
@@ -259,7 +264,7 @@ namespace NUCFix.Ui
             string canonical = ControlSpec.CanonicalColor(value);
             if (canonical == null) return false;
             _stagedColor = canonical == _selectedColor ? "" : canonical;
-            _colorInputNote.Text = "";
+            SetColorInputNote("");
             Refresh();
             return true;
         }
@@ -479,49 +484,46 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel header = new DockPanel();
             header.LastChildFill = false;
+            header.Margin = new Thickness(0, 0, 0, 10);
             _title = new TextBlock();
-            _title.FontSize = 20;
+            _title.FontSize = 18;
             _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
             _title.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
 
-            Grid.SetRow(header, 0);
-            cardGrid.Children.Add(header);
-
             // Power source belongs to the title band, the same way the fan page carries it,
             // instead of scrolling away with the rows.
             _powerText = new TextBlock();
             _powerText.FontSize = 11;
             _powerText.Foreground = Theme.Muted;
-            _powerText.TextWrapping = TextWrapping.Wrap;
-            _powerText.Margin = new Thickness(0, 10, 0, 4);
-            Grid.SetRow(_powerText, 1);
-            cardGrid.Children.Add(_powerText);
+            _powerText.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_powerText, Dock.Right);
+            header.Children.Add(_powerText);
 
-            StackPanel content = new StackPanel();
-            content.Margin = new Thickness(0, 6, 0, 0);
+            Grid.SetRow(header, 0);
+            cardGrid.Children.Add(header);
 
             _rowsPanel = new StackPanel();
-            content.Children.Add(_rowsPanel);
 
             ScrollViewer scroll = new ScrollViewer();
             scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             Theme.Chrome(scroll);
-            scroll.Content = content;
-            Grid.SetRow(scroll, 2);
+            scroll.Content = _rowsPanel;
+            Grid.SetRow(scroll, 1);
             cardGrid.Children.Add(scroll);
             _scroll = scroll;
 
@@ -539,215 +541,139 @@ namespace NUCFix.Ui
             _rowsPanel.Children.Clear();
             _rows.Clear();
 
-            BuildSectionHeader("键盘背光", "键盘灯");
-            _rows.Add(BuildEnabledRow());
-            _rows.Add(BuildColorRow());
-            _rows.Add(BuildBrightnessRow("keyboardBrightnessAc", "外接电源亮度", true));
-            _rows.Add(BuildBrightnessRow("keyboardBrightnessDc", "电池亮度", false));
-            _rows.Add(BuildIdleTimerRow("keyboardIdleTimerAc", "外接电源空闲熄灭", true, false));
-            _rows.Add(BuildIdleTimerRow("keyboardIdleTimerDc", "电池空闲熄灭", false, false));
+            RowView kbEnabled = NewRow("keyboardLedsEnabled", "键盘背光");
+            RowView kbColor = NewRow("keyboardColor", "单区颜色");
+            RowView kbBrightAc = NewRow("keyboardBrightnessAc", "外接电源亮度");
+            RowView kbBrightDc = NewRow("keyboardBrightnessDc", "电池亮度");
+            RowView kbIdleAc = NewRow("keyboardIdleTimerAc", "外接电源空闲熄灭");
+            RowView kbIdleDc = NewRow("keyboardIdleTimerDc", "电池空闲熄灭");
 
-            BuildSectionHeader("灯条", "光条");
-            _rows.Add(BuildLightbarToggleRow("lightbarEnabledAc", "外接电源灯条", _lightbarAcButtons,
-                delegate(string value) { SelectLightbarEnabled(true, value); }));
-            _rows.Add(BuildLightbarColorRow(true));
-            _rows.Add(BuildLightbarToggleRow("lightbarEnabledDc", "电池灯条", _lightbarDcButtons,
-                delegate(string value) { SelectLightbarEnabled(false, value); }));
-            _rows.Add(BuildLightbarColorRow(false));
-            _rows.Add(BuildLightbarToggleRow("lightbarBreathing", "睡眠时应用呼吸效果", _lightbarBreathingButtons,
-                delegate(string value) { SelectLightbarBreathing(value); }));
-            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerAc", "灯条外接电源空闲熄灭", true, true));
-            _rows.Add(BuildIdleTimerRow("lightbarIdleTimerDc", "灯条电池空闲熄灭", false, true));
+            RowView lbEnabledAc = NewRow("lightbarEnabledAc", "外接电源灯条");
+            RowView lbColorAc = NewRow("lightbarColorAc", "外接电源颜色");
+            RowView lbEnabledDc = NewRow("lightbarEnabledDc", "电池灯条");
+            RowView lbColorDc = NewRow("lightbarColorDc", "电池颜色");
+            RowView lbBreathing = NewRow("lightbarBreathing", "睡眠时应用呼吸效果");
+            RowView lbIdleAc = NewRow("lightbarIdleTimerAc", "灯条外接电源空闲熄灭");
+            RowView lbIdleDc = NewRow("lightbarIdleTimerDc", "灯条电池空闲熄灭");
+
+            _rows.Add(kbEnabled);
+            _rows.Add(kbColor);
+            _rows.Add(kbBrightAc);
+            _rows.Add(kbBrightDc);
+            _rows.Add(kbIdleAc);
+            _rows.Add(kbIdleDc);
+            _rows.Add(lbEnabledAc);
+            _rows.Add(lbColorAc);
+            _rows.Add(lbEnabledDc);
+            _rows.Add(lbColorDc);
+            _rows.Add(lbBreathing);
+            _rows.Add(lbIdleAc);
+            _rows.Add(lbIdleDc);
+
+            _rowsPanel.Children.Add(BuildKeyboardCard(kbEnabled, kbColor, kbBrightAc, kbBrightDc, kbIdleAc, kbIdleDc));
+            _rowsPanel.Children.Add(BuildLightbarCard(lbEnabledAc, lbColorAc, lbEnabledDc, lbColorDc, lbBreathing, lbIdleAc, lbIdleDc));
         }
 
-        private void BuildSectionHeader(string text, string id)
+        private static TextBlock CreateSectionHeader(string text, string id)
         {
             TextBlock header = new TextBlock();
             header.Text = text;
             header.FontSize = 13;
             header.FontWeight = FontWeights.Bold;
             header.Foreground = Theme.Ink;
-            header.Margin = new Thickness(0, 10, 0, 8);
+            header.Margin = new Thickness(0, 0, 0, 8);
             AutomationProperties.SetAutomationId(header, "Lighting.Section." + id);
-            _rowsPanel.Children.Add(header);
+            return header;
         }
 
-        private RowView BuildLightbarToggleRow(string item, string label,
-            Dictionary<string, Button> buttons, Action<string> select)
+        private static Border CreateDivider()
         {
-            RowView row = NewRow(item, label);
-            Grid rowGrid = NewRowGrid(row);
-
-            WrapPanel options = new WrapPanel();
-            options.VerticalAlignment = VerticalAlignment.Center;
-            Button on = Theme.OutlinedButton("开", delegate { select("true"); });
-            on.MinWidth = 80;
-            on.Margin = new Thickness(0, 0, 8, 6);
-            AutomationProperties.SetAutomationId(on, "Setting." + item + ".true");
-            Button off = Theme.OutlinedButton("关", delegate { select("false"); });
-            off.MinWidth = 80;
-            off.Margin = new Thickness(0, 0, 8, 6);
-            AutomationProperties.SetAutomationId(off, "Setting." + item + ".false");
-            buttons["true"] = on;
-            buttons["false"] = off;
-            options.Children.Add(on);
-            options.Children.Add(off);
-
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
+            Border line = new Border();
+            line.Height = 1;
+            line.Background = Theme.LineSubtle;
+            line.Margin = new Thickness(0, 8, 0, 8);
+            return line;
         }
 
-        private RowView BuildLightbarColorRow(bool ac)
+        private static Border CreateSideSubCard(UIElement child)
         {
-            string item = ac ? "lightbarColorAc" : "lightbarColorDc";
-            RowView row = NewRow(item, ac ? "外接电源颜色" : "电池颜色");
-            Grid rowGrid = NewRowGrid(row);
-
-            StackPanel options = new StackPanel();
-            options.Orientation = Orientation.Horizontal;
-            options.VerticalAlignment = VerticalAlignment.Center;
-
-            string[] channels = new string[] { "R", "G", "B" };
-            Slider[] sliders = ac ? _lightbarAcSliders : _lightbarDcSliders;
-            TextBlock[] values = ac ? _lightbarAcValues : _lightbarDcValues;
-            for (int i = 0; i < 3; i++)
-            {
-                int channel = i;
-                StackPanel cell = new StackPanel();
-                cell.Orientation = Orientation.Horizontal;
-                cell.Margin = new Thickness(0, 0, 14, 0);
-
-                TextBlock name = new TextBlock();
-                name.Text = channels[i];
-                name.FontFamily = Theme.MonoFont;
-                name.FontSize = 12;
-                name.Foreground = Theme.Muted;
-                name.VerticalAlignment = VerticalAlignment.Center;
-                name.Margin = new Thickness(0, 0, 6, 0);
-                cell.Children.Add(name);
-
-                Slider slider = new Slider();
-                slider.Minimum = 0;
-                slider.Maximum = 100;
-                slider.SmallChange = 5;
-                slider.LargeChange = 10;
-                slider.TickFrequency = 5;
-                slider.IsSnapToTickEnabled = false;
-                slider.Width = 110;
-                slider.VerticalAlignment = VerticalAlignment.Center;
-                Theme.Chrome(slider);
-                slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
-                {
-                    if (_syncing) return;
-                    SetLightbarLevel(ac, channel, (int)Math.Round(e.NewValue));
-                };
-                AutomationProperties.SetAutomationId(slider, "Setting." + item + "." + channels[i]);
-                sliders[i] = slider;
-                cell.Children.Add(slider);
-
-                TextBlock value = new TextBlock();
-                value.FontFamily = Theme.MonoFont;
-                value.FontSize = 12;
-                value.Foreground = Theme.Ink;
-                value.MinWidth = 30;
-                value.TextAlignment = TextAlignment.Right;
-                value.VerticalAlignment = VerticalAlignment.Center;
-                value.Margin = new Thickness(6, 0, 0, 0);
-                AutomationProperties.SetAutomationId(value, "Setting." + item + "." + channels[i] + ".Value");
-                values[i] = value;
-                cell.Children.Add(value);
-
-                options.Children.Add(cell);
-            }
-
-            Border swatch = new Border();
-            swatch.Width = 18;
-            swatch.Height = 18;
-            swatch.BorderBrush = Theme.Line;
-            swatch.BorderThickness = new Thickness(1);
-            swatch.Background = Theme.White;
-            swatch.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAutomationId(swatch, "Setting." + item + ".Preview");
-            _lightbarSwatches[ac ? 0 : 1] = swatch;
-            options.Children.Add(swatch);
-
-            StackPanel column = new StackPanel();
-            column.Orientation = Orientation.Vertical;
-            column.VerticalAlignment = VerticalAlignment.Center;
-            column.Children.Add(options);
-
-            WrapPanel actions = new WrapPanel();
-            actions.Margin = new Thickness(0, 12, 0, 0);
-            string effectItem = ac ? "lightbarEffectAc" : "lightbarEffectDc";
-            Dictionary<string, Button> effectButtons = ac ? _lightbarEffectAcButtons : _lightbarEffectDcButtons;
-            string[] effects = new string[] { "Monocolor", "Rainbow" };
-            for (int i = 0; i < effects.Length; i++)
-            {
-                string effect = effects[i];
-                Button button = Theme.OutlinedButton(ControlSpec.EffectLabel(effect),
-                    delegate { SelectLightbarEffect(ac, effect); });
-                button.MinWidth = 64;
-                button.MinHeight = 28;
-                button.Padding = new Thickness(10, 3, 10, 3);
-                button.Margin = new Thickness(0, 0, 8, 4);
-                AutomationProperties.SetAutomationId(button, "Setting." + effectItem + "." + effect);
-                effectButtons[effect] = button;
-                actions.Children.Add(button);
-            }
-            column.Children.Add(actions);
-
-            Grid.SetColumn(column, 1);
-            rowGrid.Children.Add(column);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
+            Border card = new Border();
+            card.Background = Theme.White;
+            card.BorderBrush = Theme.LineSubtle;
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(4);
+            card.Padding = new Thickness(12, 8, 12, 8);
+            card.SnapsToDevicePixels = true;
+            card.Child = child;
+            return card;
         }
 
-        private RowView BuildEnabledRow()
+        private Border BuildKeyboardCard(RowView enabledRow, RowView colorRow,
+            RowView brightAcRow, RowView brightDcRow, RowView idleAcRow, RowView idleDcRow)
         {
-            RowView row = NewRow("keyboardLedsEnabled", "键盘背光");
-            Grid rowGrid = NewRowGrid(row);
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("键盘背光", "键盘灯"));
 
-            WrapPanel options = new WrapPanel();
-            options.VerticalAlignment = VerticalAlignment.Center;
-            Button on = Theme.OutlinedButton("开", delegate { SelectEnabled("true"); });
-            on.MinWidth = 80;
-            on.Margin = new Thickness(0, 0, 8, 6);
+            Grid enabledGrid = new Grid();
+            enabledGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            enabledGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            TextBlock enabledLabel = new TextBlock();
+            enabledLabel.Text = "整灯开关";
+            enabledLabel.FontSize = 13;
+            enabledLabel.Foreground = Theme.Ink;
+            enabledLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(enabledLabel, 0);
+            enabledGrid.Children.Add(enabledLabel);
+
+            StackPanel enabledRight = new StackPanel();
+            enabledRight.Orientation = Orientation.Horizontal;
+            enabledRight.VerticalAlignment = VerticalAlignment.Center;
+            Button on = Theme.OptionButton("开", delegate { SelectEnabled("true"); });
+            on.MinWidth = 68;
             AutomationProperties.SetAutomationId(on, "Setting.keyboardLedsEnabled.true");
-            Button off = Theme.OutlinedButton("关", delegate { SelectEnabled("false"); });
-            off.MinWidth = 80;
-            off.Margin = new Thickness(0, 0, 8, 6);
+            Button off = Theme.OptionButton("关", delegate { SelectEnabled("false"); });
+            off.MinWidth = 68;
+            off.Margin = new Thickness(0);
             AutomationProperties.SetAutomationId(off, "Setting.keyboardLedsEnabled.false");
             _enabledButtons["true"] = on;
             _enabledButtons["false"] = off;
-            options.Children.Add(on);
-            options.Children.Add(off);
+            enabledRight.Children.Add(on);
+            enabledRight.Children.Add(off);
+            enabledRow.Note.Margin = new Thickness(12, 0, 0, 0);
+            enabledRow.Note.VerticalAlignment = VerticalAlignment.Center;
+            enabledRight.Children.Add(enabledRow.Note);
+            Grid.SetColumn(enabledRight, 1);
+            enabledGrid.Children.Add(enabledRight);
+            body.Children.Add(enabledGrid);
 
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
-        }
+            body.Children.Add(CreateDivider());
 
-        private RowView BuildColorRow()
-        {
-            RowView row = NewRow("keyboardColor", "单区颜色");
-            Grid rowGrid = NewRowGrid(row);
+            Grid colorGrid = new Grid();
+            colorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            colorGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            StackPanel options = new StackPanel();
-            options.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock colorLabel = new TextBlock();
+            colorLabel.Text = "单区颜色";
+            colorLabel.FontSize = 13;
+            colorLabel.Foreground = Theme.Ink;
+            colorLabel.VerticalAlignment = VerticalAlignment.Top;
+            colorLabel.Margin = new Thickness(0, 5, 0, 0);
+            Grid.SetColumn(colorLabel, 0);
+            colorGrid.Children.Add(colorLabel);
 
-            WrapPanel palette = new WrapPanel();
+            StackPanel colorStack = new StackPanel();
+            WrapPanel paletteAndInput = new WrapPanel();
+            paletteAndInput.VerticalAlignment = VerticalAlignment.Center;
             for (int i = 0; i < Palette.Length; i++)
             {
                 PaletteColor color = Palette[i];
                 Button swatch = Theme.OutlinedButton("", delegate { SelectColor(color.Hex); });
                 swatch.Content = Swatch(color.Hex);
-                swatch.MinWidth = 40;
-                swatch.MinHeight = 32;
-                swatch.Padding = new Thickness(6);
-                swatch.Margin = new Thickness(0, 0, 8, 4);
+                swatch.MinWidth = 36;
+                swatch.MinHeight = 28;
+                swatch.Padding = new Thickness(4);
+                swatch.Margin = new Thickness(0, 0, 6, 4);
                 ToolTip swatchTip = new ToolTip();
                 swatchTip.Content = color.Label + " #" + color.Hex;
                 swatchTip.Background = Theme.White;
@@ -758,18 +684,16 @@ namespace NUCFix.Ui
                 swatch.ToolTip = swatchTip;
                 AutomationProperties.SetAutomationId(swatch, "Setting.keyboardColor." + color.Hex);
                 _paletteButtons[color.Hex] = swatch;
-                palette.Children.Add(swatch);
+                paletteAndInput.Children.Add(swatch);
             }
-            options.Children.Add(palette);
 
-            WrapPanel inputRow = new WrapPanel();
-            inputRow.Margin = new Thickness(0, 2, 0, 0);
             _colorInput = new TextBox();
-            _colorInput.Width = 110;
-            _colorInput.Height = 30;
+            _colorInput.Width = 94;
+            _colorInput.Height = 28;
             _colorInput.FontFamily = Theme.MonoFont;
             _colorInput.FontSize = 12;
-            _colorInput.Padding = new Thickness(8, 4, 8, 4);
+            _colorInput.Padding = new Thickness(8, 3, 8, 3);
+            _colorInput.Margin = new Thickness(4, 0, 6, 4);
             _colorInput.BorderBrush = Theme.Line;
             _colorInput.BorderThickness = new Thickness(1);
             _colorInput.VerticalContentAlignment = VerticalAlignment.Center;
@@ -777,54 +701,103 @@ namespace NUCFix.Ui
             _colorInput.TextChanged += OnColorInputChanged;
             _colorInput.LostKeyboardFocus += OnColorInputLostFocus;
             AutomationProperties.SetAutomationId(_colorInput, "Setting.keyboardColor.Input");
-            inputRow.Children.Add(_colorInput);
+            paletteAndInput.Children.Add(_colorInput);
 
             _colorPreview = new Border();
-            _colorPreview.Width = 30;
-            _colorPreview.Height = 30;
-            _colorPreview.Margin = new Thickness(8, 0, 8, 0);
+            _colorPreview.Width = 28;
+            _colorPreview.Height = 28;
+            _colorPreview.CornerRadius = new CornerRadius(3);
+            _colorPreview.Margin = new Thickness(0, 0, 8, 4);
             _colorPreview.BorderBrush = Theme.Line;
             _colorPreview.BorderThickness = new Thickness(1);
             _colorPreview.Background = Theme.White;
             AutomationProperties.SetAutomationId(_colorPreview, "Setting.keyboardColor.Preview");
-            inputRow.Children.Add(_colorPreview);
-
-            TextBlock hint = new TextBlock();
-            hint.Text = "十六进制，#RRGGBB";
-            hint.FontSize = 10;
-            hint.Foreground = Theme.Muted;
-            hint.VerticalAlignment = VerticalAlignment.Center;
-            inputRow.Children.Add(hint);
-            options.Children.Add(inputRow);
+            paletteAndInput.Children.Add(_colorPreview);
 
             _colorHint = new TextBlock();
-            _colorHint.Text = "厂商会校准暖色，这里显示你的选择";
-            _colorHint.FontSize = 10;
+            _colorHint.Text = "暖色由厂商校准，显示请求色";
+            _colorHint.FontSize = 11;
             _colorHint.Foreground = Theme.Muted;
-            _colorHint.Margin = new Thickness(0, 2, 0, 0);
-            options.Children.Add(_colorHint);
+            _colorHint.VerticalAlignment = VerticalAlignment.Center;
+            _colorHint.Margin = new Thickness(0, 0, 0, 4);
+            paletteAndInput.Children.Add(_colorHint);
+
+            colorStack.Children.Add(paletteAndInput);
 
             _colorInputNote = new TextBlock();
-            _colorInputNote.FontSize = 10;
+            _colorInputNote.FontSize = 11;
             _colorInputNote.Foreground = Theme.Red;
-            _colorInputNote.Margin = new Thickness(0, 4, 0, 0);
-            options.Children.Add(_colorInputNote);
+            _colorInputNote.Margin = new Thickness(0, 2, 0, 0);
+            _colorInputNote.Visibility = Visibility.Collapsed;
+            colorStack.Children.Add(_colorInputNote);
 
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
+            colorRow.Note.Margin = new Thickness(0, 2, 0, 0);
+            colorStack.Children.Add(colorRow.Note);
+
+            Grid.SetColumn(colorStack, 1);
+            colorGrid.Children.Add(colorStack);
+            body.Children.Add(colorGrid);
+
+            body.Children.Add(CreateDivider());
+
+            Grid sides = new Grid();
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Border acCard = BuildKeyboardSideCard(true, brightAcRow, idleAcRow, out _kbAcActiveBadge);
+            Grid.SetColumn(acCard, 0);
+            sides.Children.Add(acCard);
+
+            Border dcCard = BuildKeyboardSideCard(false, brightDcRow, idleDcRow, out _kbDcActiveBadge);
+            Grid.SetColumn(dcCard, 2);
+            sides.Children.Add(dcCard);
+
+            body.Children.Add(sides);
+
+            Border card = Theme.SubtleCard(body);
+            card.Padding = new Thickness(14, 10, 14, 10);
+            card.Margin = new Thickness(0, 0, 0, 10);
+            return card;
         }
 
-        private RowView BuildBrightnessRow(string item, string label, bool ac)
+        private Border BuildKeyboardSideCard(bool ac, RowView brightRow, RowView idleRow, out TextBlock activeBadge)
         {
-            RowView row = NewRow(item, label);
-            Grid rowGrid = NewRowGrid(row);
+            StackPanel stack = new StackPanel();
 
-            Grid options = new Grid();
-            options.VerticalAlignment = VerticalAlignment.Center;
-            options.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            options.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            StackPanel titleRow = new StackPanel();
+            titleRow.Orientation = Orientation.Horizontal;
+            titleRow.Margin = new Thickness(0, 0, 0, 6);
+
+            TextBlock title = new TextBlock();
+            title.Text = ac ? "外接电源" : "电池";
+            title.FontSize = 12;
+            title.FontWeight = FontWeights.Bold;
+            title.Foreground = Theme.Ink;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            titleRow.Children.Add(title);
+
+            activeBadge = new TextBlock();
+            activeBadge.Text = " · 生效中";
+            activeBadge.FontSize = 11;
+            activeBadge.Foreground = Theme.Green;
+            activeBadge.VerticalAlignment = VerticalAlignment.Center;
+            activeBadge.Visibility = Visibility.Collapsed;
+            titleRow.Children.Add(activeBadge);
+            stack.Children.Add(titleRow);
+
+            Grid brightGrid = new Grid();
+            brightGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+            brightGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            brightGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+
+            TextBlock brightLabel = new TextBlock();
+            brightLabel.Text = "亮度";
+            brightLabel.FontSize = 11;
+            brightLabel.Foreground = Theme.Muted;
+            brightLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(brightLabel, 0);
+            brightGrid.Children.Add(brightLabel);
 
             Slider slider = new Slider();
             slider.Minimum = 0;
@@ -833,10 +806,9 @@ namespace NUCFix.Ui
             slider.LargeChange = 10;
             slider.TickFrequency = 5;
             slider.IsSnapToTickEnabled = false;
-            slider.Width = 360;
-            slider.HorizontalAlignment = HorizontalAlignment.Left;
+            slider.HorizontalAlignment = HorizontalAlignment.Stretch;
             slider.VerticalAlignment = VerticalAlignment.Center;
-            slider.Margin = new Thickness(0, 4, 12, 4);
+            slider.Margin = new Thickness(4, 2, 4, 2);
             Theme.Chrome(slider);
             slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
             {
@@ -845,20 +817,19 @@ namespace NUCFix.Ui
             };
             AutomationProperties.SetAutomationId(slider,
                 "Setting." + (ac ? "keyboardBrightnessAc" : "keyboardBrightnessDc") + ".Slider");
-            Grid.SetColumn(slider, 0);
-            options.Children.Add(slider);
+            Grid.SetColumn(slider, 1);
+            brightGrid.Children.Add(slider);
 
             TextBlock value = new TextBlock();
             value.FontFamily = Theme.MonoFont;
             value.FontSize = 12;
             value.Foreground = Theme.Ink;
-            value.MinWidth = 44;
             value.TextAlignment = TextAlignment.Right;
             value.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetAutomationId(value,
                 "Setting." + (ac ? "keyboardBrightnessAc" : "keyboardBrightnessDc") + ".Value");
-            Grid.SetColumn(value, 1);
-            options.Children.Add(value);
+            Grid.SetColumn(value, 2);
+            brightGrid.Children.Add(value);
 
             if (ac)
             {
@@ -871,19 +842,268 @@ namespace NUCFix.Ui
                 _dcValue = value;
             }
 
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
+            stack.Children.Add(brightGrid);
+            brightRow.Note.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(brightRow.Note);
+
+            TextBlock idleLabel = new TextBlock();
+            idleLabel.Text = "空闲熄灭";
+            idleLabel.FontSize = 11;
+            idleLabel.Foreground = Theme.Muted;
+            idleLabel.Margin = new Thickness(0, 6, 0, 4);
+            stack.Children.Add(idleLabel);
+
+            stack.Children.Add(BuildIdleTimerGrid(idleRow.Item, ac, false));
+            idleRow.Note.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(idleRow.Note);
+
+            return CreateSideSubCard(stack);
         }
 
-        private RowView BuildIdleTimerRow(string item, string label, bool ac, bool lightbar)
+        private Border BuildLightbarCard(RowView enabledAcRow, RowView colorAcRow,
+            RowView enabledDcRow, RowView colorDcRow, RowView breathingRow,
+            RowView idleAcRow, RowView idleDcRow)
         {
-            RowView row = NewRow(item, label);
-            Grid rowGrid = NewRowGrid(row);
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("灯条", "光条"));
 
-            WrapPanel options = new WrapPanel();
-            options.VerticalAlignment = VerticalAlignment.Center;
+            Grid sides = new Grid();
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            sides.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Border acCard = BuildLightbarSideCard(true, enabledAcRow, colorAcRow, idleAcRow, out _lbAcActiveBadge);
+            Grid.SetColumn(acCard, 0);
+            sides.Children.Add(acCard);
+
+            Border dcCard = BuildLightbarSideCard(false, enabledDcRow, colorDcRow, idleDcRow, out _lbDcActiveBadge);
+            Grid.SetColumn(dcCard, 2);
+            sides.Children.Add(dcCard);
+
+            body.Children.Add(sides);
+            body.Children.Add(CreateDivider());
+
+            Grid breathGrid = new Grid();
+            breathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            breathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel breathLeft = new StackPanel();
+            breathLeft.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock breathLabel = new TextBlock();
+            breathLabel.Text = "睡眠时应用呼吸效果";
+            breathLabel.FontSize = 13;
+            breathLabel.Foreground = Theme.Ink;
+            breathLeft.Children.Add(breathLabel);
+            breathingRow.Note.Margin = new Thickness(0, 2, 0, 0);
+            breathLeft.Children.Add(breathingRow.Note);
+            Grid.SetColumn(breathLeft, 0);
+            breathGrid.Children.Add(breathLeft);
+
+            StackPanel breathOptions = new StackPanel();
+            breathOptions.Orientation = Orientation.Horizontal;
+            breathOptions.VerticalAlignment = VerticalAlignment.Center;
+            Button breathOn = Theme.OptionButton("开", delegate { SelectLightbarBreathing("true"); });
+            breathOn.MinWidth = 68;
+            AutomationProperties.SetAutomationId(breathOn, "Setting.lightbarBreathing.true");
+            Button breathOff = Theme.OptionButton("关", delegate { SelectLightbarBreathing("false"); });
+            breathOff.MinWidth = 68;
+            breathOff.Margin = new Thickness(0);
+            AutomationProperties.SetAutomationId(breathOff, "Setting.lightbarBreathing.false");
+            _lightbarBreathingButtons["true"] = breathOn;
+            _lightbarBreathingButtons["false"] = breathOff;
+            breathOptions.Children.Add(breathOn);
+            breathOptions.Children.Add(breathOff);
+            Grid.SetColumn(breathOptions, 1);
+            breathGrid.Children.Add(breathOptions);
+
+            body.Children.Add(breathGrid);
+
+            Border card = Theme.SubtleCard(body);
+            card.Padding = new Thickness(14, 10, 14, 10);
+            card.Margin = new Thickness(0);
+            return card;
+        }
+
+        private Border BuildLightbarSideCard(bool ac, RowView enabledRow, RowView colorRow,
+            RowView idleRow, out TextBlock activeBadge)
+        {
+            StackPanel stack = new StackPanel();
+
+            DockPanel header = new DockPanel();
+            header.LastChildFill = false;
+            header.Margin = new Thickness(0, 0, 0, 6);
+
+            StackPanel titleRow = new StackPanel();
+            titleRow.Orientation = Orientation.Horizontal;
+            titleRow.VerticalAlignment = VerticalAlignment.Center;
+
+            TextBlock title = new TextBlock();
+            title.Text = ac ? "外接电源灯条" : "电池灯条";
+            title.FontSize = 12;
+            title.FontWeight = FontWeights.Bold;
+            title.Foreground = Theme.Ink;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            titleRow.Children.Add(title);
+
+            activeBadge = new TextBlock();
+            activeBadge.Text = " · 生效中";
+            activeBadge.FontSize = 11;
+            activeBadge.Foreground = Theme.Green;
+            activeBadge.VerticalAlignment = VerticalAlignment.Center;
+            activeBadge.Visibility = Visibility.Collapsed;
+            titleRow.Children.Add(activeBadge);
+
+            DockPanel.SetDock(titleRow, Dock.Left);
+            header.Children.Add(titleRow);
+
+            Dictionary<string, Button> switchButtons = ac ? _lightbarAcButtons : _lightbarDcButtons;
+            string switchItem = ac ? "lightbarEnabledAc" : "lightbarEnabledDc";
+            StackPanel switchPanel = new StackPanel();
+            switchPanel.Orientation = Orientation.Horizontal;
+            switchPanel.VerticalAlignment = VerticalAlignment.Center;
+
+            Button swOn = Theme.OptionButton("开", delegate { SelectLightbarEnabled(ac, "true"); });
+            swOn.MinWidth = 42;
+            swOn.MinHeight = 26;
+            swOn.Padding = new Thickness(8, 2, 8, 2);
+            swOn.Margin = new Thickness(0, 0, 6, 0);
+            AutomationProperties.SetAutomationId(swOn, "Setting." + switchItem + ".true");
+
+            Button swOff = Theme.OptionButton("关", delegate { SelectLightbarEnabled(ac, "false"); });
+            swOff.MinWidth = 42;
+            swOff.MinHeight = 26;
+            swOff.Padding = new Thickness(8, 2, 8, 2);
+            swOff.Margin = new Thickness(0);
+            AutomationProperties.SetAutomationId(swOff, "Setting." + switchItem + ".false");
+
+            switchButtons["true"] = swOn;
+            switchButtons["false"] = swOff;
+            switchPanel.Children.Add(swOn);
+            switchPanel.Children.Add(swOff);
+            DockPanel.SetDock(switchPanel, Dock.Right);
+            header.Children.Add(switchPanel);
+            stack.Children.Add(header);
+
+            enabledRow.Note.Margin = new Thickness(0, 0, 0, 4);
+            stack.Children.Add(enabledRow.Note);
+
+            DockPanel effectRow = new DockPanel();
+            effectRow.LastChildFill = false;
+            effectRow.Margin = new Thickness(0, 0, 0, 6);
+
+            StackPanel effectButtonsPanel = new StackPanel();
+            effectButtonsPanel.Orientation = Orientation.Horizontal;
+            effectButtonsPanel.VerticalAlignment = VerticalAlignment.Center;
+            string effectItem = ac ? "lightbarEffectAc" : "lightbarEffectDc";
+            Dictionary<string, Button> effectButtons = ac ? _lightbarEffectAcButtons : _lightbarEffectDcButtons;
+            string[] effects = new string[] { "Monocolor", "Rainbow" };
+            for (int i = 0; i < effects.Length; i++)
+            {
+                string effect = effects[i];
+                Button button = Theme.OptionButton(ControlSpec.EffectLabel(effect),
+                    delegate { SelectLightbarEffect(ac, effect); });
+                button.MinWidth = 56;
+                button.MinHeight = 26;
+                button.Padding = new Thickness(8, 2, 8, 2);
+                button.Margin = new Thickness(0, 0, i == effects.Length - 1 ? 0 : 6, 0);
+                AutomationProperties.SetAutomationId(button, "Setting." + effectItem + "." + effect);
+                effectButtons[effect] = button;
+                effectButtonsPanel.Children.Add(button);
+            }
+            DockPanel.SetDock(effectButtonsPanel, Dock.Left);
+            effectRow.Children.Add(effectButtonsPanel);
+
+            string colorItem = ac ? "lightbarColorAc" : "lightbarColorDc";
+            Border swatch = new Border();
+            swatch.Width = 38;
+            swatch.Height = 22;
+            swatch.CornerRadius = new CornerRadius(3);
+            swatch.BorderBrush = Theme.Line;
+            swatch.BorderThickness = new Thickness(1);
+            swatch.Background = Theme.White;
+            swatch.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(swatch, "Setting." + colorItem + ".Preview");
+            _lightbarSwatches[ac ? 0 : 1] = swatch;
+            DockPanel.SetDock(swatch, Dock.Right);
+            effectRow.Children.Add(swatch);
+            stack.Children.Add(effectRow);
+
+            string[] channels = new string[] { "R", "G", "B" };
+            Slider[] sliders = ac ? _lightbarAcSliders : _lightbarDcSliders;
+            TextBlock[] values = ac ? _lightbarAcValues : _lightbarDcValues;
+            for (int i = 0; i < 3; i++)
+            {
+                int channel = i;
+                Grid chRow = new Grid();
+                chRow.Margin = new Thickness(0, 0, 0, 3);
+                chRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                chRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                chRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+
+                TextBlock name = new TextBlock();
+                name.Text = channels[i];
+                name.FontFamily = Theme.MonoFont;
+                name.FontSize = 11;
+                name.Foreground = Theme.Muted;
+                name.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(name, 0);
+                chRow.Children.Add(name);
+
+                Slider slider = new Slider();
+                slider.Minimum = 0;
+                slider.Maximum = 100;
+                slider.SmallChange = 5;
+                slider.LargeChange = 10;
+                slider.TickFrequency = 5;
+                slider.IsSnapToTickEnabled = false;
+                slider.HorizontalAlignment = HorizontalAlignment.Stretch;
+                slider.VerticalAlignment = VerticalAlignment.Center;
+                Theme.Chrome(slider);
+                slider.ValueChanged += delegate(object sender, RoutedPropertyChangedEventArgs<double> e)
+                {
+                    if (_syncing) return;
+                    SetLightbarLevel(ac, channel, (int)Math.Round(e.NewValue));
+                };
+                AutomationProperties.SetAutomationId(slider, "Setting." + colorItem + "." + channels[i]);
+                sliders[i] = slider;
+                Grid.SetColumn(slider, 1);
+                chRow.Children.Add(slider);
+
+                TextBlock value = new TextBlock();
+                value.FontFamily = Theme.MonoFont;
+                value.FontSize = 12;
+                value.Foreground = Theme.Ink;
+                value.TextAlignment = TextAlignment.Right;
+                value.VerticalAlignment = VerticalAlignment.Center;
+                AutomationProperties.SetAutomationId(value, "Setting." + colorItem + "." + channels[i] + ".Value");
+                values[i] = value;
+                Grid.SetColumn(value, 2);
+                chRow.Children.Add(value);
+
+                stack.Children.Add(chRow);
+            }
+
+            colorRow.Note.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(colorRow.Note);
+
+            TextBlock idleLabel = new TextBlock();
+            idleLabel.Text = "空闲熄灭";
+            idleLabel.FontSize = 11;
+            idleLabel.Foreground = Theme.Muted;
+            idleLabel.Margin = new Thickness(0, 6, 0, 4);
+            stack.Children.Add(idleLabel);
+
+            stack.Children.Add(BuildIdleTimerGrid(idleRow.Item, ac, true));
+            idleRow.Note.Margin = new Thickness(0, 3, 0, 0);
+            stack.Children.Add(idleRow.Note);
+
+            return CreateSideSubCard(stack);
+        }
+
+        private UniformGrid BuildIdleTimerGrid(string item, bool ac, bool lightbar)
+        {
+            UniformGrid grid = new UniformGrid();
+            grid.Columns = 3;
             string[] values = new string[] { "0", "5", "30", "60", "300", "1800" };
             Dictionary<string, Button> buttons = lightbar
                 ? (ac ? _lightbarIdleAcButtons : _lightbarIdleDcButtons)
@@ -891,25 +1111,21 @@ namespace NUCFix.Ui
             for (int i = 0; i < values.Length; i++)
             {
                 string value = values[i];
-                Button option = Theme.OutlinedButton(UiState.IdleTimerText(value),
+                Button option = Theme.OptionButton(UiState.IdleTimerText(value),
                     delegate
                     {
                         if (lightbar) SelectLightbarIdleTimer(ac, value);
                         else SelectIdleTimer(ac, value);
                     });
-                option.MinWidth = 86;
-                option.MinHeight = 32;
-                option.Padding = new Thickness(10, 5, 10, 5);
-                option.Margin = new Thickness(0, 0, 8, 4);
+                option.MinWidth = 68;
+                option.MinHeight = 26;
+                option.Padding = new Thickness(6, 2, 6, 2);
+                option.Margin = new Thickness(0, 0, (i % 3 == 2) ? 0 : 6, (i < 3) ? 4 : 0);
                 AutomationProperties.SetAutomationId(option, "Setting." + item + "." + value);
                 buttons[value] = option;
-                options.Children.Add(option);
+                grid.Children.Add(option);
             }
-
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
-            _rowsPanel.Children.Add(rowGrid);
-            return row;
+            return grid;
         }
 
         private RowView NewRow(string item, string label)
@@ -917,47 +1133,23 @@ namespace NUCFix.Ui
             RowView row = new RowView();
             row.Item = item;
             row.Label = label;
-            return row;
-        }
-
-        private Grid NewRowGrid(RowView row)
-        {
-            Grid rowGrid = new Grid();
-            rowGrid.Margin = new Thickness(0, 0, 0, 14);
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            StackPanel left = new StackPanel();
-            TextBlock label = new TextBlock();
-            label.Text = row.Label;
-            label.FontSize = 13;
-            label.FontWeight = FontWeights.Bold;
-            label.Foreground = Theme.Ink;
-            left.Children.Add(label);
-
             row.Current = new TextBlock();
             row.Current.FontSize = 11;
             row.Current.Foreground = Theme.Muted;
-            row.Current.Margin = new Thickness(0, 4, 0, 0);
-            left.Children.Add(row.Current);
-
             row.Note = new TextBlock();
-            row.Note.FontSize = 10;
+            row.Note.FontSize = 11;
             row.Note.Foreground = Theme.Muted;
             row.Note.TextWrapping = TextWrapping.Wrap;
-            row.Note.Margin = new Thickness(0, 3, 0, 0);
-            left.Children.Add(row.Note);
-
-            Grid.SetColumn(left, 0);
-            rowGrid.Children.Add(left);
-            return rowGrid;
+            row.Note.Visibility = Visibility.Collapsed;
+            return row;
         }
 
         private static Border Swatch(string hex)
         {
             Border border = new Border();
             border.Width = 18;
-            border.Height = 18;
+            border.Height = 16;
+            border.CornerRadius = new CornerRadius(2);
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
             border.Background = BrushFromHex(hex);
@@ -1007,21 +1199,28 @@ namespace NUCFix.Ui
             root.Children.Add(footer);
         }
 
+        private void SetColorInputNote(string text)
+        {
+            _colorInputNote.Text = text ?? "";
+            _colorInputNote.Visibility = string.IsNullOrEmpty(_colorInputNote.Text)
+                ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private void OnColorInputChanged(object sender, TextChangedEventArgs e)
         {
             if (_syncingColorInput) return;
             string canonical = ControlSpec.CanonicalColor(_colorInput.Text);
             if (canonical == null)
             {
-                _colorInputNote.Text = "颜色格式无效，示例 #00FF00";
+                SetColorInputNote("颜色格式无效，示例 #00FF00");
                 UpdateColorPreview(_stagedColor.Length > 0 ? _stagedColor : _selectedColor);
                 return;
             }
 
-            _colorInputNote.Text = "";
+            SetColorInputNote("");
             if (!CanEditColor())
             {
-                _colorInputNote.Text = "当前状态不可修改颜色";
+                SetColorInputNote("当前状态不可修改颜色");
                 return;
             }
             _stagedColor = canonical == _selectedColor ? "" : canonical;
@@ -1031,7 +1230,7 @@ namespace NUCFix.Ui
 
         private void OnColorInputLostFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
-            _colorInputNote.Text = "";
+            SetColorInputNote("");
             SyncColorInput(true);
         }
 
@@ -1116,6 +1315,13 @@ namespace NUCFix.Ui
 
         private void UpdatePowerText()
         {
+            bool acActive = _powerKnown && _powerPluggedIn;
+            bool dcActive = _powerKnown && !_powerPluggedIn;
+            if (_kbAcActiveBadge != null) _kbAcActiveBadge.Visibility = acActive ? Visibility.Visible : Visibility.Collapsed;
+            if (_kbDcActiveBadge != null) _kbDcActiveBadge.Visibility = dcActive ? Visibility.Visible : Visibility.Collapsed;
+            if (_lbAcActiveBadge != null) _lbAcActiveBadge.Visibility = acActive ? Visibility.Visible : Visibility.Collapsed;
+            if (_lbDcActiveBadge != null) _lbDcActiveBadge.Visibility = dcActive ? Visibility.Visible : Visibility.Collapsed;
+
             if (!_powerKnown)
             {
                 _powerText.Text = "当前电源：未知；厂商服务会按实际电源切换两侧亮度。";
@@ -1234,7 +1440,15 @@ namespace NUCFix.Ui
                 {
                     row.Note.Text = "";
                 }
+                SyncRowNoteVisual(row);
             }
+        }
+
+        private static void SyncRowNoteVisual(RowView row)
+        {
+            row.Note.Visibility = string.IsNullOrEmpty(row.Note.Text) ? Visibility.Collapsed : Visibility.Visible;
+            row.Note.Foreground = row.Note.Text.StartsWith("待应用：", StringComparison.Ordinal)
+                ? Theme.Amber : Theme.Muted;
         }
 
         private static string StagedLabel(RowView row)
@@ -1339,6 +1553,7 @@ namespace NUCFix.Ui
             {
                 row.Note.Text = "";
             }
+            SyncRowNoteVisual(row);
         }
 
         // The active-side suffix is green like the header status; Inlines keep the base text its own

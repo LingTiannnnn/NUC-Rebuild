@@ -18,14 +18,14 @@
 
 ## 配色与主题
 
-- 调色板是 `Theme` 的 24 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）、`Accent`/`AccentInk` 强调主色与前景、`StatusBadgeFill`/`StatusBadgeBorder` 页头状态徽章底色与边框。
+- 调色板是 `Theme` 的 26 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`SurfaceSubtle` 浅子卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`LineSubtle` 弱分隔线、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）、`Accent`/`AccentInk` 强调主色与前景、`StatusBadgeFill`/`StatusBadgeBorder` 页头状态徽章底色与边框。
 - 三态模式：跟随系统（默认，读 `AppsUseLightTheme`）、浅色、深色；另设「跟随 Windows 取色」开关（默认关）。`Theme.Apply(bool dark, bool followAccent, RgbColor rawAccent)` 直接改这批实例的 `Color`；页面、按钮模板状态、曲线图持有的是同一实例，都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画，窗口监听 `WM_SETTINGCHANGE` 与 `WM_DWMCOLORIZATIONCOLORCHANGED` 实时响应系统切换。
-- 中性深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。开启 Windows 取色时：浅色模式直接采用或压暗取色使强调色对卡面 ≥4.5:1；深色模式采用中性暗炭混入微弱取色底面并将取色提亮至对卡面 ≥4.5:1，`AccentInk` 自动选白或深字保证 ≥4.5:1；作用域为主按钮、选中态选项按钮、滑块把手与已滑轨道、焦点框、风扇曲线主线与灯效选中色块边框。
-- **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色与开启取色下页头均保持深沉底色配亮字；开启取色时右侧状态文字套中性底徽章（`StatusBadgeFill`/`StatusBadgeBorder`）防止状态色与取色页头撞色。
+- 中性深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），扁平无渐变/阴影，带克制圆角（主卡/子卡/瓷贴 `6px`、按钮/输入框 `4px`、徽标 `3px`、滑块轨 `2px`/把手 `3px`）。深色下窗底比卡面深、页头最深；深浅色 hover/pressed 均单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。开启 Windows 取色时：浅色模式直接采用或压暗取色使强调色对卡面 ≥4.5:1；深色模式采用中性暗炭混入微弱取色底面（含 `SurfaceSubtle`/`LineSubtle`）并将取色提亮至对卡面 ≥4.5:1，`AccentInk` 自动选白或深字保证 ≥4.5:1；作用域为主按钮、选中态选项按钮、滑块把手与已滑轨道、焦点框、风扇曲线主线与灯效选中色块边框。
+- **页头**：单行紧凑（`MinHeight=48`），背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开；左侧显示系统型号（15px Bold）与精简 Windows 版本（完整版放 `ToolTip`），右侧显示 6px 语义圆点 + 12px 状态字；深色与开启取色下页头均保持深沉底色配亮字；开启取色时右侧状态套中性底徽章（`StatusBadgeFill`/`StatusBadgeBorder`）防止状态色与取色页头撞色。
 - **物理色不随主题变**：键盘 7 色调色板、灯条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
 - **入口**：主页底栏中间「设置 ›」按钮（`AutomationId=ConsoleSettingsButton`），点开进入控制台设置页（`appSettings`）管理控制台与托盘面板的外观、启动增强、退出与恢复默认值；页头右上角状态提示在超时态左侧出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
 - **持久化**：`HKCU\Software\NUCFix\UiThemeMode`（String：`auto`/`light`/`dark`，缺失时兼容读取旧键 `UiDarkMode`：`1→dark`、`0→light`，皆缺失=`auto`）、`UiFollowAccent`（DWord：`0`/`1`，默认 `0`）、`TrayThemeMode`（String：`auto`/`light`/`dark`，默认 `auto`）、`TrayFollowAccent`（DWord：`0`/`1`，默认 `0`）。均为纯 UI/托盘偏好，不进 Core、不进 `desired.json`、不进默认值文件。
-- **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套扁平模板或本地配色，覆盖滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
+- **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套圆角扁平模板或本地配色，覆盖透明窄轨（10px）滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
 
 ## 焦点与输入
 
@@ -45,11 +45,12 @@
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
-- 控制台设置页（`appSettings`，主页底栏「设置 ›」入口，返回控制台）：分外观（控制台深浅色、托盘面板深浅色、控制台跟随 Windows 取色、托盘面板跟随 Windows 取色，均点击即生效）、控制台行为（控制台启动增强开关、`退出控制台` 按钮）、维护与重置（`全部恢复默认值` 按钮）。主页底栏为三等分：`消息条`、`设置 ›`、`监控面板 ›`。
+- 控制台设置页（`appSettings`，主页底栏「设置 ›」入口，返回控制台）：采用三张 `Theme.SubtleCard` 分组——外观（左右 2 栏对照控制台与托盘面板的深浅色、跟随 Windows 取色，仅跟随系统态显示解析结果，点击即生效）、控制台行为（控制台启动增强开关、`退出控制台` 危险描边按钮）、维护与重置（`全部恢复默认值` 危险描边按钮）。主页底栏高 38px，按 `1* : Auto : Auto` 排布：左侧加宽白卡风格 `消息条`（带 3px 状态条），右侧 `设置 ›` 与 `监控面板 ›`。
+- 确认弹窗（`ConfirmDialog`）：`Theme.White` 底色 + `Theme.Muted` 1px 直角外框（保持 `AllowsTransparency=false`），单行宽 400px、多行清单自动展宽至 480px，正文置于 `SurfaceSubtle` 圆角容器 + `ScrollViewer(MaxHeight=300)`。
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
-- 一级格自上而下显示图标、标题与态徽标、一行范围摘要、进入/查看。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页只显示原因，不出现控件、不发写请求；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
-- 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
-- 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
+- 一级格自上而下显示图标与右上角轻量化 `›`（非 `ready` 态右上角显示状态徽标）、标题（15px Bold）、一行范围摘要、以及底部 `SurfaceSubtle` 单行实况摘要条（实时反映快照运行态，断连或未知显示 `—`）。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页采用居中空状态 `SubtleCard`（`MaxWidth=420`），只显示原因，不出现控件、不发写请求；仅 `unknown`/`pending` 状态提示检查控制服务连接。
+- 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头左侧同行显示 `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）与精简 Windows 版本（完整本地化版本 + DisplayVersion + 内部版本号放 `ToolTip`），不随导航变；页头无图标。
+- 子页状态与留白：风扇页与灯效页把电源/转速状态右置到标题行；显示页标题下方设紧凑 `SurfaceSubtle` 生效状态条；设置页/功耗墙/性能配置与灯效页空提示行自动折叠（`Collapsed`），常态隐藏与高亮选项重复的 `当前：` 视觉行（保留逻辑 `RowCurrent()` 文本）。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
 - 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示与控制台设置八页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏渲染完成后按 `DispatcherPriority.ApplicationIdle` 逐页预加载（每轮空闲只建一页，写入进行中的轮次顺延），所以之后的首次点击不再承担构造成本，也不会插队抢在用户点击前。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
 
@@ -67,9 +68,10 @@
 | 充电上限 | 65%/自定义/100% | `batteryMode`：`BestBattery`/`Custom`/`AcMode` |
 | 自定义充电上限 | 70%/80%/90% | `batteryChargeLimit`；仅自定义档可操作 |
 
-- 设置页「功耗墙」行的标签与 `配置 ›` 同处一条带，下行整行显示四档当前值摘要；该行是性能组最后一行，行尾不留额外间距。
+- 性能页拆为两张 `SubtleCard`（`性能与功耗` 与 `NVIDIA Whisper`）；「功耗墙」行的标签与 `配置 ›`（`BarButton`）同处一条带，下行以单行 4 列自适应摘要条显示四档当前值，当前激活档位绿标。
+- 电池页顶部展示 4 列实时电池状态 `SubtleCard`（电源/电量/循环次数/电池状态），中间「充电上限策略」`SubtleCard` 并在非自定义时为自定义上限行标注「选择「自定义」后可调」，底部附 3 列模式说明条。
 - 狂暴互斥：UI 锁灰 + Core 写入口拒绝；Whisper 或被动散热开启时不能开狂暴；电池页不受影响。
-- 三级页（性能档位高级设置）只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位；暂存后只写各档 `profileConfig`。支持从性能设置页或风扇页进入并原路返回；表头标注当前生效电源侧（`· 生效中`）。
+- 三级页（性能档位高级设置）封装在 `SubtleCard` 内，只编辑各档在外接电源/电池下的电源模式与风扇模式，不切换活动档位；暂存后只写各档 `profileConfig`。支持从性能设置页或风扇页进入并原路返回；表头标注当前生效电源侧（`· 生效中`），当前活动档位旁标绿色 `· 当前`。
 - 电源模式性能（CPU=1）时该侧风扇「静音」按钮置灰禁用，切换电源模式到性能时同侧已选静音自动复位到性能；dGPU 模式跟随 CPU。
 - 自定义上限只显示后端存档值，不是 EC 生效阈值；切到 65%/100% 时该行锁灰、暂存清除、不发送自定义上限。
 - 页面只提供 70/80/90；后端存档值不在三档内时只读显示，不自动改写。
@@ -77,9 +79,9 @@
 ## 功耗墙页
 
 - 三级页，从性能组「功耗墙」或「显卡功耗墙」行的 `配置 ›` 进入（两个入口同一页）；副标题「控制台 · 功耗墙」，`page` 是 `powerWall`、`group` 是 `performance`；返回回性能组而不是总览。
-- 四行（性能/平衡/省电/狂暴），每行四个滑条按 2×2 排布：上排 PL1、PL2，下排显卡 TGP、动态加速，共 16 个。PL1 范围 15–100、PL2 范围 15–110（瓦特）；TGP 范围 0–45、动态加速 0–20（相对显卡基座功耗的瓦数增量）。
+- 四档（性能/平衡/省电/狂暴）按 **2×2 `SubtleCard` 网格**排布（上排性能/平衡，下排省电/狂暴），每张卡头单行展示档位名、绿色 `· 当前` / 琥珀色 `· 未应用` 标记与右侧原厂基线/锁灰短注；卡内竖排 4 根自适应滑条（PL1、PL2 + 弱分隔线 + 显卡 TGP、动态加速），共 16 个，数值使用等宽字体右对齐。PL1 范围 15–100、PL2 范围 15–110（瓦特）；TGP 范围 0–45、动态加速 0–20（相对显卡基座功耗的瓦数增量）。
 - **GPU 旋钮 0 表示关闭**，值控件显示「关闭」而不是「0 W」；这与厂商自己的编码一致。
-- 单格宽 300（标签 84 + 滑条 160 + 值 48 + 边距 8），两列加 16 间距共 616，落在窗口最小宽 820 时的 742 内容宽内；页内横向滚动条是禁用的，超宽会被裁切。
+- 每条滑条行按 `Grid(68px | 1* | 56px)` 响应式拉伸，在 960×720 与 820×620 下均不裁切且无横向滚动条。
 - 页内强制 PL2 ≥ PL1：抬高 PL1 会把 PL2 顶上去，Core 写入口再拒一次。GPU 两个旋钮之间没有大小约束。
 - 值来自快照 `cpuPower` 与 `gpuPower`；进页时与本页写序列结束后各发一次 `refresh`，因为 watch 帧只服务缓存，可能落后于注册表里的墙值。
 - 「恢复原厂默认」把四行暂存到 `cpuPowerDefaults`（65/90、45/65、30/60、100/110）与 `gpuPowerDefaults`（25/20、0/20、0/0、45/20）并标记未应用，仍要点「应用更改」才写硬件——与显示页「恢复该模式出厂色彩」同为暂存式；锁灰行跳过。
@@ -92,11 +94,11 @@
 
 ## 风扇页
 
-- 四块：电源与转速行、档位风扇策略摘要条（含 `修改档位策略 ›` 跳转按钮）、风扇曲线编辑区、底栏；副标题「控制台 · 风扇」，`page`/`group` 都是 `fan`。
+- 四块：标题栏（右置电源与转速状态）、紧凑 `SubtleCard` 档位风扇策略摘要条（含 `修改档位策略 ›` 跳转按钮）、风扇曲线编辑区、底栏；副标题「控制台 · 风扇」，`page`/`group` 都是 `fan`。
 - 电源：外接电源/电池/未知，取 `powerPluggedIn` + `powerKnown`。
 - 转速：`metrics.Fan.fields` 的 `CpuFanSpeed`/`GpuFanSpeed`（RPM），显示「风扇转速 CPU <值> / GPU <值> RPM · <年龄>」；两键缺失显示「风扇转速 —」，只有 CPU 有值不显示 GPU；占空字段不显示。
 - 策略摘要条：只读展示三档在当前电源侧的风扇模式（电源未知时同时展示外接/电池），点击右侧 `修改档位策略 ›` 跳转到性能档位高级设置页，返回风扇页时保留已暂存的曲线修改；写入进行中或断连时按钮禁用。
-- 曲线区：模式（1/2/3）与 CPU/GPU 两个选择器（灰字「目标档位」「目标风扇」），没有 AC/DC 选择器——AC/DC 共用同一张表。选择器下方是左右两列：左侧自绘曲线图，右侧点表格（点/升温阈值 °C/降温阈值 °C/风扇转速，行间 1px 浅线、表头下列一条线）；两列下方是整行的选中点精确编辑（升温阈值/降温阈值/风扇转速各一组「− 值 +」阶梯按钮，步长 1）加「应用推荐预设」与「恢复该表默认」。
+- 曲线区：顶部单行工具栏左侧放行内「档位」（1/2/3）与「风扇」（CPU/GPU）选择器（没有 AC/DC 选择器，AC/DC 共用同一张表），右侧放「应用推荐预设」与「恢复该表默认」。工具栏与说明下方按 `1.35* : 1*` 左右并排：左侧自绘曲线图（高 260px，带 `SurfaceSubtle` 绘图框、内联图例与同点升/降温水平短虚线），右侧点表格（点/升温 °C/降温 °C/转速，数值等宽右对齐，选中行整行 `SurfaceSubtle` 高亮，尾部只读行次要色）；下方以 `SubtleCard` 承载单行选中点精确编辑（点位 + 升温/降温/转速三组水平「− 值 +」阶梯按钮，步长 1）。
 - 推荐预设：从 `console-defaults.json` 的 `recommendedFanCurves` 读取，只涵盖性能档 CPU 与 GPU 两张表。点击「应用推荐预设」仅把这两张表暂存到对应编辑缓冲区并把「目标档位」切到「性能」，仍由底栏「应用更改」提交；若当前值已等于推荐预设则清空对应暂存并提示「已是推荐预设」。点击前对照本机原厂基线逐行校验（沿用 UI 钳制下限、第 0 行与尾部过渡/填充行不偏离基线），文件无效或与基线冲突时不自动修正，直接置灰并在曲线说明末尾追加原因。
 - 曲线图横轴 40–100 °C，纵轴 0%–100%（EC duty 0–200 的显示换算）；虚线是原厂基线，实线是当前值；每点两个把手：实心圆点是升温阈值，空心圆点是降温阈值，纵向位置是该点风扇转速；粗体点是选中点，拖动与点击都会选中。
 - 第 0 点（原厂零占空边界行）与纯填充行不显示：表格从第 1 点到最后一个带值行（up 或 down 非 255），曲线也不画第 0 点；尾部过渡行（up=255、down/duty 有值）照常显示，保持只读。数据仍按 16 行整表提交。
@@ -106,7 +108,7 @@
 - 暂存：按（模式, CPU/GPU）记 16 行；每个有改动的表产生一条 `fanCurve`；应用完成后清空暂存。
 - 曲线区锁灰：Whisper 开启、狂暴开启、断连、`fanCurveKnown=false` 或 `fanCurveDefaultsKnown=false` 时只读（该表仍可浏览）；Whisper/狂暴进入时清空曲线暂存。
 - 进页时发一次 `refresh`：曲线 blob 只在刷新或曲线写入后重读，watch 帧只服务缓存。
-- 提示：可编辑时「拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。」；`fanCurveDefaultsKnown=false`「厂商默认曲线不可用。」；`fanCurveKnown=false`「自定义曲线状态不可用。」；锁灰原因显示「Whisper 已开启，风扇曲线由厂商接管。」/「狂暴模式已开启，无法调整风扇曲线。」/「控制服务未连接。」。
+- 提示：可编辑时「拖拽圆点或点选行编辑，纵向调节转速。AC/DC 共用同表，阈值仅可提前，转速不低于前点与原厂下限。」；`fanCurveDefaultsKnown=false`「厂商默认曲线不可用。」；`fanCurveKnown=false`「自定义曲线状态不可用。」；锁灰原因显示「Whisper 已开启，风扇曲线由厂商接管。」/「狂暴模式已开启，无法调整风扇曲线。」/「控制服务未连接。」。
 - 曲线区没有 UIA 拖拽通道：门禁用行按钮与阶梯按钮驱动，拖拽算法由 UiSelfTest 直调 `DragCurve` 覆盖。
 - AutomationId：`Fan.Power`、`Fan.Rpm`、`Fan.ProfileSummary`、`Fan.ProfileConfig`、`Fan.Curve.Mode.<1|2|3>`、`Fan.Curve.Type.<Cpu|Gpu>`、`Fan.Curve.Row.<可见行号，从 1 起>`、`Fan.Curve.Point`、`Fan.Curve.Up.Inc/.Dec/.Value`、`Fan.Curve.Down.Inc/.Dec/.Value`、`Fan.Curve.Duty.Inc/.Dec/.Value`、`Fan.Curve.Preset`、`Fan.Curve.Restore`、`Fan.Curve.Note`；底栏复用 `SettingsBack`/`SettingsStatus`/`SettingsApply`。
 
@@ -147,7 +149,7 @@
 - 颜色行显示 `R100 G0 B0 · Monocolor` 与生效侧；当前为 Rainbow 时提示「彩虹效果下颜色值保留，切回单色后生效」，颜色或效果写入互不覆盖。
 - 灯条行可用性由目录项 `lightbarSingleColor` 单独判定；不支持时 7 行灯条全部锁灰并标注「本机不支持灯条控制」，键盘 6 行不受影响。
 - 生效侧后缀「· 生效中」用绿色（与页头「服务已连接」同色），其余当前值文字保持次要色；键盘背光关闭时提示「键盘背光已关闭」。
-- 布局：键盘亮度滑条固定 360、百分比数值紧随滑条；灯条 RGB 滑条与单色/彩虹按钮间距 12；电源行只写「当前电源：外接电源/电池」。
+- 布局：标题栏右置当前电源；键盘背光与灯条各封装在一张 `SubtleCard` 中，内部外接电源与电池采用左右并排双白底子卡（当前生效侧子卡头显示绿色 `· 生效中` 标记）：键盘区上半紧凑排整灯开关与单区 7 色块+`#RRGGBB` 输入框，下半并排 AC/DC 亮度自适应滑条与 3×2 空闲熄灭网格；灯条区上半并排 AC/DC 子卡（卡头含开关，中段含单色/彩虹与物理色块预览及 R/G/B 三行自适应纵排滑条，底段 3×2 空闲熄灭网格），底部一行放睡眠呼吸开关。空提示自动折叠；逻辑上保留 13 行 `RowCount`/`RowCurrent`/`RowNote` 接口。
 - 应用顺序：AC 颜色 → DC 颜色 → AC 效果 → DC 效果 → 呼吸 → AC 空闲 → DC 空闲；灯条段不发 `lightbarEnabled`，关闭由该侧颜色 `0|0|0` + `Monocolor` 表达。
 - AutomationId：`Setting.lightbarEnabledAc.true|false`、`Setting.lightbarEnabledDc.true|false`、`Setting.lightbarEffectAc.Monocolor|Rainbow`、`Setting.lightbarEffectDc.Monocolor|Rainbow`、`Setting.lightbarBreathing.true|false`、`Setting.lightbarIdleTimerAc.<秒>`、`Setting.lightbarIdleTimerDc.<秒>`。
 - 颜色 AutomationId：`Setting.lightbarColorAc.R|G|B`（及 `.R.Value`/`.G.Value`/`.B.Value`/`.Preview`，DC 同形）；分区标题 `Lighting.Section.键盘灯`/`Lighting.Section.光条`（标题文字改后 AutomationId 仍沿用旧词）。
@@ -165,7 +167,7 @@
 | 色彩字段 | 亮度 AC/DC、对比度、色温、RGB、色块预览 | `displayModeConfig`；亮度/对比度 0–100、色温 4000–10000 步长 100、RGB 0–255 |
 | 恢复默认 | `ConfirmDialog` | `displayModeRecover`；确认后暂存并清掉该模式字段暂存 |
 
-- 页面容器与其他页一致：白色卡片 + 1px 线框，标题与效果行在卡片内，分区内容在卡片内滚动，底栏在卡片外。
+- 页面容器与其他页一致：白色圆角卡片 + 1px 线框，标题与紧凑 `SurfaceSubtle` 生效状态条在卡片内，下方为 `42% : 58%` 左右双 `SubtleCard`——左卡串联「厂商色彩组件 → 显示色彩管理 → 活动显示模式」生效链，右卡为「模式色彩编辑台」（卡头右置 `DangerOutlinedButton` 恢复默认、紧接编辑目标模式切换、7 条响应式 `Grid(84|1*|48)` 滑条与等宽右对齐数值、底行 RGB 预览），空提示自动折叠；底栏在卡片外。
 - 模式标签：标准/游戏/视频/阅读/自定义；选项由 `displayModes` 过滤。
 - 组件文案：屏蔽「已屏蔽，厂商色彩管理不生效」；启用无进程「已启用，下次登录后才会生效」；启用有进程「已启用并运行中」。
 - 效果状态优先级：`locked`（断连/无 saved/管理未知）> `unknown`（组件未知）> `blocked`（组件屏蔽）> `management-off`（管理关闭）> `enabled-idle`（启用无进程）> `active`。只说明编辑何时生效，不改变可用性。
@@ -190,6 +192,7 @@
 | 切档快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyProfileNext` |
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
 
+- 快捷开关页采用左右双栏 `SubtleCard`：左栏「按键与开关」（4 行：Windows 键、Fn 锁定、数字键盘、触控板切换键），右栏叠放「屏显提示（OSD）」（2 行）与「全局快捷键」（3 行 + 组底统一录键说明），双栏标签列 120px、录键框响应式拉伸。
 - 前四行是 Core 写项，本组厂商项已全部接管；后五行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
 - 「控制台启动增强」与「退出控制台」在主页底栏「设置 ›」页内（见「控制台驻留」）。
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
@@ -289,10 +292,10 @@ batteryChargeLimit=80
 - `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
-- 监控页：连接状态、服务进程、重连次数、性能配置、狂暴、被动散热、充电上限、Whisper、启动恢复、硬件遥测、默认折叠的原始运行数据；「最近问题」占摘要卡第二行末尾两列。
-- 硬件遥测分四组：处理器与内存、显卡（dGPU + iGPU）、风扇与电池、网络与存储。值取 `metrics` 各通道原始字段，厂商字符串已带单位（GB/MHz/mWh/Kbps 等）的直接沿用，缺单位的按实测单位补齐（见 `docs/recon.md`）；缺失、空串或 `Unknown` 显示 `—`。风扇 duty 不显示；电池剩余时间插电时为 -1，不显示；处理器取 `Cpu` 通道，Core 已忽略与真实样本交替出现的空帧。
+- 监控页：顶部 2×5 圆角摘要卡首行展示日常运行态（性能配置、狂暴模式、被动散热、充电上限、Whisper 模式），次行展示诊断态（服务进程、重连次数、启动恢复、占末两列的最近问题），异常态配语义色；中区为硬件遥测与默认折叠的原始运行数据。
+- 硬件遥测按 **2×2 宽幅 `SubtleCard` 网格**排布（处理器与内存、显卡 dGPU/iGPU、风扇与电池、网络与存储，卡内双子列以 `LineSubtle` 竖线分隔，网络与存储顶部跨列整行展示存储型号防截断），32 项遥测值统一采用等宽字体右对齐。值取 `metrics` 各通道原始字段，厂商字符串已带单位（GB/MHz/mWh/Kbps 等）的直接沿用，缺单位的按实测单位补齐（见 `docs/recon.md`）；缺失、空串或 `Unknown` 显示 `—`。风扇 duty 不显示；电池剩余时间插电时为 -1，不显示；处理器取 `Cpu` 通道，Core 已忽略与真实样本交替出现的空帧。
 - 硬件遥测 AutomationId：`MonCpuUsage`/`MonCpuTemp`/`MonCpuClock`/`MonCpuTurbo`，`MonMemUsage`/`MonMemUsable`/`MonMemTotal`/`MonMemClock`，`MonGpuUsage`/`MonGpuTemp`/`MonGpuClock`/`MonGpuMemClock`/`MonGpuMemory`/`MonGpuPState`，`MonIgpuUsage`/`MonIgpuTemp`/`MonIgpuClock`，`MonFanCpu`/`MonFanGpu`，`MonBatPower`/`MonBatPercent`/`MonBatVoltage`/`MonBatCurrent`/`MonBatCycles`/`MonBatState`，`MonNetUp`/`MonNetDown`，`MonStorageModel`/`MonStorageType`/`MonStorageUsage`/`MonStorageTemp`/`MonStorageHours`；数据年龄 `MonAge`。
-- 原始运行数据默认折叠，`MonitorRawToggle` 展开/收起，展开状态写入 dump；文本内容仍是 `MetricsText` 的全通道原始键值。
+- 原始运行数据默认折叠，`MonitorRawToggle` 展开/收起（展开时取消内层纵向嵌套滚动并自动滚动至可见区），展开状态写入 dump；文本内容仍是 `MetricsText` 的全通道原始键值。
 - 停滞横幅 `MetricsStale` 位于硬件遥测卡顶部：厂商监控开关是全局的，别的客户端停掉推送后通道仍健康、页脚"上次读取"仍在推进，只有通道年龄能暴露这件事。取各通道**最小**年龄，避免只推一次的 `SystemInfo` 造成误报；折叠原始数据时横幅仍可见。
 - 启动恢复只读快照 `restore`：无需恢复/等待稳定/等待旧控制台退出/正在恢复 n/m/已完成/部分失败 n/m（带最后错误）。
 - 页脚「上次读取 — · 快照 0 条」；`lastReadUtc` 来自 Core；watch 帧增「快照 N 条」；后端不可达时上次读取不前进。已连接时追加「· 已连接 N」（取 `connectedSinceUtc`，按秒/分钟/小时/天取整），断连或缺失不显示。

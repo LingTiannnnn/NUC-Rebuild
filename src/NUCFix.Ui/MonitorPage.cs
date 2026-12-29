@@ -24,6 +24,8 @@ namespace NUCFix.Ui
         private TextBlock _metricsNote;
         private TextBlock _footerText;
         private TextBlock _ageText;
+        private ScrollViewer _bodyScroll;
+        private Border _rawCard;
         private ScrollViewer _rawScroll;
         private Button _rawToggle;
         private bool _rawExpanded;
@@ -44,13 +46,23 @@ namespace NUCFix.Ui
         {
             int pid = UiState.GetInt(snapshot, "servicePid");
             _pidText.Text = pid > 0 ? pid.ToString(CultureInfo.InvariantCulture) : "—";
-            _reconnectText.Text = UiState.GetInt(snapshot, "reconnectCount").ToString(CultureInfo.InvariantCulture);
+            int reconnects = UiState.GetInt(snapshot, "reconnectCount");
+            _reconnectText.Text = reconnects.ToString(CultureInfo.InvariantCulture);
+            _reconnectText.Foreground = reconnects > 0 ? Theme.Amber : Theme.Ink;
             _profileText.Text = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
-            _benchmarkText.Text = UiState.BoolText(UiState.GetBool(snapshot, "benchmarkMode"), UiState.GetBool(snapshot, "benchmarkModeKnown"));
+            bool benchKnown = UiState.GetBool(snapshot, "benchmarkModeKnown");
+            bool benchOn = UiState.GetBool(snapshot, "benchmarkMode");
+            _benchmarkText.Text = UiState.BoolText(benchOn, benchKnown);
+            _benchmarkText.Foreground = benchKnown && benchOn ? Theme.Amber : Theme.Ink;
             _passiveText.Text = UiState.BoolText(UiState.GetBool(snapshot, "passiveCooling"), UiState.GetBool(snapshot, "passiveCoolingKnown"));
             _batteryText.Text = BatteryText(snapshot);
             _whisperText.Text = WhisperText(snapshot);
-            _restoreText.Text = UiState.RestoreText(snapshot);
+            string restore = UiState.RestoreText(snapshot);
+            _restoreText.Text = restore;
+            _restoreText.Foreground = restore.StartsWith("部分失败", StringComparison.Ordinal)
+                ? Theme.Red
+                : (restore.StartsWith("正在", StringComparison.Ordinal) || restore.StartsWith("等待", StringComparison.Ordinal)
+                    ? Theme.Amber : Theme.Ink);
             UpdateHardware(snapshot);
         }
 
@@ -75,6 +87,7 @@ namespace NUCFix.Ui
         public void SetError(string primary, string detail)
         {
             _lastErrorText.Text = primary;
+            _lastErrorText.Foreground = !string.IsNullOrEmpty(primary) && primary != "—" ? Theme.Red : Theme.Ink;
             _errorDetailText.Text = detail;
             _errorDetailText.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -115,6 +128,11 @@ namespace NUCFix.Ui
             _rawExpanded = expanded;
             if (_rawScroll != null) _rawScroll.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
             if (_rawToggle != null) _rawToggle.Content = expanded ? "收起" : "展开";
+            if (expanded && _bodyScroll != null && _rawCard != null)
+            {
+                _bodyScroll.Dispatcher.BeginInvoke(new Action(delegate { _rawCard.BringIntoView(); }),
+                    System.Windows.Threading.DispatcherPriority.Background);
+            }
             if (changed)
             {
                 Action handler = RawToggled;
@@ -150,8 +168,10 @@ namespace NUCFix.Ui
             summary.Background = Theme.White;
             summary.BorderBrush = Theme.Line;
             summary.BorderThickness = new Thickness(1);
+            summary.CornerRadius = new CornerRadius(6);
             summary.Margin = new Thickness(18, 12, 18, 0);
-            summary.Padding = new Thickness(14, 8, 14, 8);
+            summary.Padding = new Thickness(16, 10, 16, 10);
+            summary.SnapsToDevicePixels = true;
 
             Grid grid = new Grid();
             for (int i = 0; i < 5; i++)
@@ -163,20 +183,23 @@ namespace NUCFix.Ui
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
 
-            AddCell(grid, 0, 0, "服务进程", out _pidText);
-            AddCell(grid, 0, 1, "重连次数", out _reconnectText);
-            AddCell(grid, 0, 2, "性能配置", out _profileText);
-            AddCell(grid, 0, 3, "狂暴模式", out _benchmarkText);
-            AddCell(grid, 0, 4, "被动散热", out _passiveText);
-            AddCell(grid, 1, 0, "充电上限", out _batteryText);
-            AddCell(grid, 1, 1, "NVIDIA Whisper Mode", out _whisperText);
+            AddCell(grid, 0, 0, "性能配置", out _profileText);
+            AddCell(grid, 0, 1, "狂暴模式", out _benchmarkText);
+            AddCell(grid, 0, 2, "被动散热", out _passiveText);
+            AddCell(grid, 0, 3, "充电上限", out _batteryText);
+            AddCell(grid, 0, 4, "Whisper 模式", out _whisperText);
+
+            AddCell(grid, 1, 0, "服务进程", out _pidText);
+            _pidText.FontFamily = Theme.MonoFont;
+            AddCell(grid, 1, 1, "重连次数", out _reconnectText);
+            _reconnectText.FontFamily = Theme.MonoFont;
             AddCell(grid, 1, 2, "启动恢复", out _restoreText);
 
             // The problem line is free-form text, so it takes the rest of the row.
             StackPanel errorCell = AddCell(grid, 1, 3, "最近问题", out _lastErrorText, 2);
             _lastErrorText.TextWrapping = TextWrapping.Wrap;
             _errorDetailText = new TextBlock();
-            _errorDetailText.FontSize = 10;
+            _errorDetailText.FontSize = 11;
             _errorDetailText.Foreground = Theme.Muted;
             _errorDetailText.TextWrapping = TextWrapping.Wrap;
             _errorDetailText.Margin = new Thickness(0, 1, 0, 0);
@@ -189,16 +212,17 @@ namespace NUCFix.Ui
 
         private FrameworkElement BuildBody()
         {
-            ScrollViewer body = new ScrollViewer();
-            body.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            body.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            Theme.Chrome(body);
+            _bodyScroll = new ScrollViewer();
+            _bodyScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            _bodyScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Theme.Chrome(_bodyScroll);
 
             StackPanel stack = new StackPanel();
             stack.Children.Add(BuildHardware());
-            stack.Children.Add(BuildRaw());
-            body.Content = stack;
-            return body;
+            _rawCard = BuildRaw();
+            stack.Children.Add(_rawCard);
+            _bodyScroll.Content = stack;
+            return _bodyScroll;
         }
 
         private Border BuildHardware()
@@ -207,14 +231,16 @@ namespace NUCFix.Ui
             border.Background = Theme.White;
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
+            border.CornerRadius = new CornerRadius(6);
             border.Margin = new Thickness(18, 12, 18, 0);
-            border.Padding = new Thickness(14, 10, 14, 10);
+            border.Padding = new Thickness(16, 12, 16, 12);
+            border.SnapsToDevicePixels = true;
 
             DockPanel panel = new DockPanel();
 
             TextBlock title = new TextBlock();
             title.Text = "硬件遥测";
-            title.FontSize = 12;
+            title.FontSize = 13;
             title.FontWeight = FontWeights.Bold;
             title.Foreground = Theme.Ink;
             title.VerticalAlignment = VerticalAlignment.Center;
@@ -231,7 +257,7 @@ namespace NUCFix.Ui
 
             DockPanel header = new DockPanel();
             header.LastChildFill = false;
-            header.Margin = new Thickness(0, 0, 0, 6);
+            header.Margin = new Thickness(0, 0, 0, 8);
             header.Children.Add(title);
             header.Children.Add(_ageText);
             DockPanel.SetDock(header, Dock.Top);
@@ -241,76 +267,129 @@ namespace NUCFix.Ui
             _metricsNote.FontSize = 11;
             _metricsNote.Foreground = Theme.Red;
             _metricsNote.TextWrapping = TextWrapping.Wrap;
-            _metricsNote.Margin = new Thickness(0, 0, 0, 6);
+            _metricsNote.Margin = new Thickness(0, 0, 0, 8);
             _metricsNote.Visibility = Visibility.Collapsed;
             AutomationProperties.SetAutomationId(_metricsNote, "MetricsStale");
             DockPanel.SetDock(_metricsNote, Dock.Top);
             panel.Children.Add(_metricsNote);
 
             Grid groups = new Grid();
-            for (int i = 0; i < 4; i++)
-            {
-                groups.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            }
+            groups.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            groups.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            groups.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            groups.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            groups.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
+            groups.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            StackPanel compute = new StackPanel();
-            StackPanel cpu = Group("处理器");
-            cpu.Margin = new Thickness(0, 0, 12, 8);
-            AddRow(cpu, "使用率", "MonCpuUsage");
-            AddRow(cpu, "温度", "MonCpuTemp");
-            AddRow(cpu, "时钟频率", "MonCpuClock");
-            AddRow(cpu, "最大睿频", "MonCpuTurbo");
-            compute.Children.Add(cpu);
+            StackPanel cpuCol = SubGroup("处理器");
+            AddRow(cpuCol, "使用率", "MonCpuUsage", true);
+            AddRow(cpuCol, "温度", "MonCpuTemp", true);
+            AddRow(cpuCol, "时钟频率", "MonCpuClock", false);
+            AddRow(cpuCol, "最大睿频", "MonCpuTurbo", false);
 
-            StackPanel memory = Group("内存");
-            AddRow(memory, "使用率", "MonMemUsage");
-            AddRow(memory, "可用", "MonMemUsable");
-            AddRow(memory, "总量", "MonMemTotal");
-            AddRow(memory, "频率", "MonMemClock");
-            compute.Children.Add(memory);
-            Grid.SetColumn(compute, 0);
-            groups.Children.Add(compute);
+            StackPanel memCol = SubGroup("内存");
+            AddRow(memCol, "使用率", "MonMemUsage", true);
+            AddRow(memCol, "可用", "MonMemUsable", false);
+            AddRow(memCol, "总量", "MonMemTotal", false);
+            AddRow(memCol, "频率", "MonMemClock", false);
 
-            StackPanel gpu = Group("显卡");
-            AddRow(gpu, "dGPU 使用率", "MonGpuUsage");
-            AddRow(gpu, "dGPU 温度", "MonGpuTemp");
-            AddRow(gpu, "核心频率", "MonGpuClock");
-            AddRow(gpu, "显存频率", "MonGpuMemClock");
-            AddRow(gpu, "显存容量", "MonGpuMemory");
-            AddRow(gpu, "P-State", "MonGpuPState");
-            AddRow(gpu, "iGPU 使用率", "MonIgpuUsage");
-            AddRow(gpu, "iGPU 温度", "MonIgpuTemp");
-            AddRow(gpu, "iGPU 频率", "MonIgpuClock");
-            Grid.SetColumn(gpu, 1);
-            groups.Children.Add(gpu);
+            Border computeCard = BuildSplitSubCard(cpuCol, memCol);
+            Grid.SetRow(computeCard, 0);
+            Grid.SetColumn(computeCard, 0);
+            groups.Children.Add(computeCard);
 
-            StackPanel thermal = Group("风扇与电池");
-            AddRow(thermal, "CPU 风扇", "MonFanCpu");
-            AddRow(thermal, "GPU 风扇", "MonFanGpu");
-            AddRow(thermal, "电源", "MonBatPower");
-            AddRow(thermal, "电量", "MonBatPercent");
-            AddRow(thermal, "电压", "MonBatVoltage");
-            AddRow(thermal, "电流", "MonBatCurrent");
-            AddRow(thermal, "循环次数", "MonBatCycles");
-            AddRow(thermal, "电池状态", "MonBatState");
-            Grid.SetColumn(thermal, 2);
-            groups.Children.Add(thermal);
+            StackPanel dgpuCol = SubGroup("独显 dGPU");
+            AddRow(dgpuCol, "使用率", "MonGpuUsage", true);
+            AddRow(dgpuCol, "温度", "MonGpuTemp", true);
+            AddRow(dgpuCol, "核心频率", "MonGpuClock", false);
+            AddRow(dgpuCol, "显存频率", "MonGpuMemClock", false);
+            AddRow(dgpuCol, "显存容量", "MonGpuMemory", false);
+            AddRow(dgpuCol, "P-State", "MonGpuPState", false);
 
-            StackPanel io = Group("网络与存储");
-            io.Margin = new Thickness(0);
-            AddRow(io, "上传", "MonNetUp");
-            AddRow(io, "下载", "MonNetDown");
-            AddRow(io, "存储型号", "MonStorageModel");
-            AddRow(io, "存储类型", "MonStorageType");
-            AddRow(io, "使用率", "MonStorageUsage");
-            AddRow(io, "温度", "MonStorageTemp");
-            AddRow(io, "通电时长", "MonStorageHours");
-            Grid.SetColumn(io, 3);
-            groups.Children.Add(io);
+            StackPanel igpuCol = SubGroup("核显 iGPU");
+            AddRow(igpuCol, "使用率", "MonIgpuUsage", false);
+            AddRow(igpuCol, "温度", "MonIgpuTemp", false);
+            AddRow(igpuCol, "频率", "MonIgpuClock", false);
+
+            Border gpuCard = BuildSplitSubCard(dgpuCol, igpuCol);
+            Grid.SetRow(gpuCard, 0);
+            Grid.SetColumn(gpuCard, 2);
+            groups.Children.Add(gpuCard);
+
+            StackPanel thermalLeft = SubGroup("风扇与供电");
+            AddRow(thermalLeft, "CPU 风扇", "MonFanCpu", true);
+            AddRow(thermalLeft, "GPU 风扇", "MonFanGpu", true);
+            AddRow(thermalLeft, "电源", "MonBatPower", false);
+            AddRow(thermalLeft, "电量", "MonBatPercent", true);
+            AddRow(thermalLeft, "电池状态", "MonBatState", false);
+
+            StackPanel thermalRight = SubGroup("电池电气");
+            AddRow(thermalRight, "电压", "MonBatVoltage", false);
+            AddRow(thermalRight, "电流", "MonBatCurrent", false);
+            AddRow(thermalRight, "循环次数", "MonBatCycles", false);
+
+            Border thermalCard = BuildSplitSubCard(thermalLeft, thermalRight);
+            Grid.SetRow(thermalCard, 2);
+            Grid.SetColumn(thermalCard, 0);
+            groups.Children.Add(thermalCard);
+
+            StackPanel ioStack = new StackPanel();
+            AddRow(ioStack, "存储型号", "MonStorageModel", false);
+            Border ioDivider = new Border();
+            ioDivider.Height = 1;
+            ioDivider.Background = Theme.LineSubtle;
+            ioDivider.Margin = new Thickness(0, 4, 0, 8);
+            ioStack.Children.Add(ioDivider);
+
+            StackPanel netCol = SubGroup("网络");
+            AddRow(netCol, "上传", "MonNetUp", false);
+            AddRow(netCol, "下载", "MonNetDown", false);
+
+            StackPanel storageCol = SubGroup("存储");
+            AddRow(storageCol, "类型", "MonStorageType", false);
+            AddRow(storageCol, "使用率", "MonStorageUsage", false);
+            AddRow(storageCol, "温度", "MonStorageTemp", false);
+            AddRow(storageCol, "通电时长", "MonStorageHours", false);
+
+            ioStack.Children.Add(BuildSplitGrid(netCol, storageCol));
+            Border ioCard = Theme.SubtleCard(ioStack);
+            ioCard.Padding = new Thickness(12, 10, 12, 10);
+            Grid.SetRow(ioCard, 2);
+            Grid.SetColumn(ioCard, 2);
+            groups.Children.Add(ioCard);
 
             panel.Children.Add(groups);
             border.Child = panel;
             return border;
+        }
+
+        private static Grid BuildSplitGrid(UIElement left, UIElement right)
+        {
+            Grid grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(17) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            Border sep = new Border();
+            sep.Width = 1;
+            sep.Background = Theme.LineSubtle;
+            sep.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(sep, 1);
+            grid.Children.Add(sep);
+
+            Grid.SetColumn(right, 2);
+            grid.Children.Add(right);
+            return grid;
+        }
+
+        private static Border BuildSplitSubCard(UIElement left, UIElement right)
+        {
+            Border card = Theme.SubtleCard(BuildSplitGrid(left, right));
+            card.Padding = new Thickness(12, 10, 12, 10);
+            return card;
         }
 
         private Border BuildRaw()
@@ -319,14 +398,16 @@ namespace NUCFix.Ui
             border.Background = Theme.White;
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
+            border.CornerRadius = new CornerRadius(6);
             border.Margin = new Thickness(18, 10, 18, 12);
-            border.Padding = new Thickness(14, 8, 14, 8);
+            border.Padding = new Thickness(16, 10, 16, 10);
+            border.SnapsToDevicePixels = true;
 
             DockPanel panel = new DockPanel();
 
             TextBlock title = new TextBlock();
             title.Text = "原始运行数据";
-            title.FontSize = 12;
+            title.FontSize = 13;
             title.FontWeight = FontWeights.Bold;
             title.Foreground = Theme.Ink;
             title.VerticalAlignment = VerticalAlignment.Center;
@@ -349,10 +430,9 @@ namespace NUCFix.Ui
             panel.Children.Add(header);
 
             _rawScroll = new ScrollViewer();
-            _rawScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            _rawScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             _rawScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            _rawScroll.MaxHeight = 220;
-            _rawScroll.Margin = new Thickness(0, 6, 0, 0);
+            _rawScroll.Margin = new Thickness(0, 8, 0, 0);
             Theme.Chrome(_rawScroll);
 
             _metricsText = new TextBlock();
@@ -370,22 +450,21 @@ namespace NUCFix.Ui
             return border;
         }
 
-        private StackPanel Group(string title)
+        private StackPanel SubGroup(string title)
         {
             StackPanel group = new StackPanel();
-            group.Margin = new Thickness(0, 0, 12, 0);
 
             TextBlock header = new TextBlock();
             header.Text = title;
             header.FontSize = 12;
             header.FontWeight = FontWeights.Bold;
             header.Foreground = Theme.Ink;
-            header.Margin = new Thickness(0, 0, 0, 4);
+            header.Margin = new Thickness(0, 0, 0, 6);
             group.Children.Add(header);
             return group;
         }
 
-        private void AddRow(StackPanel group, string caption, string id)
+        private void AddRow(StackPanel group, string caption, string id, bool emphasize)
         {
             Grid row = new Grid();
             row.Margin = new Thickness(0, 0, 0, 4);
@@ -402,7 +481,9 @@ namespace NUCFix.Ui
 
             TextBlock value = new TextBlock();
             value.Text = "—";
+            value.FontFamily = Theme.MonoFont;
             value.FontSize = 12;
+            value.FontWeight = emphasize ? FontWeights.SemiBold : FontWeights.Normal;
             value.Foreground = Theme.Ink;
             value.TextAlignment = TextAlignment.Right;
             value.TextTrimming = TextTrimming.CharacterEllipsis;

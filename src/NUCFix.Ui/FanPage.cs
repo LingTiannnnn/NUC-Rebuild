@@ -58,8 +58,8 @@ namespace NUCFix.Ui
         private int _curveMode = 1;
         private string _curveType = "Cpu";
         private int _selectedCurveRow = -1;
-        private WrapPanel _curveModeOptions;
-        private WrapPanel _curveTypeOptions;
+        private StackPanel _curveModeOptions;
+        private StackPanel _curveTypeOptions;
         private TextBlock _curveNote;
         private FanCurveChart _chart;
         private Grid _curveGrid;
@@ -360,54 +360,63 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel header = new DockPanel();
             header.LastChildFill = false;
+            header.Margin = new Thickness(0, 0, 0, 10);
             _title = new TextBlock();
             _title.Text = "风扇";
-            _title.FontSize = 20;
+            _title.FontSize = 18;
             _title.FontWeight = FontWeights.Bold;
             _title.Foreground = Theme.Ink;
             _title.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(_title, Dock.Left);
             header.Children.Add(_title);
-            Grid.SetRow(header, 0);
-            cardGrid.Children.Add(header);
 
-            Grid info = new Grid();
-            info.Margin = new Thickness(0, 10, 0, 8);
-            info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            info.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            StackPanel headerMeta = new StackPanel();
+            headerMeta.Orientation = Orientation.Horizontal;
+            headerMeta.VerticalAlignment = VerticalAlignment.Center;
+
             _powerText = new TextBlock();
             _powerText.FontSize = 11;
             _powerText.Foreground = Theme.Muted;
-            _powerText.TextWrapping = TextWrapping.Wrap;
+            _powerText.VerticalAlignment = VerticalAlignment.Center;
             _powerText.Text = "当前电源：未知";
             AutomationProperties.SetAutomationId(_powerText, "Fan.Power");
-            Grid.SetColumn(_powerText, 0);
-            info.Children.Add(_powerText);
+            headerMeta.Children.Add(_powerText);
+
+            TextBlock dot = new TextBlock();
+            dot.Text = "  ·  ";
+            dot.FontSize = 11;
+            dot.Foreground = Theme.Muted;
+            dot.VerticalAlignment = VerticalAlignment.Center;
+            headerMeta.Children.Add(dot);
 
             _rpmText = new TextBlock();
             _rpmText.FontSize = 11;
             _rpmText.Foreground = Theme.Muted;
-            _rpmText.TextWrapping = TextWrapping.Wrap;
+            _rpmText.VerticalAlignment = VerticalAlignment.Center;
             _rpmText.Text = "风扇转速 —";
             AutomationProperties.SetAutomationId(_rpmText, "Fan.Rpm");
-            Grid.SetColumn(_rpmText, 1);
-            info.Children.Add(_rpmText);
-            Grid.SetRow(info, 1);
-            cardGrid.Children.Add(info);
+            headerMeta.Children.Add(_rpmText);
+
+            DockPanel.SetDock(headerMeta, Dock.Right);
+            header.Children.Add(headerMeta);
+
+            Grid.SetRow(header, 0);
+            cardGrid.Children.Add(header);
 
             _body = new StackPanel();
             _curveNote = new TextBlock();
-            _curveNote.FontSize = 10;
+            _curveNote.FontSize = 11;
             _curveNote.Foreground = Theme.Muted;
             _curveNote.TextWrapping = TextWrapping.Wrap;
             _curveNote.Margin = new Thickness(0, 0, 0, 8);
@@ -421,7 +430,7 @@ namespace NUCFix.Ui
             _scroll.Margin = new Thickness(0, 2, 0, 0);
             Theme.Chrome(_scroll);
             _scroll.Content = _body;
-            Grid.SetRow(_scroll, 2);
+            Grid.SetRow(_scroll, 1);
             cardGrid.Children.Add(_scroll);
 
             card.Child = cardGrid;
@@ -464,12 +473,6 @@ namespace NUCFix.Ui
 
         private void BuildProfileSummaryBar()
         {
-            Border bar = new Border();
-            bar.BorderBrush = Theme.Line;
-            bar.BorderThickness = new Thickness(0, 0, 0, 1);
-            bar.Padding = new Thickness(0, 2, 0, 10);
-            bar.Margin = new Thickness(0, 0, 0, 10);
-
             Grid grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -484,9 +487,9 @@ namespace NUCFix.Ui
             Grid.SetColumn(_profileSummaryText, 0);
             grid.Children.Add(_profileSummaryText);
 
-            _profileConfigButton = Theme.OutlinedButton("修改档位策略 ›", delegate { RequestProfileConfig(); });
-            _profileConfigButton.MinWidth = 110;
-            _profileConfigButton.MinHeight = 28;
+            _profileConfigButton = Theme.BarButton("修改档位策略 ›", delegate { RequestProfileConfig(); });
+            _profileConfigButton.MinWidth = 108;
+            _profileConfigButton.MinHeight = 26;
             _profileConfigButton.Padding = new Thickness(10, 2, 10, 2);
             _profileConfigButton.Margin = new Thickness(12, 0, 0, 0);
             _profileConfigButton.VerticalAlignment = VerticalAlignment.Center;
@@ -494,30 +497,59 @@ namespace NUCFix.Ui
             Grid.SetColumn(_profileConfigButton, 1);
             grid.Children.Add(_profileConfigButton);
 
-            bar.Child = grid;
+            Border bar = Theme.SubtleCard(grid);
+            bar.Padding = new Thickness(12, 6, 12, 6);
+            bar.Margin = new Thickness(0, 0, 0, 8);
             _body.Children.Add(bar);
         }
 
         private void BuildCurveSection()
         {
-            Grid selectors = new Grid();
-            selectors.Margin = new Thickness(0, 0, 0, 8);
-            selectors.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            selectors.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _curveModeOptions = AddSelector(selectors, 0, "目标档位");
-            _curveTypeOptions = AddSelector(selectors, 1, "目标风扇");
-            _body.Children.Add(selectors);
+            DockPanel toolbar = new DockPanel();
+            toolbar.LastChildFill = false;
+            toolbar.Margin = new Thickness(0, 0, 0, 6);
 
+            StackPanel leftControls = new StackPanel();
+            leftControls.Orientation = Orientation.Horizontal;
+            leftControls.VerticalAlignment = VerticalAlignment.Center;
+            _curveModeOptions = AddInlineSelector(leftControls, "档位", 0);
+            _curveTypeOptions = AddInlineSelector(leftControls, "风扇", 12);
+            DockPanel.SetDock(leftControls, Dock.Left);
+            toolbar.Children.Add(leftControls);
+
+            StackPanel rightActions = new StackPanel();
+            rightActions.Orientation = Orientation.Horizontal;
+            rightActions.VerticalAlignment = VerticalAlignment.Center;
+
+            _curvePreset = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
+            _curvePreset.MinWidth = 96;
+            _curvePreset.MinHeight = 28;
+            _curvePreset.Padding = new Thickness(10, 2, 10, 2);
+            _curvePreset.Margin = new Thickness(0, 0, 6, 0);
+            AutomationProperties.SetAutomationId(_curvePreset, "Fan.Curve.Preset");
+            rightActions.Children.Add(_curvePreset);
+
+            _curveRestore = Theme.OutlinedButton("恢复该表默认", delegate { RestoreCurveTable(); });
+            _curveRestore.MinWidth = 96;
+            _curveRestore.MinHeight = 28;
+            _curveRestore.Padding = new Thickness(10, 2, 10, 2);
+            AutomationProperties.SetAutomationId(_curveRestore, "Fan.Curve.Restore");
+            rightActions.Children.Add(_curveRestore);
+
+            DockPanel.SetDock(rightActions, Dock.Right);
+            toolbar.Children.Add(rightActions);
+
+            _body.Children.Add(toolbar);
             _body.Children.Add(_curveNote);
 
             Grid pair = new Grid();
-            pair.Margin = new Thickness(0, 0, 0, 10);
-            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pair.Margin = new Thickness(0, 0, 0, 8);
+            pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
             pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             _chart = new FanCurveChart();
-            _chart.Height = 224;
-            _chart.Margin = new Thickness(0, 0, 16, 0);
+            _chart.Height = 260;
+            _chart.Margin = new Thickness(0, 0, 14, 0);
             _chart.PointSelected += delegate(int row) { _selectedCurveRow = row; RenderCurve(); };
             _chart.PointDragged += delegate(int row, bool down, int temp, int duty) { DragCurve(row, down, temp, duty); };
             Grid.SetColumn(_chart, 0);
@@ -525,7 +557,7 @@ namespace NUCFix.Ui
 
             _curveGrid = new Grid();
             _curveGrid.VerticalAlignment = VerticalAlignment.Top;
-            _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+            _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _curveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -536,21 +568,21 @@ namespace NUCFix.Ui
             _body.Children.Add(BuildCurveEditor());
         }
 
-        private Grid BuildCurveEditor()
+        private Border BuildCurveEditor()
         {
             Grid grid = new Grid();
-            grid.Margin = new Thickness(0, 0, 0, 2);
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             _curvePointLabel = new TextBlock();
-            _curvePointLabel.FontSize = 11;
-            _curvePointLabel.Foreground = Theme.Muted;
+            _curvePointLabel.FontSize = 12;
+            _curvePointLabel.FontWeight = FontWeights.SemiBold;
+            _curvePointLabel.Foreground = Theme.Ink;
+            _curvePointLabel.MinWidth = 56;
             _curvePointLabel.VerticalAlignment = VerticalAlignment.Center;
+            _curvePointLabel.Margin = new Thickness(0, 0, 12, 0);
             _curvePointLabel.Text = "—";
             AutomationProperties.SetAutomationId(_curvePointLabel, "Fan.Curve.Point");
             Grid.SetColumn(_curvePointLabel, 0);
@@ -560,35 +592,28 @@ namespace NUCFix.Ui
             _curveDownDec = AddCurveStepper(grid, 2, "降温阈值", "Fan.Curve.Down", "down", out _curveDownValue);
             _curveDutyDec = AddCurveStepper(grid, 3, "风扇转速", "Fan.Curve.Duty", "duty", out _curveDutyValue);
 
-            _curvePreset = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
-            _curvePreset.MinWidth = 100;
-            _curvePreset.Margin = new Thickness(0, 0, 8, 0);
-            AutomationProperties.SetAutomationId(_curvePreset, "Fan.Curve.Preset");
-            Grid.SetColumn(_curvePreset, 4);
-            grid.Children.Add(_curvePreset);
-
-            _curveRestore = Theme.OutlinedButton("恢复该表默认", delegate { RestoreCurveTable(); });
-            _curveRestore.MinWidth = 100;
-            AutomationProperties.SetAutomationId(_curveRestore, "Fan.Curve.Restore");
-            Grid.SetColumn(_curveRestore, 5);
-            grid.Children.Add(_curveRestore);
-            return grid;
+            Border editorCard = Theme.SubtleCard(grid);
+            editorCard.Padding = new Thickness(12, 6, 12, 6);
+            editorCard.Margin = new Thickness(0);
+            return editorCard;
         }
 
         private Button AddCurveStepper(Grid grid, int column, string title, string idPrefix, string field,
             out TextBlock value)
         {
             StackPanel panel = new StackPanel();
-            panel.Margin = new Thickness(0, 0, 12, 0);
+            panel.Orientation = Orientation.Horizontal;
+            panel.VerticalAlignment = VerticalAlignment.Center;
+            panel.HorizontalAlignment = HorizontalAlignment.Center;
+            panel.Margin = new Thickness(4, 0, 4, 0);
+
             TextBlock label = new TextBlock();
             label.Text = title;
-            label.FontSize = 10;
+            label.FontSize = 11;
             label.Foreground = Theme.Muted;
-            label.Margin = new Thickness(0, 0, 0, 3);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            label.Margin = new Thickness(0, 0, 6, 0);
             panel.Children.Add(label);
-
-            WrapPanel row = new WrapPanel();
-            panel.Children.Add(row);
 
             string captured = field;
             Button dec = Theme.OutlinedButton("−", delegate { NudgeCurve(captured, -1); });
@@ -596,25 +621,25 @@ namespace NUCFix.Ui
             dec.MinHeight = 26;
             dec.Padding = new Thickness(0);
             AutomationProperties.SetAutomationId(dec, idPrefix + ".Dec");
-            row.Children.Add(dec);
+            panel.Children.Add(dec);
 
             value = new TextBlock();
-            value.FontSize = 11;
+            value.FontSize = 12;
             value.FontFamily = Theme.MonoFont;
             value.Foreground = Theme.Ink;
-            value.MinWidth = 36;
+            value.MinWidth = 40;
             value.TextAlignment = TextAlignment.Center;
             value.VerticalAlignment = VerticalAlignment.Center;
             value.Text = "—";
             AutomationProperties.SetAutomationId(value, idPrefix + ".Value");
-            row.Children.Add(value);
+            panel.Children.Add(value);
 
             Button inc = Theme.OutlinedButton("+", delegate { NudgeCurve(captured, 1); });
             inc.MinWidth = 26;
             inc.MinHeight = 26;
             inc.Padding = new Thickness(0);
             AutomationProperties.SetAutomationId(inc, idPrefix + ".Inc");
-            row.Children.Add(inc);
+            panel.Children.Add(inc);
 
             Grid.SetColumn(panel, column);
             grid.Children.Add(panel);
@@ -624,21 +649,20 @@ namespace NUCFix.Ui
             return dec;
         }
 
-        private static WrapPanel AddSelector(Grid grid, int column, string label)
+        private static StackPanel AddInlineSelector(StackPanel parent, string label, double leftMargin)
         {
-            StackPanel panel = new StackPanel();
-            panel.Margin = new Thickness(0, 0, 12, 0);
             TextBlock text = new TextBlock();
             text.Text = label;
-            text.FontSize = 10;
+            text.FontSize = 11;
             text.Foreground = Theme.Muted;
-            text.Margin = new Thickness(0, 0, 0, 4);
-            panel.Children.Add(text);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            text.Margin = new Thickness(leftMargin, 0, 6, 0);
+            parent.Children.Add(text);
 
-            WrapPanel options = new WrapPanel();
-            panel.Children.Add(options);
-            Grid.SetColumn(panel, column);
-            grid.Children.Add(panel);
+            StackPanel options = new StackPanel();
+            options.Orientation = Orientation.Horizontal;
+            options.VerticalAlignment = VerticalAlignment.Center;
+            parent.Children.Add(options);
             return options;
         }
 
@@ -744,8 +768,7 @@ namespace NUCFix.Ui
                 ? (_whisperOn ? "Whisper 已开启，风扇曲线由厂商接管。"
                     : _benchmarkOn ? "狂暴模式已开启，无法调整风扇曲线。"
                     : "控制服务未连接。")
-                : "拖拽圆点编辑：实心=升温阈值，空心=降温阈值，纵向=该点风扇转速。"
-                    + "AC/DC 共用同一张表；阈值只能提前，风扇转速不低于前一点、且不低于原厂下限。";
+                : "拖拽圆点或点选行编辑，纵向调节转速。AC/DC 共用同表，阈值仅可提前，转速不低于前点与原厂下限。";
             if (!CurveLocked)
             {
                 string presetProblem = PresetProblem();
@@ -795,32 +818,45 @@ namespace NUCFix.Ui
             for (int i = 1; i <= last; i++)
             {
                 _curveGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                AddCurveRowLine(i);
+                bool isSelected = i == _selectedCurveRow;
+                bool editableRow = i < edit.ValidRows;
+                if (isSelected)
+                {
+                    Border highlight = new Border();
+                    highlight.Background = Theme.SurfaceSubtle;
+                    highlight.CornerRadius = new CornerRadius(3);
+                    Grid.SetRow(highlight, i);
+                    Grid.SetColumnSpan(highlight, 4);
+                    _curveGrid.Children.Add(highlight);
+                }
+                AddCurveRowLine(i, false);
 
                 int captured = i;
                 Button select = Theme.OutlinedButton(i.ToString(CultureInfo.InvariantCulture),
                     delegate { SelectCurveRow(captured); });
-                select.MinWidth = 34;
+                select.MinWidth = 30;
                 select.MinHeight = 22;
                 select.Padding = new Thickness(0);
+                select.Margin = new Thickness(2, 2, 0, 2);
                 select.FontSize = 11;
-                select.IsEnabled = i < edit.ValidRows && !CurveLocked;
-                Theme.SetOptionSelected(select, i == _selectedCurveRow);
+                select.IsEnabled = editableRow && !CurveLocked;
+                Theme.SetOptionSelected(select, isSelected);
                 AutomationProperties.SetAutomationId(select, "Fan.Curve.Row." + i.ToString(CultureInfo.InvariantCulture));
                 Grid.SetRow(select, i);
                 Grid.SetColumn(select, 0);
                 _curveGrid.Children.Add(select);
 
-                AddCurveCell(i, 1, Threshold(edit.Up[i]), Theme.Ink, null);
-                AddCurveCell(i, 2, Threshold(edit.Down[i]), Theme.Ink, null);
-                AddCurveCell(i, 3, UiState.DutyPercentText(edit.Duty[i]), Theme.Ink, null);
+                SolidColorBrush valueBrush = editableRow ? Theme.Ink : Theme.Muted;
+                AddCurveCell(i, 1, Threshold(edit.Up[i]), valueBrush, true, null);
+                AddCurveCell(i, 2, Threshold(edit.Down[i]), valueBrush, true, null);
+                AddCurveCell(i, 3, UiState.DutyPercentText(edit.Duty[i]), valueBrush, true, null);
             }
         }
 
-        private void AddCurveRowLine(int row)
+        private void AddCurveRowLine(int row, bool header)
         {
             Border line = new Border();
-            line.BorderBrush = Theme.Line;
+            line.BorderBrush = header ? Theme.Line : Theme.LineSubtle;
             line.BorderThickness = new Thickness(0, 0, 0, 1);
             Grid.SetRow(line, row);
             Grid.SetColumnSpan(line, 4);
@@ -1110,40 +1146,50 @@ namespace NUCFix.Ui
         private void AddCurveHeader()
         {
             _curveGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            AddCurveCell(0, 0, "点", Theme.Muted, null);
-            AddCurveCell(0, 1, "升温阈值 °C", Theme.Muted, null);
-            AddCurveCell(0, 2, "降温阈值 °C", Theme.Muted, null);
-            AddCurveCell(0, 3, "风扇转速", Theme.Muted, null);
-            AddCurveRowLine(0);
+            AddCurveCell(0, 0, "点", Theme.Muted, false, null);
+            AddCurveCell(0, 1, "升温 °C", Theme.Muted, false, null);
+            AddCurveCell(0, 2, "降温 °C", Theme.Muted, false, null);
+            AddCurveCell(0, 3, "转速", Theme.Muted, false, null);
+            AddCurveRowLine(0, true);
         }
 
-        private void AddCurveCell(int row, int column, string text, SolidColorBrush brush, string automationId)
+        private void AddCurveCell(int row, int column, string text, SolidColorBrush brush, bool numeric, string automationId)
         {
             TextBlock block = new TextBlock();
             block.Text = text;
             block.FontSize = 11;
             block.Foreground = brush;
-            block.Margin = new Thickness(0, 3, 10, 3);
+            block.VerticalAlignment = VerticalAlignment.Center;
+            if (numeric)
+            {
+                block.FontFamily = Theme.MonoFont;
+                block.TextAlignment = TextAlignment.Right;
+                block.Margin = new Thickness(0, 2, 8, 2);
+            }
+            else
+            {
+                block.TextAlignment = column == 0 ? TextAlignment.Center : TextAlignment.Right;
+                block.Margin = column == 0 ? new Thickness(2, 2, 0, 4) : new Thickness(0, 2, 8, 4);
+            }
             if (automationId != null) AutomationProperties.SetAutomationId(block, automationId);
             Grid.SetRow(block, row);
             Grid.SetColumn(block, column);
             _curveGrid.Children.Add(block);
         }
 
-        private static void RenderSelector(WrapPanel panel, string[] values, string selected, string idPrefix,
+        private static void RenderSelector(StackPanel panel, string[] values, string selected, string idPrefix,
             Action<string> select, Func<string, string> label)
         {
             panel.Children.Clear();
             for (int i = 0; i < values.Length; i++)
             {
                 string value = values[i];
-                Button option = value == selected
-                    ? Theme.PrimaryButton(label(value), delegate { select(value); })
-                    : Theme.OutlinedButton(label(value), delegate { select(value); });
-                option.MinWidth = 56;
+                Button option = Theme.OptionButton(label(value), delegate { select(value); });
+                option.MinWidth = 52;
                 option.MinHeight = 28;
-                option.Padding = new Thickness(8, 2, 8, 2);
-                option.Margin = new Thickness(0, 0, 6, 4);
+                option.Padding = new Thickness(10, 2, 10, 2);
+                option.Margin = new Thickness(0, 0, i == values.Length - 1 ? 0 : 6, 0);
+                Theme.SetOptionSelected(option, value == selected);
                 AutomationProperties.SetAutomationId(option, idPrefix + value);
                 panel.Children.Add(option);
             }
@@ -1249,21 +1295,9 @@ namespace NUCFix.Ui
             {
                 _status.Text = "控制服务未连接";
             }
-            else if (_benchmarkOn)
+            else if (_benchmarkOn || _whisperOn || !_curveDefaultsKnown || !_fanCurveKnown)
             {
-                _status.Text = "狂暴模式已开启，无法调整风扇曲线";
-            }
-            else if (_whisperOn)
-            {
-                _status.Text = "Whisper 已开启，无法调整风扇曲线";
-            }
-            else if (!_curveDefaultsKnown)
-            {
-                _status.Text = "厂商默认曲线不可用";
-            }
-            else if (!_fanCurveKnown)
-            {
-                _status.Text = "自定义曲线状态不可用";
+                _status.Text = "当前不可调整风扇曲线";
             }
             else if (pending > 0)
             {
