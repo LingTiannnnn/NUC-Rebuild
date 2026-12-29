@@ -361,6 +361,8 @@ namespace NUCFix.Ui
             ResidentTest(report, ref failures);
             DefaultsFileTest(report, ref failures);
             DefaultsTest(report, ref failures);
+            DisconnectTruthTest(report, ref failures);
+            ConsoleSettingsFeedbackTest(report, ref failures);
             MessageEventTest(report, ref failures);
             ThemeTest(report, ref failures);
             InputQuietTest(report, ref failures);
@@ -4400,6 +4402,7 @@ namespace NUCFix.Ui
                     promptBody.IndexOf("风扇曲线", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("键盘背光", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("灯条", StringComparison.Ordinal) >= 0 &&
+                    promptBody.IndexOf("触控板切换键 开", StringComparison.Ordinal) >= 0 &&
                     promptBody.IndexOf("本地偏好", StringComparison.Ordinal) >= 0,
                     "defaults: confirm applies all applicable items and reports the summary");
 
@@ -4494,6 +4497,300 @@ namespace NUCFix.Ui
 
         // The home restore lands HKCU preferences and a NumLock press at finish; put the machine
         // back exactly as found, deleting values (and an emptied key) that did not exist before.
+        private static void DisconnectTruthTest(StringBuilder report, ref int failures)
+        {
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                Dictionary<string, object> snapshot = PowerWallSnapshot();
+                snapshot["powerKnown"] = true;
+                snapshot["powerPluggedIn"] = true;
+                snapshot["fanCurveDefaultsKnown"] = true;
+                snapshot["fanCurveDefaults"] = FanCurveDefaults();
+                snapshot["fanCurveKnown"] = true;
+                snapshot["fanCurveBaselineKnown"] = true;
+                snapshot["fanCurve"] = FanCurveTables(false);
+                snapshot["fanCurveBaseline"] = FanCurveTables(false);
+                snapshot["displayMode"] = "Video";
+                snapshot["displayModeKnown"] = true;
+                snapshot["vendorConsoleEnabled"] = false;
+                snapshot["vendorConsoleKnown"] = true;
+                snapshot["vendorConsoleRunning"] = false;
+                snapshot["displayModeManagement"] = true;
+                snapshot["displayModeManagementKnown"] = true;
+                snapshot["displayModes"] = new List<object>
+                {
+                    DisplayModeFull(1, "Standard", 50, 50, 50, 6500, 128, 128, 128),
+                    DisplayModeFull(2, "Gaming", 50, 50, 60, 6500, 100, 90, 110),
+                    DisplayModeFull(3, "Video", 50, 50, 50, 6500, 111, 120, 115)
+                };
+                snapshot["keyboardLedsEnabled"] = true;
+                snapshot["keyboardLedsEnabledKnown"] = true;
+                snapshot["keyboardColor"] = "FF0000";
+                snapshot["keyboardColorKnown"] = true;
+                snapshot["keyboardBrightnessAc"] = 50;
+                snapshot["keyboardBrightnessDc"] = 50;
+                snapshot["keyboardBrightnessKnown"] = true;
+                snapshot["lightbarProfileKnown"] = true;
+                snapshot["lightbarColorAc"] = "100|0|0";
+                snapshot["lightbarColorDc"] = "0|0|100";
+                snapshot["lightbarEffectAc"] = "Monocolor";
+                snapshot["lightbarEffectDc"] = "Monocolor";
+                snapshot["lightbarBreathing"] = false;
+
+                // Test null-snapshot broadcast before any snapshot arrives.
+                CallWindow(window, "OnPhase", "disconnected", "IOException");
+                MethodInfo isConnected = typeof(MainWindow).GetMethod("IsCoreConnected",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(report, ref failures, !(bool)isConnected.Invoke(window, null),
+                    "disconnect: IsCoreConnected is false before any snapshot");
+
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                Check(report, ref failures, (bool)isConnected.Invoke(window, null),
+                    "disconnect: OnSnapshot clears disconnected state");
+
+                CallWindow(window, "OpenTile", "performance");
+                CallWindow(window, "OpenTile", "lighting");
+                CallWindow(window, "OpenTile", "fan");
+                CallWindow(window, "OpenTile", "display");
+                CallWindow(window, "OpenProfileConfig");
+                CallWindow(window, "OpenPowerWall");
+                CallWindow(window, "OpenAppSettings");
+
+                ControlPage controlPage = (ControlPage)typeof(MainWindow)
+                    .GetField("_controlPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                SettingsPage settingsPage = (SettingsPage)typeof(MainWindow)
+                    .GetField("_settingsPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                LightingPage lightingPage = (LightingPage)typeof(MainWindow)
+                    .GetField("_lightingPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                ProfileConfigPage profileConfigPage = (ProfileConfigPage)typeof(MainWindow)
+                    .GetField("_profileConfigPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                PowerWallPage powerWallPage = (PowerWallPage)typeof(MainWindow)
+                    .GetField("_powerWallPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                FanPage fanPage = (FanPage)typeof(MainWindow)
+                    .GetField("_fanPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                DisplayPage displayPage = (DisplayPage)typeof(MainWindow)
+                    .GetField("_displayPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                ConsoleSettingsPage appSettingsPage = (ConsoleSettingsPage)typeof(MainWindow)
+                    .GetField("_appSettingsPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+
+                bool stagedAll = settingsPage.SelectValue("passiveCooling", "true")
+                    && lightingPage.SetBrightness(true, 80)
+                    && profileConfigPage.SelectMode("Performance", true, false, 2)
+                    && powerWallPage.SetWall("Performance", false, 55)
+                    && fanPage.NudgeCurve("up", -1)
+                    && displayPage.SelectManagement("false");
+                Check(report, ref failures, stagedAll && controlPage.TileLiveSummary("performance") != "—",
+                    "disconnect: pages accept staged edits while connected");
+
+                CallWindow(window, "OnPhase", "disconnected", "IOException");
+                TextBlock appStatus = FindControlById<TextBlock>(appSettingsPage.Root, "AppSettingsStatus");
+                Check(report, ref failures, !(bool)isConnected.Invoke(window, null)
+                    && controlPage.TileLiveSummary("performance") == "—"
+                    && !settingsPage.RowEnabled(0) && !settingsPage.ApplyButton.IsEnabled
+                    && !lightingPage.ApplyButton.IsEnabled
+                    && profileConfigPage.IsLocked
+                    && powerWallPage.IsLocked
+                    && fanPage.IsLocked && fanPage.CurveLocked
+                    && displayPage.Locked
+                    && !appSettingsPage.RestoreButton.IsEnabled,
+                    "disconnect: disconnected phase locks every constructed page and clears tile summaries");
+                Check(report, ref failures, settingsPage.PendingChanges().Count == 1
+                    && lightingPage.PendingChanges().Count == 1
+                    && profileConfigPage.PendingChanges().Count == 1
+                    && powerWallPage.RowCpuChanged(0) && powerWallPage.RowValues(0) == "55/90"
+                    && fanPage.CurveStagedCount == 1
+                    && displayPage.PendingChanges().Count == 1,
+                    "disconnect: disconnected phase keeps staged edits on every page");
+
+                CallWindow(window, "OnRestoreDefaults");
+                Check(report, ref failures, appStatus != null
+                    && appStatus.Text.IndexOf("控制服务未连接", StringComparison.Ordinal) >= 0
+                    && ReferenceEquals(appStatus.Foreground, Theme.Red),
+                    "disconnect: restore refuses with disconnected feedback despite stale snapshot");
+
+                CallWindow(window, "OnSnapshot", snapshot, false, false);
+                Check(report, ref failures, (bool)isConnected.Invoke(window, null)
+                    && !profileConfigPage.IsLocked
+                    && !powerWallPage.IsLocked
+                    && !fanPage.IsLocked
+                    && !displayPage.Locked
+                    && appSettingsPage.RestoreButton.IsEnabled
+                    && settingsPage.PendingChanges().Count == 1
+                    && powerWallPage.PendingChanges().Count == 1
+                    && displayPage.PendingChanges().Count == 1,
+                    "disconnect: a fresh snapshot unlocks pages and preserves staged edits");
+
+                CallWindow(window, "OnPhase", "timeout", "连续 10 次连接失败");
+                Check(report, ref failures, !(bool)isConnected.Invoke(window, null)
+                    && profileConfigPage.IsLocked
+                    && powerWallPage.IsLocked
+                    && fanPage.IsLocked
+                    && displayPage.Locked
+                    && !appSettingsPage.RestoreButton.IsEnabled
+                    && fanPage.CurveStagedCount == 1,
+                    "disconnect: timeout phase also locks pages and keeps staged edits");
+            }
+            finally
+            {
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private static void ConsoleSettingsFeedbackTest(StringBuilder report, ref int failures)
+        {
+            ConsoleSettingsPage page = new ConsoleSettingsPage();
+            TextBlock status = FindControlById<TextBlock>(page.Root, "AppSettingsStatus");
+
+            page.Refresh(true, true);
+            Check(report, ref failures, !page.ExitButton.IsEnabled && !page.RestoreButton.IsEnabled
+                && status != null && status.Text == "正在写入硬件，完成后可执行恢复或退出"
+                && ReferenceEquals(status.Foreground, Theme.Muted),
+                "console settings: writeActive disables exit and restore buttons");
+
+            page.SetApplyingProgress(1, 5, "风扇曲线");
+            Check(report, ref failures, status != null && status.Text == "正在恢复 2/5：风扇曲线…"
+                && ReferenceEquals(status.Foreground, Theme.Muted),
+                "console settings: progress callback shows item index and label");
+
+            page.ApplyCompleted(3, 2, false, "");
+            page.Refresh(true, false);
+            Check(report, ref failures, status != null && status.Text == "恢复结果：3 成功，2 失败"
+                && ReferenceEquals(status.Foreground, Theme.Amber)
+                && page.ExitButton.IsEnabled && page.RestoreButton.IsEnabled,
+                "console settings: partial completion survives Refresh in amber and re-enables exit");
+
+            page.ApplyCompleted(5, 0, false, "");
+            page.Refresh(true, false);
+            Check(report, ref failures, status != null && status.Text == "恢复完成：5 成功"
+                && ReferenceEquals(status.Foreground, Theme.Muted),
+                "console settings: full success survives Refresh in muted color");
+
+            page.ApplyCompleted(0, 1, true, "写入超时");
+            page.Refresh(false, false);
+            Check(report, ref failures, status != null && status.Text == "恢复结果：0 成功，1 失败（写入超时）"
+                && ReferenceEquals(status.Foreground, Theme.Red)
+                && page.ExitButton.IsEnabled && !page.RestoreButton.IsEnabled,
+                "console settings: stopped zero-confirmed result survives Refresh in red");
+
+            page.ClearFeedback();
+            page.Refresh(true, false);
+            Check(report, ref failures, status != null && status.Text == "外观与启动设置点击即生效"
+                && ReferenceEquals(status.Foreground, Theme.Muted),
+                "console settings: ClearFeedback restores idle status text");
+
+            string dumpPath = Path.Combine(Path.GetTempPath(), "NUCFix.UiSelftest." + Guid.NewGuid().ToString("N") + ".json");
+            string missingPath = Path.Combine(Path.GetTempPath(), "NUCFix.Missing." + Guid.NewGuid().ToString("N") + ".json");
+            object origFullscreen = null, origHotkey = null, origResident = null;
+            bool origNumLock = SystemNumLock.IsOn();
+            try
+            {
+                using (RegistryKey prefs = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+                {
+                    if (prefs != null)
+                    {
+                        origFullscreen = prefs.GetValue("OsdShowInFullscreen");
+                        origHotkey = prefs.GetValue("HotkeyEnabled");
+                        origResident = prefs.GetValue("UiResident");
+                    }
+                }
+
+                MainWindow invalidWin = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false, "control", missingPath, null);
+                CallWindow(invalidWin, "OnRestoreDefaults");
+                ConsoleSettingsPage invalidPage = (ConsoleSettingsPage)typeof(MainWindow)
+                    .GetField("_appSettingsPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(invalidWin);
+                TextBlock invalidStatus = FindControlById<TextBlock>(invalidPage.Root, "AppSettingsStatus");
+                Check(report, ref failures, invalidStatus != null
+                    && invalidStatus.Text.StartsWith("默认配置不可用：", StringComparison.Ordinal)
+                    && ReferenceEquals(invalidStatus.Foreground, Theme.Red),
+                    "console settings: invalid defaults error surfaces inline in red");
+
+                SettingsPage.WriteFullscreenFlag(true);
+                SettingsPage.WriteHotkeyEnabledFlag(true);
+                UiResidency.Write(true);
+
+                MainWindow win = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
+                DeferredWriteClient deferred = new DeferredWriteClient();
+                win.SetWriteClientForTest(deferred);
+                win.SetProfileSettleMsForTest(0);
+                win.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText) { return true; });
+                CallWindow(win, "OnSnapshot", DefaultsSnapshot(), false, false);
+                CallWindow(win, "OpenAppSettings");
+                ConsoleSettingsPage appPage = (ConsoleSettingsPage)typeof(MainWindow)
+                    .GetField("_appSettingsPageStore", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(win);
+                TextBlock appStatus = FindControlById<TextBlock>(appPage.Root, "AppSettingsStatus");
+
+                CallWindow(win, "OnRestoreDefaults");
+                Check(report, ref failures, !appPage.ExitButton.IsEnabled && !appPage.RestoreButton.IsEnabled
+                    && appStatus != null && appStatus.Text.StartsWith("正在恢复 1/", StringComparison.Ordinal),
+                    "console settings: in-flight restore disables exit and displays item progress");
+
+                deferred.CompleteNext(false, true, false, "timeout");
+                Check(report, ref failures, SettingsPage.ReadFullscreenFlag()
+                    && MainWindow.ReadHotkeyFlag()
+                    && UiResidency.Enabled
+                    && SystemNumLock.IsOn() == origNumLock,
+                    "defaults: zero-confirmed stopped restore preserves local preferences");
+                Check(report, ref failures, appPage.ExitButton.IsEnabled && appPage.RestoreButton.IsEnabled
+                    && appStatus != null
+                    && appStatus.Text.IndexOf("恢复结果：0 成功", StringComparison.Ordinal) >= 0
+                    && appStatus.Text.IndexOf("写入超时", StringComparison.Ordinal) >= 0
+                    && ReferenceEquals(appStatus.Foreground, Theme.Red),
+                    "console settings: zero-confirmed timeout feedback persists after FinishWriteSequence Refresh");
+
+                CallWindow(win, "OpenAppSettings");
+                Check(report, ref failures, appStatus != null
+                    && appStatus.Text == "外观与启动设置点击即生效"
+                    && ReferenceEquals(appStatus.Foreground, Theme.Muted),
+                    "console settings: reopening settings page when idle clears previous restore feedback");
+            }
+            finally
+            {
+                RestoreDefaultsLocals(origFullscreen, origHotkey, origResident, origNumLock);
+                try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private sealed class DeferredWriteClient : IWriteClient
+        {
+            private Action<WriteReply> _pending;
+            private string _item = "";
+            private string _value = "";
+            private int _id;
+
+            public bool Refresh()
+            {
+                return true;
+            }
+
+            public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+            {
+                _id++;
+                _item = item;
+                _value = value;
+                _pending = onReply;
+                return true;
+            }
+
+            public void CompleteNext(bool confirmed, bool timedOut, bool disconnected, string error)
+            {
+                Action<WriteReply> cb = _pending;
+                _pending = null;
+                if (cb == null) return;
+                WriteReply reply = new WriteReply();
+                reply.Id = _id;
+                reply.Item = _item;
+                reply.Requested = _value;
+                reply.Observed = confirmed ? _value : "";
+                reply.Confirmed = confirmed;
+                reply.TimedOut = timedOut;
+                reply.Disconnected = disconnected;
+                reply.Error = error ?? "";
+                cb(reply);
+            }
+        }
+
         private static void RestoreDefaultsLocals(object fullscreen, object hotkey, object resident, bool numLock)
         {
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix", true))

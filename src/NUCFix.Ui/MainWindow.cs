@@ -46,6 +46,7 @@ namespace NUCFix.Ui
         private Action _themeChangedHandler;
 
         private Dictionary<string, object> _snapshot;
+        private bool _pipeDisconnected;
         private string _phase = "connecting";
         private string _phaseDetail = "";
         private int _snapshots;
@@ -254,8 +255,7 @@ namespace NUCFix.Ui
                     };
                     _appSettingsPageStore.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
                     _appSettingsPageStore.ExitRequested += delegate { RequestConsoleExit(); };
-                    bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
-                    _appSettingsPageStore.Refresh(connected, _writeActive);
+                    _appSettingsPageStore.Refresh(IsCoreConnected(), _writeActive);
                 }
                 return _appSettingsPageStore;
             }
@@ -572,8 +572,7 @@ namespace NUCFix.Ui
             NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
             if (_appSettingsPageStore != null)
             {
-                bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
-                _appSettingsPageStore.Refresh(connected, _writeActive);
+                _appSettingsPageStore.Refresh(IsCoreConnected(), _writeActive);
             }
         }
 
@@ -601,16 +600,15 @@ namespace NUCFix.Ui
             bool changed = Theme.ApplyFromPrefs(false);
             if (_appSettingsPageStore != null)
             {
-                bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
-                _appSettingsPageStore.Refresh(connected, _writeActive);
+                _appSettingsPageStore.Refresh(IsCoreConnected(), _writeActive);
             }
             if (changed) Dump();
         }
 
         private void OpenAppSettings()
         {
-            bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
-            _appSettingsPage.Refresh(connected, _writeActive);
+            if (!_writeActive) _appSettingsPage.ClearFeedback();
+            _appSettingsPage.Refresh(IsCoreConnected(), _writeActive);
             NavigateTo("appSettings");
         }
 
@@ -708,7 +706,7 @@ namespace NUCFix.Ui
             {
                 if (group.Key == "lighting")
                 {
-                    _lightingPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
+                    _lightingPage.Show(_snapshot, IsCoreConnected(),
                         LightingSupported(), LightbarSupported());
                     NavigateTo("lighting");
                     return;
@@ -716,7 +714,7 @@ namespace NUCFix.Ui
 
                 if (group.Key == "fan")
                 {
-                    _fanPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"),
+                    _fanPage.Show(_snapshot, IsCoreConnected(),
                         BenchmarkOn(), WhisperOn());
                     NavigateTo("fan");
                     // The curve tables live in a registry blob that only a refresh re-reads, so
@@ -727,7 +725,7 @@ namespace NUCFix.Ui
 
                 if (group.Key == "display")
                 {
-                    _displayPage.Show(_snapshot, _snapshot != null && UiState.GetBool(_snapshot, "connected"));
+                    _displayPage.Show(_snapshot, IsCoreConnected());
                     NavigateTo("display");
                     return;
                 }
@@ -735,7 +733,7 @@ namespace NUCFix.Ui
                 List<CatalogItem> items = _catalog != null ? _catalog.Items(group.Key) : new List<CatalogItem>();
                 string summary = group.Key == "performance" ? "" : group.Summary;
                 _settingsPage.Show(group.Key, group.Title, summary, items, _snapshot, _features,
-                    _snapshot != null && UiState.GetBool(_snapshot, "connected"));
+                    IsCoreConnected());
                 NavigateTo("settings");
             }
             else
@@ -756,7 +754,7 @@ namespace NUCFix.Ui
             if (_settingsPage.CurrentGroup != "performance") return;
             _profileConfigReturnPage = "settings";
             _profileConfigPage.Show(_snapshot,
-                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), "返回性能");
+                IsCoreConnected(), BenchmarkOn(), "返回性能");
             NavigateTo("profileConfig");
         }
 
@@ -764,7 +762,7 @@ namespace NUCFix.Ui
         {
             _profileConfigReturnPage = "fan";
             _profileConfigPage.Show(_snapshot,
-                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), "返回风扇");
+                IsCoreConnected(), BenchmarkOn(), "返回风扇");
             NavigateTo("profileConfig");
         }
 
@@ -782,7 +780,7 @@ namespace NUCFix.Ui
         {
             if (_settingsPage.CurrentGroup != "performance") return;
             _powerWallPage.Show(_snapshot,
-                _snapshot != null && UiState.GetBool(_snapshot, "connected"), BenchmarkOn(), WhisperOn());
+                IsCoreConnected(), BenchmarkOn(), WhisperOn());
             NavigateTo("powerWall");
             // The walls live in a registry blob that only a refresh re-reads, so the watch stream
             // alone can be behind the hardware when this page opens.
@@ -817,9 +815,14 @@ namespace NUCFix.Ui
             return text.Length > 0 && text != "Off" && text != "Unknown";
         }
 
+        private bool IsCoreConnected()
+        {
+            return !_pipeDisconnected && _snapshot != null && UiState.GetBool(_snapshot, "connected");
+        }
+
         private bool LightingSupported()
         {
-            return _snapshot != null && UiState.GetBool(_snapshot, "connected")
+            return IsCoreConnected()
                 && _catalog != null && _catalog.GroupState("lighting", _features, true, _featuresKnown) == "ready";
         }
 
@@ -827,7 +830,7 @@ namespace NUCFix.Ui
         // rows need their own catalog item check rather than the group state.
         private bool LightbarSupported()
         {
-            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected") || _catalog == null) return false;
+            if (!IsCoreConnected() || _catalog == null) return false;
             List<CatalogItem> items = _catalog.Items("lighting");
             for (int i = 0; i < items.Count; i++)
             {
@@ -870,7 +873,10 @@ namespace NUCFix.Ui
                     _phase = phase;
                     _phaseDetail = detail;
                     if (phase == "disconnected" || phase == "timeout")
-                        _controlPage.UpdateSnapshot(null, false);
+                    {
+                        _pipeDisconnected = true;
+                        BroadcastDisconnected();
+                    }
                     LogPhase(phase, detail);
                     UpdateStatus();
                     Dump();
@@ -879,6 +885,24 @@ namespace NUCFix.Ui
             catch
             {
             }
+        }
+
+        private void BroadcastDisconnected()
+        {
+            _controlPage.UpdateSnapshot(null, false);
+            if (_settingsPageStore != null && _settingsPageStore.CurrentGroup.Length > 0)
+            {
+                List<CatalogItem> items = _catalog != null
+                    ? _catalog.Items(_settingsPageStore.CurrentGroup)
+                    : new List<CatalogItem>();
+                _settingsPageStore.Update(_snapshot, items, _features, false);
+            }
+            if (_lightingPageStore != null) _lightingPageStore.Update(_snapshot, false, false, false);
+            if (_profileConfigPageStore != null) _profileConfigPageStore.Update(_snapshot, false, BenchmarkOn());
+            if (_powerWallPageStore != null) _powerWallPageStore.Update(_snapshot, false, BenchmarkOn(), WhisperOn());
+            if (_fanPageStore != null) _fanPageStore.Update(_snapshot, false, BenchmarkOn(), WhisperOn());
+            if (_displayPageStore != null) _displayPageStore.Update(_snapshot, false);
+            if (_appSettingsPageStore != null) _appSettingsPageStore.Refresh(false, _writeActive);
         }
 
         private void LogPhase(string phase, string detail)
@@ -987,6 +1011,7 @@ namespace NUCFix.Ui
 
         private void ApplySnapshot(Dictionary<string, object> snapshot, bool stale, bool isRefresh)
         {
+            _pipeDisconnected = false;
             _snapshot = snapshot;
             if (isRefresh)
             {
@@ -1183,6 +1208,7 @@ namespace NUCFix.Ui
             {
                 _defaultsState = _defaults.FileExists ? "invalid" : "missing";
                 _defaultsLastError = _defaults.Error;
+                _appSettingsPage.ShowFeedback("默认配置不可用：" + _defaults.Error, StatusLevel.Error);
                 AppendMessage(StatusLevel.Error, "默认配置不可用：" + _defaults.Error);
                 Dump();
                 return;
@@ -1192,6 +1218,7 @@ namespace NUCFix.Ui
             if (!DefaultsSupported(out problem))
             {
                 _defaultsLastError = problem;
+                _appSettingsPage.ShowFeedback("默认配置包含不可用项：" + problem, StatusLevel.Error);
                 AppendMessage(StatusLevel.Error, "默认配置包含不可用项：" + problem);
                 Dump();
                 return;
@@ -1223,10 +1250,11 @@ namespace NUCFix.Ui
             }
 
             string error;
-            if (!StartWriteSequence(writes, "defaults", null, out error))
+            if (!StartWriteSequence(writes, "defaults", _appSettingsPage, out error))
             {
                 _defaultsState = "failed";
                 _defaultsLastError = error;
+                _appSettingsPage.ShowFeedback("恢复默认未开始：" + error, StatusLevel.Error);
                 AppendMessage(StatusLevel.Error, "恢复默认未开始：" + error);
                 Dump();
             }
@@ -1373,7 +1401,7 @@ namespace NUCFix.Ui
                 error = "控制服务未连接";
                 return false;
             }
-            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected"))
+            if (!IsCoreConnected())
             {
                 error = "控制服务未连接";
                 return false;
@@ -1403,7 +1431,10 @@ namespace NUCFix.Ui
             _writeCurrentItem = "";
             _writePage = page;
             if (_appSettingsPageStore != null)
-                _appSettingsPageStore.Refresh(_snapshot != null && UiState.GetBool(_snapshot, "connected"), true);
+            {
+                _appSettingsPageStore.ClearFeedback();
+                _appSettingsPageStore.Refresh(IsCoreConnected(), true);
+            }
 
             if (source == "defaults")
             {
@@ -1559,7 +1590,7 @@ namespace NUCFix.Ui
             // The home restore also resets the local preferences the settings page owns. They
             // are HKCU/session state, not Core writes, so they land once the sequence finishes;
             // NumLock only injects a press when it is currently on.
-            if (_writeSource == "defaults")
+            if (_writeSource == "defaults" && !(stopped && _writeConfirmed == 0))
             {
                 SettingsPage.WriteFullscreenFlag(false);
                 SettingsPage.WriteHotkeyEnabledFlag(false);
@@ -1568,7 +1599,7 @@ namespace NUCFix.Ui
                 RequestRefresh();
             }
             if (_appSettingsPageStore != null)
-                _appSettingsPageStore.Refresh(_snapshot != null && UiState.GetBool(_snapshot, "connected"), false);
+                _appSettingsPageStore.Refresh(IsCoreConnected(), false);
 
             if (_writeSource == "defaults")
             {
@@ -1687,7 +1718,7 @@ namespace NUCFix.Ui
             StringBuilder text = new StringBuilder();
             AddGroupLine(text, entries, "功耗墙", "cpuPower", "恢复 CPU/GPU 各 4 档原厂值", "快照缺失");
             AddGroupLine(text, entries, "风扇曲线", "fanCurve", "恢复原厂 6 张曲线表", "基线未知");
-            AddGroupLine(text, entries, "快捷开关", "keyWinLock", "Windows 键 开 · Fn 锁定 · 屏显 关", "无目录项");
+            AddGroupLine(text, entries, "快捷开关", "keyWinLock", "Windows 键 开 · Fn 锁定 · 触控板切换键 开 · 屏显 关", "无目录项");
             AddGroupLine(text, entries, "显示", "vendorConsole", "颜色服务 屏蔽 · 色彩管理 关 · 模式 视频 · 恢复 4 模式色彩", "无目录项");
             AddGroupLine(text, entries, "键盘背光", "keyboardLedsEnabled", "开 · #FF0000 · 外接/电池 50 不超时", "无目录项");
             AddGroupLine(text, entries, "灯条", "lightbarResetAc", "外接/电池 彩虹 白 不超时 · 呼吸 关", "无目录项");
@@ -1742,7 +1773,7 @@ namespace NUCFix.Ui
         private bool DefaultsSupported(out string problem)
         {
             problem = "";
-            if (_snapshot == null || !UiState.GetBool(_snapshot, "connected"))
+            if (!IsCoreConnected())
             {
                 problem = "控制服务未连接";
                 return false;

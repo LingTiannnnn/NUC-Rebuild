@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace NUCFix.Ui
 {
-    internal sealed class ConsoleSettingsPage
+    internal sealed class ConsoleSettingsPage : IWriteProgress
     {
         private readonly Dictionary<ThemeMode, Button> _uiThemeButtons = new Dictionary<ThemeMode, Button>();
         private readonly Dictionary<ThemeMode, Button> _trayThemeButtons = new Dictionary<ThemeMode, Button>();
@@ -23,6 +25,8 @@ namespace NUCFix.Ui
         private Button _restoreButton;
         private bool _connected;
         private bool _writeActive;
+        private string _feedbackText = "";
+        private StatusLevel _feedbackLevel = StatusLevel.Ok;
 
         public event Action BackRequested;
         public event Action ThemeChanged;
@@ -62,16 +66,83 @@ namespace NUCFix.Ui
             UpdateAutoHint(_trayThemeAutoHint, trayMode, taskbarLight);
 
             if (_restoreButton != null) _restoreButton.IsEnabled = connected && !writeActive;
+            if (_exitButton != null) _exitButton.IsEnabled = !writeActive;
 
             if (_status != null)
             {
                 if (writeActive)
+                {
                     _status.Text = "正在写入硬件，完成后可执行恢复或退出";
+                    _status.Foreground = Theme.Muted;
+                }
+                else if (!string.IsNullOrEmpty(_feedbackText))
+                {
+                    _status.Text = _feedbackText;
+                    _status.Foreground = StatusBrush(_feedbackLevel);
+                }
                 else if (!connected)
+                {
                     _status.Text = "控制服务未连接；外观与启动设置仍可更改，恢复默认值不可用";
+                    _status.Foreground = Theme.Muted;
+                }
                 else
+                {
                     _status.Text = "外观与启动设置点击即生效";
+                    _status.Foreground = Theme.Muted;
+                }
             }
+        }
+
+        public void ClearFeedback()
+        {
+            _feedbackText = "";
+            _feedbackLevel = StatusLevel.Ok;
+        }
+
+        public void ShowFeedback(string message, StatusLevel level)
+        {
+            _feedbackText = message ?? "";
+            _feedbackLevel = level;
+            if (_status != null)
+            {
+                _status.Text = _feedbackText;
+                _status.Foreground = StatusBrush(level);
+            }
+        }
+
+        public void SetApplyingProgress(int index, int total, string itemLabel)
+        {
+            if (_status == null) return;
+            _status.Text = "正在恢复 "
+                + (index + 1).ToString(CultureInfo.InvariantCulture) + "/"
+                + total.ToString(CultureInfo.InvariantCulture) + "：" + itemLabel + "…";
+            _status.Foreground = Theme.Muted;
+        }
+
+        public void ApplyCompleted(int confirmed, int failed, bool stopped, string reason)
+        {
+            string summary;
+            StatusLevel level;
+            if (failed == 0 && !stopped)
+            {
+                summary = "恢复完成：" + confirmed.ToString(CultureInfo.InvariantCulture) + " 成功";
+                level = StatusLevel.Ok;
+            }
+            else
+            {
+                summary = "恢复结果：" + confirmed.ToString(CultureInfo.InvariantCulture) + " 成功";
+                if (failed > 0) summary += "，" + failed.ToString(CultureInfo.InvariantCulture) + " 失败";
+                if (stopped && !string.IsNullOrEmpty(reason)) summary += "（" + reason + "）";
+                level = confirmed > 0 ? StatusLevel.Wait : StatusLevel.Error;
+            }
+            ShowFeedback(summary, level);
+        }
+
+        private static SolidColorBrush StatusBrush(StatusLevel level)
+        {
+            if (level == StatusLevel.Wait) return Theme.Amber;
+            if (level == StatusLevel.Error) return Theme.Red;
+            return Theme.Muted;
         }
 
         private static void UpdateAutoHint(TextBlock hint, ThemeMode mode, bool systemLight)
@@ -410,6 +481,7 @@ namespace NUCFix.Ui
 
         private void SelectUiTheme(ThemeMode mode)
         {
+            ClearFeedback();
             ThemePrefs.WriteUiThemeMode(mode);
             Theme.ApplyFromPrefs(false);
             Refresh(_connected, _writeActive);
@@ -418,6 +490,7 @@ namespace NUCFix.Ui
 
         private void SelectTrayTheme(ThemeMode mode)
         {
+            ClearFeedback();
             ThemePrefs.WriteTrayThemeMode(mode);
             Refresh(_connected, _writeActive);
             NotifyThemeChanged();
@@ -425,6 +498,7 @@ namespace NUCFix.Ui
 
         private void SelectUiAccent(bool follow)
         {
+            ClearFeedback();
             ThemePrefs.WriteUiFollowAccent(follow);
             Theme.ApplyFromPrefs(false);
             Refresh(_connected, _writeActive);
@@ -433,6 +507,7 @@ namespace NUCFix.Ui
 
         private void SelectTrayAccent(bool follow)
         {
+            ClearFeedback();
             ThemePrefs.WriteTrayFollowAccent(follow);
             Refresh(_connected, _writeActive);
             NotifyThemeChanged();
@@ -440,6 +515,7 @@ namespace NUCFix.Ui
 
         private void SelectResident(bool enabled)
         {
+            ClearFeedback();
             UiResidency.Write(enabled);
             Refresh(_connected, _writeActive);
             NotifyThemeChanged();
