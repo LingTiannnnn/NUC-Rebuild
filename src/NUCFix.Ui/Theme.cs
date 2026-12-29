@@ -241,7 +241,7 @@ namespace NUCFix.Ui
             button.Padding = new Thickness(8, 0, 8, 0);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             ApplyState(button, BarHover, BarPressed);
-            button.Template = FlatTemplate(4);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -255,7 +255,7 @@ namespace NUCFix.Ui
             button.MinHeight = 32;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             ApplyState(button, BarHover, BarPressed);
-            button.Template = FlatTemplate(4);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -270,7 +270,7 @@ namespace NUCFix.Ui
             button.Margin = new Thickness(0, 0, 8, 0);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             ApplyState(button, BarHover, BarPressed);
-            button.Template = FlatTemplate(4);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -284,7 +284,7 @@ namespace NUCFix.Ui
             button.MinHeight = 32;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             ApplyState(button, BarHover, BarPressed);
-            button.Template = FlatTemplate(4);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -298,7 +298,7 @@ namespace NUCFix.Ui
             button.MinHeight = 32;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             ApplyState(button, PrimaryHover, PrimaryPressed);
-            button.Template = FlatTemplate(4);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -311,7 +311,7 @@ namespace NUCFix.Ui
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.VerticalContentAlignment = VerticalAlignment.Stretch;
             ApplyState(button, TileHover, TilePressed);
-            button.Template = FlatTemplate(6);
+            button.Template = FlatTemplate();
             if (onClick != null) button.Click += onClick;
             return button;
         }
@@ -322,7 +322,6 @@ namespace NUCFix.Ui
             border.Background = White;
             border.BorderBrush = Line;
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
             border.Padding = new Thickness(14, 10, 14, 10);
             border.SnapsToDevicePixels = true;
             border.Child = child;
@@ -335,7 +334,6 @@ namespace NUCFix.Ui
             border.Background = SurfaceSubtle;
             border.BorderBrush = LineSubtle;
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
             border.Padding = new Thickness(16, 10, 16, 10);
             border.SnapsToDevicePixels = true;
             border.Child = child;
@@ -348,7 +346,6 @@ namespace NUCFix.Ui
             badge.Background = Paper;
             badge.BorderBrush = borderBrush;
             badge.BorderThickness = new Thickness(1);
-            badge.CornerRadius = new CornerRadius(3);
             badge.Padding = new Thickness(6, 2, 6, 2);
             badge.VerticalAlignment = VerticalAlignment.Center;
             badge.SnapsToDevicePixels = true;
@@ -398,19 +395,15 @@ namespace NUCFix.Ui
             return button;
         }
 
-        private static ControlTemplate _flatTemplate4;
-        private static ControlTemplate _flatTemplate6;
+        private static ControlTemplate _flatTemplate;
 
-        // Flat template built in code so the UI stays XAML-free; inner tint layers use a slightly
-        // smaller corner radius so hover/pressed fills never bleed past the 1px outer border.
+        // Flat template built in code so the UI stays XAML-free; every state keeps square corners.
         // State colors are opaque tint layers whose opacity the triggers move; no brush ever sits
         // in a Setter, because a fired trigger freezes the Freezable it resolves.
-        private static ControlTemplate FlatTemplate(double radius)
+        private static ControlTemplate FlatTemplate()
         {
-            if (radius == 4 && _flatTemplate4 != null) return _flatTemplate4;
-            if (radius == 6 && _flatTemplate6 != null) return _flatTemplate6;
+            if (_flatTemplate != null) return _flatTemplate;
 
-            double innerRadius = radius > 1 ? radius - 1 : 0;
             ControlTemplate template = new ControlTemplate(typeof(Button));
 
             FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
@@ -420,14 +413,12 @@ namespace NUCFix.Ui
             bg.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
             bg.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
             bg.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-            bg.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
             bg.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
 
             FrameworkElementFactory hoverTint = new FrameworkElementFactory(typeof(Border));
             hoverTint.Name = "HoverTint";
             hoverTint.SetBinding(Border.BackgroundProperty, StateBinding(HoverBrushProperty));
             hoverTint.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-            hoverTint.SetValue(Border.CornerRadiusProperty, new CornerRadius(innerRadius));
             hoverTint.SetValue(UIElement.OpacityProperty, 0.0);
             hoverTint.SetValue(UIElement.IsHitTestVisibleProperty, false);
             hoverTint.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
@@ -436,7 +427,6 @@ namespace NUCFix.Ui
             pressTint.Name = "PressTint";
             pressTint.SetBinding(Border.BackgroundProperty, StateBinding(PressedBrushProperty));
             pressTint.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-            pressTint.SetValue(Border.CornerRadiusProperty, new CornerRadius(innerRadius));
             pressTint.SetValue(UIElement.OpacityProperty, 0.0);
             pressTint.SetValue(UIElement.IsHitTestVisibleProperty, false);
             pressTint.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
@@ -445,7 +435,6 @@ namespace NUCFix.Ui
             focusRing.Name = "FocusRing";
             focusRing.SetBinding(Border.BorderBrushProperty, StateBinding(FocusBrushProperty));
             focusRing.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-            focusRing.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
             focusRing.SetValue(UIElement.OpacityProperty, 0.0);
             focusRing.SetValue(UIElement.IsHitTestVisibleProperty, false);
             focusRing.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
@@ -493,8 +482,7 @@ namespace NUCFix.Ui
             disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "Root"));
             template.Triggers.Add(disabledTrigger);
 
-            if (radius == 4) _flatTemplate4 = template;
-            else if (radius == 6) _flatTemplate6 = template;
+            _flatTemplate = template;
             return template;
         }
 

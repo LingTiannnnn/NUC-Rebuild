@@ -205,7 +205,7 @@ namespace NUCFix.Ui
             string profile = UiState.ProfileText(UiState.GetString(snapshot, "profile"));
             if (profile != "—") parts.Add(profile);
             if (UiState.GetBool(snapshot, "passiveCoolingKnown"))
-                parts.Add(UiState.GetBool(snapshot, "passiveCooling") ? "被动开" : "被动关");
+                parts.Add(UiState.GetBool(snapshot, "passiveCooling") ? "被动散热 开" : "被动散热 关");
             string whisperRaw = UiState.GetString(snapshot, "whisperMode");
             if (whisperRaw.Length > 0 && whisperRaw != "Off" && whisperRaw != "Unknown")
             {
@@ -549,7 +549,6 @@ namespace NUCFix.Ui
             liveStrip.Background = Theme.SurfaceSubtle;
             liveStrip.BorderBrush = Theme.LineSubtle;
             liveStrip.BorderThickness = new Thickness(1);
-            liveStrip.CornerRadius = new CornerRadius(4);
             liveStrip.Padding = new Thickness(8, 5, 8, 5);
             liveStrip.Margin = new Thickness(0, 10, 0, 0);
             liveStrip.SnapsToDevicePixels = true;
@@ -566,8 +565,8 @@ namespace NUCFix.Ui
             bottom.Height = 38;
             bottom.Margin = new Thickness(18, 10, 18, 14);
             bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             _messageBar = Theme.BarButton(BuildMessageContent(), delegate { ToggleHistory(); });
             _messageBar.Background = Theme.White;
@@ -576,25 +575,23 @@ namespace NUCFix.Ui
             _messageBar.MinHeight = 38;
             _messageBar.Padding = new Thickness(8, 0, 10, 0);
             _messageBar.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            _messageBar.Margin = new Thickness(0);
+            _messageBar.Margin = new Thickness(0, 0, 6, 0);
             AutomationProperties.SetAutomationId(_messageBar, "MessageBar");
             Grid.SetColumn(_messageBar, 0);
             bottom.Children.Add(_messageBar);
 
             SettingsButton = Theme.BarButton("设置 ›", delegate { RequestSettings(); });
-            SettingsButton.MinWidth = 104;
             SettingsButton.MinHeight = 38;
             SettingsButton.Padding = new Thickness(14, 0, 14, 0);
-            SettingsButton.Margin = new Thickness(10, 0, 0, 0);
+            SettingsButton.Margin = new Thickness(6, 0, 6, 0);
             AutomationProperties.SetAutomationId(SettingsButton, "ConsoleSettingsButton");
             Grid.SetColumn(SettingsButton, 1);
             bottom.Children.Add(SettingsButton);
 
             MonitorButton = Theme.BarButton("监控面板 ›", delegate { RequestMonitor(); });
-            MonitorButton.MinWidth = 120;
             MonitorButton.MinHeight = 38;
             MonitorButton.Padding = new Thickness(14, 0, 14, 0);
-            MonitorButton.Margin = new Thickness(10, 0, 0, 0);
+            MonitorButton.Margin = new Thickness(6, 0, 0, 0);
             AutomationProperties.SetAutomationId(MonitorButton, "OpenMonitorButton");
             Grid.SetColumn(MonitorButton, 2);
             bottom.Children.Add(MonitorButton);
@@ -611,7 +608,6 @@ namespace NUCFix.Ui
 
             _messageAccent = new Border();
             _messageAccent.Width = 3;
-            _messageAccent.CornerRadius = new CornerRadius(1.5);
             _messageAccent.Background = Theme.Line;
             _messageAccent.Margin = new Thickness(0, 7, 0, 7);
             Grid.SetColumn(_messageAccent, 0);

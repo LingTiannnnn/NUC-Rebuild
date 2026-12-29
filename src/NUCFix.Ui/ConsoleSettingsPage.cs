@@ -99,7 +99,6 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
             card.Padding = new Thickness(20, 16, 20, 16);
             card.SnapsToDevicePixels = true;

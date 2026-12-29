@@ -78,7 +78,7 @@ namespace NUCFix.Ui
         private const string TextBoxMarkup =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
             "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type TextBox}'>" +
-            "<Border x:Name='Root' CornerRadius='4' SnapsToDevicePixels='True' " +
+            "<Border x:Name='Root' SnapsToDevicePixels='True' " +
             "Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' " +
             "BorderThickness='{TemplateBinding BorderThickness}'>" +
             "<ScrollViewer x:Name='PART_ContentHost' Focusable='False' " +
@@ -96,21 +96,21 @@ namespace NUCFix.Ui
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
             "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type Slider}'>" +
             "<Grid>" +
-            "<Border Height='4' CornerRadius='2' VerticalAlignment='Center' Background='{TemplateBinding Background}'/>" +
+            "<Border Height='4' VerticalAlignment='Center' Background='{TemplateBinding Background}'/>" +
             "<Track x:Name='PART_Track' Orientation='Horizontal' " +
             "Minimum='{TemplateBinding Minimum}' Maximum='{TemplateBinding Maximum}' " +
             "Value='{TemplateBinding Value}'>" +
             "<Track.DecreaseRepeatButton>" +
             "<RepeatButton Focusable='False' Foreground='{TemplateBinding Foreground}' Command='{x:Static Slider.DecreaseLarge}'>" +
             "<RepeatButton.Template><ControlTemplate TargetType='{x:Type RepeatButton}'>" +
-            "<Grid Background='Transparent'><Border Height='4' CornerRadius='2' VerticalAlignment='Center' Background='{TemplateBinding Foreground}'/></Grid>" +
+            "<Grid Background='Transparent'><Border Height='4' VerticalAlignment='Center' Background='{TemplateBinding Foreground}'/></Grid>" +
             "</ControlTemplate></RepeatButton.Template>" +
             "</RepeatButton>" +
             "</Track.DecreaseRepeatButton>" +
             "<Track.Thumb>" +
             "<Thumb Width='12' Height='18' Focusable='False' Background='{TemplateBinding Foreground}'>" +
             "<Thumb.Template><ControlTemplate TargetType='{x:Type Thumb}'>" +
-            "<Border CornerRadius='3' Background='{TemplateBinding Background}'/>" +
+            "<Border Background='{TemplateBinding Background}'/>" +
             "</ControlTemplate></Thumb.Template>" +
             "</Thumb>" +
             "</Track.Thumb>" +
@@ -168,7 +168,7 @@ namespace NUCFix.Ui
             "<Track.Thumb>" +
             "<Thumb Focusable='False' Background='{TemplateBinding Foreground}'>" +
             "<Thumb.Template><ControlTemplate TargetType='{x:Type Thumb}'>" +
-            "<Border CornerRadius='3' Background='{TemplateBinding Background}'/>" +
+            "<Border Background='{TemplateBinding Background}'/>" +
             "</ControlTemplate></Thumb.Template>" +
             "</Thumb>" +
             "</Track.Thumb>" +

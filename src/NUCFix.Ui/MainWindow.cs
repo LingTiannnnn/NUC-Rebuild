@@ -449,7 +449,6 @@ namespace NUCFix.Ui
             _statusDot = new Border();
             _statusDot.Width = 6;
             _statusDot.Height = 6;
-            _statusDot.CornerRadius = new CornerRadius(3);
             _statusDot.Background = Theme.Amber;
             _statusDot.VerticalAlignment = VerticalAlignment.Center;
             _statusDot.Margin = new Thickness(0, 0, 7, 0);
@@ -474,7 +473,6 @@ namespace NUCFix.Ui
             _statusBadge = new Border();
             _statusBadge.Background = Theme.StatusBadgeFill;
             _statusBadge.BorderBrush = Theme.StatusBadgeBorder;
-            _statusBadge.CornerRadius = new CornerRadius(4);
             _statusBadge.VerticalAlignment = VerticalAlignment.Center;
             _statusBadge.SnapsToDevicePixels = true;
             _statusBadge.Child = statusRow;

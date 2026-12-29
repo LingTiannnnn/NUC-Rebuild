@@ -484,7 +484,6 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
             card.Padding = new Thickness(20, 16, 20, 16);
             card.SnapsToDevicePixels = true;
@@ -601,7 +600,6 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.LineSubtle;
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(4);
             card.Padding = new Thickness(12, 8, 12, 8);
             card.SnapsToDevicePixels = true;
             card.Child = child;
@@ -706,7 +704,6 @@ namespace NUCFix.Ui
             _colorPreview = new Border();
             _colorPreview.Width = 28;
             _colorPreview.Height = 28;
-            _colorPreview.CornerRadius = new CornerRadius(3);
             _colorPreview.Margin = new Thickness(0, 0, 8, 4);
             _colorPreview.BorderBrush = Theme.Line;
             _colorPreview.BorderThickness = new Thickness(1);
@@ -1017,7 +1014,6 @@ namespace NUCFix.Ui
             Border swatch = new Border();
             swatch.Width = 38;
             swatch.Height = 22;
-            swatch.CornerRadius = new CornerRadius(3);
             swatch.BorderBrush = Theme.Line;
             swatch.BorderThickness = new Thickness(1);
             swatch.Background = Theme.White;
@@ -1100,10 +1096,20 @@ namespace NUCFix.Ui
             return CreateSideSubCard(stack);
         }
 
-        private UniformGrid BuildIdleTimerGrid(string item, bool ac, bool lightbar)
+        private Grid BuildIdleTimerGrid(string item, bool ac, bool lightbar)
         {
-            UniformGrid grid = new UniformGrid();
-            grid.Columns = 3;
+            Grid grid = new Grid();
+            for (int c = 0; c < 5; c++)
+            {
+                grid.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = (c % 2 == 0) ? new GridLength(1, GridUnitType.Star) : new GridLength(6)
+                });
+            }
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
             string[] values = new string[] { "0", "5", "30", "60", "300", "1800" };
             Dictionary<string, Button> buttons = lightbar
                 ? (ac ? _lightbarIdleAcButtons : _lightbarIdleDcButtons)
@@ -1117,11 +1123,14 @@ namespace NUCFix.Ui
                         if (lightbar) SelectLightbarIdleTimer(ac, value);
                         else SelectIdleTimer(ac, value);
                     });
-                option.MinWidth = 68;
-                option.MinHeight = 26;
-                option.Padding = new Thickness(6, 2, 6, 2);
-                option.Margin = new Thickness(0, 0, (i % 3 == 2) ? 0 : 6, (i < 3) ? 4 : 0);
+                option.MinWidth = 0;
+                option.MinHeight = 28;
+                option.Height = 28;
+                option.Padding = new Thickness(6, 0, 6, 0);
+                option.Margin = new Thickness(0);
                 AutomationProperties.SetAutomationId(option, "Setting." + item + "." + value);
+                Grid.SetRow(option, (i / 3) * 2);
+                Grid.SetColumn(option, (i % 3) * 2);
                 buttons[value] = option;
                 grid.Children.Add(option);
             }
@@ -1149,7 +1158,6 @@ namespace NUCFix.Ui
             Border border = new Border();
             border.Width = 18;
             border.Height = 16;
-            border.CornerRadius = new CornerRadius(2);
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
             border.Background = BrushFromHex(hex);

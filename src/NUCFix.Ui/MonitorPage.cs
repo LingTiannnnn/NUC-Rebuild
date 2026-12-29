@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace NUCFix.Ui
@@ -143,20 +144,15 @@ namespace NUCFix.Ui
         private void BuildLayout()
         {
             Grid root = new Grid();
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            Border summary = BuildSummary();
-            Grid.SetRow(summary, 0);
-            root.Children.Add(summary);
-
             FrameworkElement body = BuildBody();
-            Grid.SetRow(body, 1);
+            Grid.SetRow(body, 0);
             root.Children.Add(body);
 
             DockPanel footer = BuildFooter();
-            Grid.SetRow(footer, 2);
+            Grid.SetRow(footer, 1);
             root.Children.Add(footer);
 
             Root = root;
@@ -168,7 +164,6 @@ namespace NUCFix.Ui
             summary.Background = Theme.White;
             summary.BorderBrush = Theme.Line;
             summary.BorderThickness = new Thickness(1);
-            summary.CornerRadius = new CornerRadius(6);
             summary.Margin = new Thickness(18, 12, 18, 0);
             summary.Padding = new Thickness(16, 10, 16, 10);
             summary.SnapsToDevicePixels = true;
@@ -218,6 +213,7 @@ namespace NUCFix.Ui
             Theme.Chrome(_bodyScroll);
 
             StackPanel stack = new StackPanel();
+            stack.Children.Add(BuildSummary());
             stack.Children.Add(BuildHardware());
             _rawCard = BuildRaw();
             stack.Children.Add(_rawCard);
@@ -231,8 +227,7 @@ namespace NUCFix.Ui
             border.Background = Theme.White;
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
-            border.Margin = new Thickness(18, 12, 18, 0);
+            border.Margin = new Thickness(18, 10, 18, 0);
             border.Padding = new Thickness(16, 12, 16, 12);
             border.SnapsToDevicePixels = true;
 
@@ -398,7 +393,6 @@ namespace NUCFix.Ui
             border.Background = Theme.White;
             border.BorderBrush = Theme.Line;
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
             border.Margin = new Thickness(18, 10, 18, 12);
             border.Padding = new Thickness(16, 10, 16, 10);
             border.SnapsToDevicePixels = true;
@@ -434,6 +428,15 @@ namespace NUCFix.Ui
             _rawScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             _rawScroll.Margin = new Thickness(0, 8, 0, 0);
             Theme.Chrome(_rawScroll);
+            _rawScroll.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
+            {
+                if (_bodyScroll == null || e.Handled || Keyboard.Modifiers == ModifierKeys.Shift) return;
+                e.Handled = true;
+                MouseWheelEventArgs forwarded = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta);
+                forwarded.RoutedEvent = UIElement.MouseWheelEvent;
+                forwarded.Source = _rawScroll;
+                _bodyScroll.RaiseEvent(forwarded);
+            };
 
             _metricsText = new TextBlock();
             _metricsText.Text = "暂无指标";

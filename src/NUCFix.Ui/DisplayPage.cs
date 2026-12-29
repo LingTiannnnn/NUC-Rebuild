@@ -494,7 +494,6 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
-            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
             card.Padding = new Thickness(20, 16, 20, 16);
             card.SnapsToDevicePixels = true;
@@ -518,7 +517,6 @@ namespace NUCFix.Ui
             _effect.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(_effect, "Display.EffectState");
             Border effectBar = Theme.SubtleCard(_effect);
-            effectBar.CornerRadius = new CornerRadius(4);
             effectBar.Padding = new Thickness(10, 6, 10, 6);
             effectBar.Margin = new Thickness(0, 8, 0, 10);
             Grid.SetRow(effectBar, 1);
@@ -635,7 +633,6 @@ namespace NUCFix.Ui
             _preview = new Border();
             _preview.Width = 44;
             _preview.Height = 20;
-            _preview.CornerRadius = new CornerRadius(3);
             _preview.BorderBrush = Theme.Line;
             _preview.BorderThickness = new Thickness(1);
             previewRight.Children.Add(_preview);

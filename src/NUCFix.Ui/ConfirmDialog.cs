@@ -73,7 +73,6 @@ namespace NUCFix.Ui
             bodyBox.Background = Theme.SurfaceSubtle;
             bodyBox.BorderBrush = Theme.LineSubtle;
             bodyBox.BorderThickness = new Thickness(1);
-            bodyBox.CornerRadius = new CornerRadius(4);
             bodyBox.Padding = new Thickness(12, 10, 12, 10);
             bodyBox.Margin = new Thickness(0, 12, 0, 0);
             bodyBox.SnapsToDevicePixels = true;

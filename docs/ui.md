@@ -20,12 +20,12 @@
 
 - 调色板是 `Theme` 的 26 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`SurfaceSubtle` 浅子卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`LineSubtle` 弱分隔线、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）、`Accent`/`AccentInk` 强调主色与前景、`StatusBadgeFill`/`StatusBadgeBorder` 页头状态徽章底色与边框。
 - 三态模式：跟随系统（默认，读 `AppsUseLightTheme`）、浅色、深色；另设「跟随 Windows 取色」开关（默认关）。`Theme.Apply(bool dark, bool followAccent, RgbColor rawAccent)` 直接改这批实例的 `Color`；页面、按钮模板状态、曲线图持有的是同一实例，都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画，窗口监听 `WM_SETTINGCHANGE` 与 `WM_DWMCOLORIZATIONCOLORCHANGED` 实时响应系统切换。
-- 中性深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），扁平无渐变/阴影，带克制圆角（主卡/子卡/瓷贴 `6px`、按钮/输入框 `4px`、徽标 `3px`、滑块轨 `2px`/把手 `3px`）。深色下窗底比卡面深、页头最深；深浅色 hover/pressed 均单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。开启 Windows 取色时：浅色模式直接采用或压暗取色使强调色对卡面 ≥4.5:1；深色模式采用中性暗炭混入微弱取色底面（含 `SurfaceSubtle`/`LineSubtle`）并将取色提亮至对卡面 ≥4.5:1，`AccentInk` 自动选白或深字保证 ≥4.5:1；作用域为主按钮、选中态选项按钮、滑块把手与已滑轨道、焦点框、风扇曲线主线与灯效选中色块边框。
+- 中性深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平直角、无渐变/阴影。深色下窗底比卡面深、页头最深；深浅色 hover/pressed 均单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。开启 Windows 取色时：浅色模式直接采用或压暗取色使强调色对卡面 ≥4.5:1；深色模式采用中性暗炭混入微弱取色底面（含 `SurfaceSubtle`/`LineSubtle`）并将取色提亮至对卡面 ≥4.5:1，`AccentInk` 自动选白或深字保证 ≥4.5:1；作用域为主按钮、选中态选项按钮、滑块把手与已滑轨道、焦点框、风扇曲线主线与灯效选中色块边框。
 - **页头**：单行紧凑（`MinHeight=48`），背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开；左侧显示系统型号（15px Bold）与精简 Windows 版本（完整版放 `ToolTip`），右侧显示 6px 语义圆点 + 12px 状态字；深色与开启取色下页头均保持深沉底色配亮字；开启取色时右侧状态套中性底徽章（`StatusBadgeFill`/`StatusBadgeBorder`）防止状态色与取色页头撞色。
 - **物理色不随主题变**：键盘 7 色调色板、灯条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
 - **入口**：主页底栏中间「设置 ›」按钮（`AutomationId=ConsoleSettingsButton`），点开进入控制台设置页（`appSettings`）管理控制台与托盘面板的外观、启动增强、退出与恢复默认值；页头右上角状态提示在超时态左侧出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
 - **持久化**：`HKCU\Software\NUCFix\UiThemeMode`（String：`auto`/`light`/`dark`，缺失时兼容读取旧键 `UiDarkMode`：`1→dark`、`0→light`，皆缺失=`auto`）、`UiFollowAccent`（DWord：`0`/`1`，默认 `0`）、`TrayThemeMode`（String：`auto`/`light`/`dark`，默认 `auto`）、`TrayFollowAccent`（DWord：`0`/`1`，默认 `0`）。均为纯 UI/托盘偏好，不进 Core、不进 `desired.json`、不进默认值文件。
-- **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套圆角扁平模板或本地配色，覆盖透明窄轨（10px）滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
+- **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套直角扁平模板或本地配色，覆盖透明窄轨（10px）滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
 
 ## 焦点与输入
 
@@ -45,8 +45,8 @@
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
-- 控制台设置页（`appSettings`，主页底栏「设置 ›」入口，返回控制台）：采用三张 `Theme.SubtleCard` 分组——外观（左右 2 栏对照控制台与托盘面板的深浅色、跟随 Windows 取色，仅跟随系统态显示解析结果，点击即生效）、控制台行为（控制台启动增强开关、`退出控制台` 危险描边按钮）、维护与重置（`全部恢复默认值` 危险描边按钮）。主页底栏高 38px，按 `1* : Auto : Auto` 排布：左侧加宽白卡风格 `消息条`（带 3px 状态条），右侧 `设置 ›` 与 `监控面板 ›`。
-- 确认弹窗（`ConfirmDialog`）：`Theme.White` 底色 + `Theme.Muted` 1px 直角外框（保持 `AllowsTransparency=false`），单行宽 400px、多行清单自动展宽至 480px，正文置于 `SurfaceSubtle` 圆角容器 + `ScrollViewer(MaxHeight=300)`。
+- 控制台设置页（`appSettings`，主页底栏「设置 ›」入口，返回控制台）：采用三张 `Theme.SubtleCard` 分组——外观（左右 2 栏对照控制台与托盘面板的深浅色、跟随 Windows 取色，仅跟随系统态显示解析结果，点击即生效）、控制台行为（控制台启动增强开关、`退出控制台` 危险描边按钮）、维护与重置（`全部恢复默认值` 危险描边按钮）。主页底栏高 38px，按等长三等分排布：左侧白卡风格 `消息条`（带 3px 状态条）、中间 `设置 ›`、右侧 `监控面板 ›`。
+- 确认弹窗（`ConfirmDialog`）：`Theme.White` 底色 + `Theme.Muted` 1px 直角外框（保持 `AllowsTransparency=false`），单行宽 400px、多行清单自动展宽至 480px，正文置于 `SurfaceSubtle` 容器 + `ScrollViewer(MaxHeight=300)`。
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
 - 一级格自上而下显示图标与右上角轻量化 `›`（非 `ready` 态右上角显示状态徽标）、标题（15px Bold）、一行范围摘要、以及底部 `SurfaceSubtle` 单行实况摘要条（实时反映快照运行态，断连或未知显示 `—`）。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页采用居中空状态 `SubtleCard`（`MaxWidth=420`），只显示原因，不出现控件、不发写请求；仅 `unknown`/`pending` 状态提示检查控制服务连接。
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头左侧同行显示 `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）与精简 Windows 版本（完整本地化版本 + DisplayVersion + 内部版本号放 `ToolTip`），不随导航变；页头无图标。
@@ -167,7 +167,7 @@
 | 色彩字段 | 亮度 AC/DC、对比度、色温、RGB、色块预览 | `displayModeConfig`；亮度/对比度 0–100、色温 4000–10000 步长 100、RGB 0–255 |
 | 恢复默认 | `ConfirmDialog` | `displayModeRecover`；确认后暂存并清掉该模式字段暂存 |
 
-- 页面容器与其他页一致：白色圆角卡片 + 1px 线框，标题与紧凑 `SurfaceSubtle` 生效状态条在卡片内，下方为 `42% : 58%` 左右双 `SubtleCard`——左卡串联「厂商色彩组件 → 显示色彩管理 → 活动显示模式」生效链，右卡为「模式色彩编辑台」（卡头右置 `DangerOutlinedButton` 恢复默认、紧接编辑目标模式切换、7 条响应式 `Grid(84|1*|48)` 滑条与等宽右对齐数值、底行 RGB 预览），空提示自动折叠；底栏在卡片外。
+- 页面容器与其他页一致：白色直角卡片 + 1px 线框，标题与紧凑 `SurfaceSubtle` 生效状态条在卡片内，下方为 `42% : 58%` 左右双 `SubtleCard`——左卡串联「厂商色彩组件 → 显示色彩管理 → 活动显示模式」生效链，右卡为「模式色彩编辑台」（卡头右置 `DangerOutlinedButton` 恢复默认、紧接编辑目标模式切换、7 条响应式 `Grid(84|1*|48)` 滑条与等宽右对齐数值、底行 RGB 预览），空提示自动折叠；底栏在卡片外。
 - 模式标签：标准/游戏/视频/阅读/自定义；选项由 `displayModes` 过滤。
 - 组件文案：屏蔽「已屏蔽，厂商色彩管理不生效」；启用无进程「已启用，下次登录后才会生效」；启用有进程「已启用并运行中」。
 - 效果状态优先级：`locked`（断连/无 saved/管理未知）> `unknown`（组件未知）> `blocked`（组件屏蔽）> `management-off`（管理关闭）> `enabled-idle`（启用无进程）> `active`。只说明编辑何时生效，不改变可用性。
@@ -292,7 +292,7 @@ batteryChargeLimit=80
 - `set` 带单调递增 `id`，单飞行 pending map，超时 10 秒；读线程先按 `id` 路由，再按 `event`/`refresh` 分发。超时清 pending 并重发 `refresh`，迟到的同 id 应答忽略，断连以 `disconnected` 完成 pending；快照与 `lastWrite` 是最终事实。
 - Core 互斥/依赖错误按中文显示：`benchmark mode is on`、`whisper mode is on`、`passive cooling is on`、`battery mode is not custom`、`whisper mode is off`；计入失败与消息条，不结束订阅。
 - 首屏：无快照且连接中「正在连接控制服务」；已连管道但服务未连且无错误「正在读取设备状态」；`everConnected=false` 且有 `lastError` 显示故障原因；曾连接后断开「设备连接中断，重试中」；busy 与 `busy:` 错误「控制服务正忙，稍后重试」；已连接「服务已连接」（绿）；`timeout`「服务连接超时」（红 `#E74856`，与 OSD 关态红同色）。
-- 监控页：顶部 2×5 圆角摘要卡首行展示日常运行态（性能配置、狂暴模式、被动散热、充电上限、Whisper 模式），次行展示诊断态（服务进程、重连次数、启动恢复、占末两列的最近问题），异常态配语义色；中区为硬件遥测与默认折叠的原始运行数据。
+- 监控页：主体置于同一垂直滚动区内随页面一体滚动（保持各卡左右边缘对齐）；顶部 2×5 摘要卡首行展示日常运行态（性能配置、狂暴模式、被动散热、充电上限、Whisper 模式），次行展示诊断态（服务进程、重连次数、启动恢复、占末两列的最近问题），异常态配语义色；下方为硬件遥测与默认折叠的原始运行数据，原始数据框内鼠标滚轮转发给外层页面滚动。
 - 硬件遥测按 **2×2 宽幅 `SubtleCard` 网格**排布（处理器与内存、显卡 dGPU/iGPU、风扇与电池、网络与存储，卡内双子列以 `LineSubtle` 竖线分隔，网络与存储顶部跨列整行展示存储型号防截断），32 项遥测值统一采用等宽字体右对齐。值取 `metrics` 各通道原始字段，厂商字符串已带单位（GB/MHz/mWh/Kbps 等）的直接沿用，缺单位的按实测单位补齐（见 `docs/recon.md`）；缺失、空串或 `Unknown` 显示 `—`。风扇 duty 不显示；电池剩余时间插电时为 -1，不显示；处理器取 `Cpu` 通道，Core 已忽略与真实样本交替出现的空帧。
 - 硬件遥测 AutomationId：`MonCpuUsage`/`MonCpuTemp`/`MonCpuClock`/`MonCpuTurbo`，`MonMemUsage`/`MonMemUsable`/`MonMemTotal`/`MonMemClock`，`MonGpuUsage`/`MonGpuTemp`/`MonGpuClock`/`MonGpuMemClock`/`MonGpuMemory`/`MonGpuPState`，`MonIgpuUsage`/`MonIgpuTemp`/`MonIgpuClock`，`MonFanCpu`/`MonFanGpu`，`MonBatPower`/`MonBatPercent`/`MonBatVoltage`/`MonBatCurrent`/`MonBatCycles`/`MonBatState`，`MonNetUp`/`MonNetDown`，`MonStorageModel`/`MonStorageType`/`MonStorageUsage`/`MonStorageTemp`/`MonStorageHours`；数据年龄 `MonAge`。
 - 原始运行数据默认折叠，`MonitorRawToggle` 展开/收起（展开时取消内层纵向嵌套滚动并自动滚动至可见区），展开状态写入 dump；文本内容仍是 `MetricsText` 的全通道原始键值。
