@@ -15,11 +15,8 @@ namespace NUCFix.Ui
         private readonly Dictionary<bool, Button> _residentButtons = new Dictionary<bool, Button>();
 
         private StackPanel _rowsPanel;
-        private TextBlock _uiThemeCurrent;
-        private TextBlock _trayThemeCurrent;
-        private TextBlock _uiAccentCurrent;
-        private TextBlock _trayAccentCurrent;
-        private TextBlock _residentCurrent;
+        private TextBlock _uiThemeAutoHint;
+        private TextBlock _trayThemeAutoHint;
         private Button _backButton;
         private TextBlock _status;
         private Button _exitButton;
@@ -61,13 +58,8 @@ namespace NUCFix.Ui
             SyncBoolButtons(_trayAccentButtons, trayAccent);
             SyncBoolButtons(_residentButtons, resident);
 
-            _uiThemeCurrent.Text = "当前：" + ModeLabel(uiMode)
-                + (uiMode == ThemeMode.Auto ? (appsLight ? "（浅色）" : "（深色）") : "");
-            _trayThemeCurrent.Text = "当前：" + ModeLabel(trayMode)
-                + (trayMode == ThemeMode.Auto ? (taskbarLight ? "（浅色）" : "（深色）") : "");
-            _uiAccentCurrent.Text = "当前：" + (uiAccent ? "开" : "关");
-            _trayAccentCurrent.Text = "当前：" + (trayAccent ? "开" : "关");
-            _residentCurrent.Text = "当前：" + (resident ? "开" : "关");
+            UpdateAutoHint(_uiThemeAutoHint, uiMode, appsLight);
+            UpdateAutoHint(_trayThemeAutoHint, trayMode, taskbarLight);
 
             if (_restoreButton != null) _restoreButton.IsEnabled = connected && !writeActive;
 
@@ -82,6 +74,21 @@ namespace NUCFix.Ui
             }
         }
 
+        private static void UpdateAutoHint(TextBlock hint, ThemeMode mode, bool systemLight)
+        {
+            if (hint == null) return;
+            if (mode == ThemeMode.Auto)
+            {
+                hint.Text = systemLight ? "· 系统浅色" : "· 系统深色";
+                hint.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                hint.Text = "";
+                hint.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void BuildLayout()
         {
             Grid root = new Grid();
@@ -92,30 +99,22 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
-            card.Padding = new Thickness(20);
+            card.Padding = new Thickness(20, 16, 20, 16);
+            card.SnapsToDevicePixels = true;
 
             Grid cardGrid = new Grid();
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             TextBlock title = new TextBlock();
             title.Text = "设置";
-            title.FontSize = 20;
+            title.FontSize = 18;
             title.FontWeight = FontWeights.Bold;
             title.Foreground = Theme.Ink;
             Grid.SetRow(title, 0);
             cardGrid.Children.Add(title);
-
-            TextBlock summary = new TextBlock();
-            summary.Text = "控制台外观、托盘主题、后台驻留与出厂恢复";
-            summary.FontSize = 11;
-            summary.Foreground = Theme.Muted;
-            summary.TextWrapping = TextWrapping.Wrap;
-            summary.Margin = new Thickness(0, 6, 0, 4);
-            Grid.SetRow(summary, 1);
-            cardGrid.Children.Add(summary);
 
             _rowsPanel = new StackPanel();
             _rowsPanel.Margin = new Thickness(0, 0, 0, 0);
@@ -126,7 +125,7 @@ namespace NUCFix.Ui
             scroll.Margin = new Thickness(0, 12, 0, 0);
             Theme.Chrome(scroll);
             scroll.Content = _rowsPanel;
-            Grid.SetRow(scroll, 2);
+            Grid.SetRow(scroll, 1);
             cardGrid.Children.Add(scroll);
 
             BuildSections();
@@ -163,158 +162,229 @@ namespace NUCFix.Ui
 
         private void BuildSections()
         {
-            AddSectionHeader("外观", "Appearance", true);
-            _uiThemeCurrent = AddModeRow("控制台深浅色", null, "AppSetting.UiTheme",
-                _uiThemeButtons, delegate(ThemeMode mode) { SelectUiTheme(mode); });
-            _trayThemeCurrent = AddModeRow("托盘面板深浅色", null,
-                "AppSetting.TrayTheme",
-                _trayThemeButtons, delegate(ThemeMode mode) { SelectTrayTheme(mode); });
-            _uiAccentCurrent = AddBoolRow("控制台跟随 Windows 取色", null, "AppSetting.UiAccent",
-                _uiAccentButtons, delegate(bool follow) { SelectUiAccent(follow); });
-            _trayAccentCurrent = AddBoolRow("托盘面板跟随 Windows 取色", null,
-                "AppSetting.TrayAccent",
-                _trayAccentButtons, delegate(bool follow) { SelectTrayAccent(follow); });
-
-            AddSectionHeader("控制台行为", "Behavior", false);
-            _residentCurrent = AddBoolRow("控制台启动增强", "关闭窗口后驻留后台以加速下次启动",
-                "AppSetting.UiResident",
-                _residentButtons, delegate(bool enabled) { SelectResident(enabled); });
-            _exitButton = AddActionRow("退出控制台",
-                "立即结束控制台进程",
-                "退出控制台", "ExitConsoleButton", 120, delegate { RequestExit(); });
-
-            AddSectionHeader("维护与重置", "Maintenance", false);
-            _restoreButton = AddActionRow("全部恢复默认值",
-                "恢复性能、功耗墙、风扇曲线、键锁、显示与灯效至出厂默认",
-                "恢复默认值", "RestoreDefaultsButton", 120, delegate { RequestRestoreDefaults(); });
+            _rowsPanel.Children.Add(BuildAppearanceCard());
+            _rowsPanel.Children.Add(BuildBehaviorCard());
+            _rowsPanel.Children.Add(BuildMaintenanceCard());
         }
 
-        private void AddSectionHeader(string text, string id, bool first)
+        private Border BuildAppearanceCard()
         {
-            if (!first)
-            {
-                Border divider = new Border();
-                divider.Height = 1;
-                divider.Background = Theme.Line;
-                divider.Margin = new Thickness(0, 4, 0, 12);
-                _rowsPanel.Children.Add(divider);
-            }
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("外观", "Appearance"));
 
+            Grid columns = new Grid();
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            UIElement uiCol = BuildAppearanceColumn("控制台",
+                "AppSetting.UiTheme", _uiThemeButtons, delegate(ThemeMode mode) { SelectUiTheme(mode); }, out _uiThemeAutoHint,
+                "AppSetting.UiAccent", _uiAccentButtons, delegate(bool follow) { SelectUiAccent(follow); });
+            Grid.SetColumn(uiCol, 0);
+            columns.Children.Add(uiCol);
+
+            Border vDivider = new Border();
+            vDivider.Width = 1;
+            vDivider.Background = Theme.LineSubtle;
+            vDivider.Margin = new Thickness(16, 2, 16, 2);
+            Grid.SetColumn(vDivider, 1);
+            columns.Children.Add(vDivider);
+
+            UIElement trayCol = BuildAppearanceColumn("托盘面板",
+                "AppSetting.TrayTheme", _trayThemeButtons, delegate(ThemeMode mode) { SelectTrayTheme(mode); }, out _trayThemeAutoHint,
+                "AppSetting.TrayAccent", _trayAccentButtons, delegate(bool follow) { SelectTrayAccent(follow); });
+            Grid.SetColumn(trayCol, 2);
+            columns.Children.Add(trayCol);
+
+            body.Children.Add(columns);
+
+            Border card = Theme.SubtleCard(body);
+            card.Margin = new Thickness(0, 0, 0, 10);
+            return card;
+        }
+
+        private UIElement BuildAppearanceColumn(string columnTitle,
+            string themeIdPrefix, Dictionary<ThemeMode, Button> modeMap, Action<ThemeMode> onMode, out TextBlock autoHint,
+            string accentIdPrefix, Dictionary<bool, Button> accentMap, Action<bool> onAccent)
+        {
+            StackPanel col = new StackPanel();
+
+            TextBlock heading = new TextBlock();
+            heading.Text = columnTitle;
+            heading.FontSize = 12;
+            heading.FontWeight = FontWeights.Bold;
+            heading.Foreground = Theme.Muted;
+            heading.Margin = new Thickness(0, 0, 0, 6);
+            col.Children.Add(heading);
+
+            StackPanel modeHeader = new StackPanel();
+            modeHeader.Orientation = Orientation.Horizontal;
+            modeHeader.Margin = new Thickness(0, 0, 0, 5);
+
+            TextBlock modeLabel = new TextBlock();
+            modeLabel.Text = "深浅色";
+            modeLabel.FontSize = 13;
+            modeLabel.Foreground = Theme.Ink;
+            modeLabel.VerticalAlignment = VerticalAlignment.Center;
+            modeHeader.Children.Add(modeLabel);
+
+            autoHint = new TextBlock();
+            autoHint.FontSize = 11;
+            autoHint.Foreground = Theme.Muted;
+            autoHint.VerticalAlignment = VerticalAlignment.Center;
+            autoHint.Margin = new Thickness(6, 0, 0, 0);
+            autoHint.Visibility = Visibility.Collapsed;
+            modeHeader.Children.Add(autoHint);
+
+            col.Children.Add(modeHeader);
+
+            WrapPanel modeOptions = new WrapPanel();
+            modeOptions.Margin = new Thickness(0, 0, 0, 10);
+            ThemeMode[] modes = new ThemeMode[] { ThemeMode.Auto, ThemeMode.Light, ThemeMode.Dark };
+            for (int i = 0; i < modes.Length; i++)
+            {
+                ThemeMode mode = modes[i];
+                Button button = Theme.OptionButton(ModeLabel(mode), delegate { onMode(mode); });
+                if (i == modes.Length - 1) button.Margin = new Thickness(0);
+                AutomationProperties.SetAutomationId(button, themeIdPrefix + "." + mode.ToString());
+                modeMap[mode] = button;
+                modeOptions.Children.Add(button);
+            }
+            col.Children.Add(modeOptions);
+
+            Grid accentRow = new Grid();
+            accentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            accentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock accentLabel = new TextBlock();
+            accentLabel.Text = "Windows 取色";
+            accentLabel.FontSize = 13;
+            accentLabel.Foreground = Theme.Ink;
+            accentLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(accentLabel, 0);
+            accentRow.Children.Add(accentLabel);
+
+            StackPanel accentOptions = new StackPanel();
+            accentOptions.Orientation = Orientation.Horizontal;
+            accentOptions.VerticalAlignment = VerticalAlignment.Center;
+            accentOptions.Margin = new Thickness(8, 0, 0, 0);
+            bool[] values = new bool[] { false, true };
+            for (int i = 0; i < values.Length; i++)
+            {
+                bool value = values[i];
+                Button button = Theme.OptionButton(value ? "开" : "关", delegate { onAccent(value); });
+                button.MinWidth = 60;
+                if (i == values.Length - 1) button.Margin = new Thickness(0);
+                AutomationProperties.SetAutomationId(button, accentIdPrefix + "." + (value ? "true" : "false"));
+                accentMap[value] = button;
+                accentOptions.Children.Add(button);
+            }
+            Grid.SetColumn(accentOptions, 1);
+            accentRow.Children.Add(accentOptions);
+
+            col.Children.Add(accentRow);
+            return col;
+        }
+
+        private Border BuildBehaviorCard()
+        {
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("控制台行为", "Behavior"));
+
+            StackPanel residentOptions = new StackPanel();
+            residentOptions.Orientation = Orientation.Horizontal;
+            residentOptions.VerticalAlignment = VerticalAlignment.Center;
+            bool[] values = new bool[] { false, true };
+            for (int i = 0; i < values.Length; i++)
+            {
+                bool value = values[i];
+                Button button = Theme.OptionButton(value ? "开" : "关", delegate { SelectResident(value); });
+                if (i == values.Length - 1) button.Margin = new Thickness(0);
+                AutomationProperties.SetAutomationId(button, "AppSetting.UiResident." + (value ? "true" : "false"));
+                _residentButtons[value] = button;
+                residentOptions.Children.Add(button);
+            }
+            body.Children.Add(BuildSettingRow("控制台启动增强", "关闭窗口后驻留后台以加速下次启动", residentOptions));
+
+            Border divider = new Border();
+            divider.Height = 1;
+            divider.Background = Theme.LineSubtle;
+            divider.Margin = new Thickness(0, 8, 0, 8);
+            body.Children.Add(divider);
+
+            _exitButton = Theme.DangerOutlinedButton("退出控制台", delegate { RequestExit(); });
+            _exitButton.MinWidth = 108;
+            AutomationProperties.SetAutomationId(_exitButton, "ExitConsoleButton");
+            body.Children.Add(BuildSettingRow("退出控制台", "立即结束控制台进程", _exitButton));
+
+            Border card = Theme.SubtleCard(body);
+            card.Margin = new Thickness(0, 0, 0, 10);
+            return card;
+        }
+
+        private Border BuildMaintenanceCard()
+        {
+            StackPanel body = new StackPanel();
+            body.Children.Add(CreateSectionHeader("维护与重置", "Maintenance"));
+
+            _restoreButton = Theme.DangerOutlinedButton("恢复默认值", delegate { RequestRestoreDefaults(); });
+            _restoreButton.MinWidth = 108;
+            AutomationProperties.SetAutomationId(_restoreButton, "RestoreDefaultsButton");
+            body.Children.Add(BuildSettingRow("全部恢复默认值",
+                "恢复性能、功耗墙、风扇曲线、键锁、显示与灯效至出厂默认", _restoreButton));
+
+            Border card = Theme.SubtleCard(body);
+            card.Margin = new Thickness(0);
+            return card;
+        }
+
+        private static TextBlock CreateSectionHeader(string text, string id)
+        {
             TextBlock header = new TextBlock();
             header.Text = text;
             header.FontSize = 13;
             header.FontWeight = FontWeights.Bold;
             header.Foreground = Theme.Ink;
-            header.Margin = new Thickness(0, first ? 0 : 2, 0, 10);
+            header.Margin = new Thickness(0, 0, 0, 8);
             AutomationProperties.SetAutomationId(header, "AppSetting.Section." + id);
-            _rowsPanel.Children.Add(header);
+            return header;
         }
 
-        private TextBlock AddModeRow(string labelText, string caption, string idPrefix,
-            Dictionary<ThemeMode, Button> map, Action<ThemeMode> onSelect)
-        {
-            TextBlock current;
-            WrapPanel options = AddRowShell(labelText, caption, out current);
-
-            ThemeMode[] modes = new ThemeMode[] { ThemeMode.Auto, ThemeMode.Light, ThemeMode.Dark };
-            for (int i = 0; i < modes.Length; i++)
-            {
-                ThemeMode mode = modes[i];
-                Button button = Theme.OutlinedButton(ModeLabel(mode), delegate { onSelect(mode); });
-                button.MinWidth = 80;
-                button.MinHeight = 32;
-                button.Padding = new Thickness(12, 5, 12, 5);
-                button.Margin = new Thickness(0, 0, 8, 6);
-                AutomationProperties.SetAutomationId(button, idPrefix + "." + mode.ToString());
-                map[mode] = button;
-                options.Children.Add(button);
-            }
-            return current;
-        }
-
-        private TextBlock AddBoolRow(string labelText, string caption, string idPrefix,
-            Dictionary<bool, Button> map, Action<bool> onSelect)
-        {
-            TextBlock current;
-            WrapPanel options = AddRowShell(labelText, caption, out current);
-
-            bool[] values = new bool[] { false, true };
-            for (int i = 0; i < values.Length; i++)
-            {
-                bool value = values[i];
-                Button button = Theme.OutlinedButton(value ? "开" : "关", delegate { onSelect(value); });
-                button.MinWidth = 80;
-                button.MinHeight = 32;
-                button.Padding = new Thickness(12, 5, 12, 5);
-                button.Margin = new Thickness(0, 0, 8, 6);
-                AutomationProperties.SetAutomationId(button, idPrefix + "." + (value ? "true" : "false"));
-                map[value] = button;
-                options.Children.Add(button);
-            }
-            return current;
-        }
-
-        private Button AddActionRow(string labelText, string caption, string buttonText,
-            string automationId, double width, Action onClick)
-        {
-            TextBlock current;
-            WrapPanel options = AddRowShell(labelText, caption, out current);
-            current.Visibility = Visibility.Collapsed;
-
-            Button button = Theme.OutlinedButton(buttonText, delegate { onClick(); });
-            button.Width = width;
-            button.MinHeight = 32;
-            button.Padding = new Thickness(12, 5, 12, 5);
-            button.Margin = new Thickness(0, 0, 8, 6);
-            AutomationProperties.SetAutomationId(button, automationId);
-            options.Children.Add(button);
-            return button;
-        }
-
-        private WrapPanel AddRowShell(string labelText, string caption, out TextBlock current)
+        private static Grid BuildSettingRow(string labelText, string caption, FrameworkElement control)
         {
             Grid rowGrid = new Grid();
-            rowGrid.Margin = new Thickness(0, 0, 0, 14);
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             StackPanel left = new StackPanel();
+            left.VerticalAlignment = VerticalAlignment.Center;
+
             TextBlock label = new TextBlock();
             label.Text = labelText;
             label.FontSize = 13;
-            label.FontWeight = FontWeights.Bold;
             label.Foreground = Theme.Ink;
             left.Children.Add(label);
-
-            current = new TextBlock();
-            current.FontSize = 11;
-            current.Foreground = Theme.Muted;
-            current.TextWrapping = TextWrapping.Wrap;
-            current.Margin = new Thickness(0, 4, 0, 0);
-            left.Children.Add(current);
 
             if (!string.IsNullOrEmpty(caption))
             {
                 TextBlock hint = new TextBlock();
                 hint.Text = caption;
-                hint.FontSize = 10;
+                hint.FontSize = 11;
                 hint.Foreground = Theme.Muted;
                 hint.TextWrapping = TextWrapping.Wrap;
-                hint.Margin = new Thickness(0, 3, 0, 0);
+                hint.Margin = new Thickness(0, 2, 0, 0);
                 left.Children.Add(hint);
             }
 
             Grid.SetColumn(left, 0);
             rowGrid.Children.Add(left);
 
-            WrapPanel options = new WrapPanel();
-            options.VerticalAlignment = VerticalAlignment.Center;
-            options.Margin = new Thickness(12, 0, 0, 0);
-            Grid.SetColumn(options, 1);
-            rowGrid.Children.Add(options);
+            control.VerticalAlignment = VerticalAlignment.Center;
+            control.Margin = new Thickness(16, 0, 0, 0);
+            Grid.SetColumn(control, 1);
+            rowGrid.Children.Add(control);
 
-            _rowsPanel.Children.Add(rowGrid);
-            return options;
+            return rowGrid;
         }
 
         private static void SyncModeButtons(Dictionary<ThemeMode, Button> map, ThemeMode selected)

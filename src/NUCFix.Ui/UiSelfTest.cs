@@ -880,7 +880,8 @@ namespace NUCFix.Ui
 
                 SolidColorBrush[] all = new SolidColorBrush[]
                 {
-                    Theme.Ink, Theme.Muted, Theme.Line, Theme.Paper, Theme.Green, Theme.Amber, Theme.Red,
+                    Theme.Ink, Theme.Muted, Theme.Line, Theme.LineSubtle, Theme.Paper, Theme.SurfaceSubtle,
+                    Theme.Green, Theme.Amber, Theme.Red,
                     Theme.HeaderMuted, Theme.BarFill, Theme.BarHover, Theme.BarPressed, Theme.TileHover,
                     Theme.TilePressed, Theme.PrimaryHover, Theme.PrimaryPressed, Theme.Header, Theme.HeaderInk,
                     Theme.White, Theme.IconMark, Theme.Accent, Theme.AccentInk, Theme.StatusBadgeFill,
@@ -891,8 +892,32 @@ namespace NUCFix.Ui
                 Check(report, ref failures, unfrozen,
                     "theme: shared brushes stay unfrozen after a button template is realized");
 
+                Check(report, ref failures,
+                    ThemePrefs.RelativeLuminance(new RgbColor(Theme.BarFill.Color.R, Theme.BarFill.Color.G, Theme.BarFill.Color.B))
+                        > ThemePrefs.RelativeLuminance(new RgbColor(Theme.BarHover.Color.R, Theme.BarHover.Color.G, Theme.BarHover.Color.B))
+                    && ThemePrefs.RelativeLuminance(new RgbColor(Theme.BarHover.Color.R, Theme.BarHover.Color.G, Theme.BarHover.Color.B))
+                        > ThemePrefs.RelativeLuminance(new RgbColor(Theme.BarPressed.Color.R, Theme.BarPressed.Color.G, Theme.BarPressed.Color.B))
+                    && ThemePrefs.RelativeLuminance(new RgbColor(Theme.White.Color.R, Theme.White.Color.G, Theme.White.Color.B))
+                        > ThemePrefs.RelativeLuminance(new RgbColor(Theme.TileHover.Color.R, Theme.TileHover.Color.G, Theme.TileHover.Color.B))
+                    && ThemePrefs.RelativeLuminance(new RgbColor(Theme.TileHover.Color.R, Theme.TileHover.Color.G, Theme.TileHover.Color.B))
+                        > ThemePrefs.RelativeLuminance(new RgbColor(Theme.TilePressed.Color.R, Theme.TilePressed.Color.G, Theme.TilePressed.Color.B)),
+                    "theme: light mode hover and pressed states darken monotonically");
+
                 Check(report, ref failures, !ReferenceEquals(Theme.White, Brushes.White),
                     "theme: White is a mutable instance, not the frozen Brushes.White");
+
+                Button optProbe = Theme.OptionButton("opt", null);
+                Button dangerProbe = Theme.DangerOutlinedButton("danger", null);
+                Border subtleProbe = Theme.SubtleCard(new TextBlock());
+                optProbe.Measure(new Size(120, 40));
+                dangerProbe.Measure(new Size(120, 40));
+                Check(report, ref failures,
+                    optProbe.MinHeight == 30 && optProbe.MinWidth == 76
+                    && ReferenceEquals(dangerProbe.BorderBrush, Theme.Red)
+                    && ReferenceEquals(dangerProbe.Foreground, Theme.Red)
+                    && ReferenceEquals(subtleProbe.Background, Theme.SurfaceSubtle)
+                    && ReferenceEquals(subtleProbe.BorderBrush, Theme.LineSubtle),
+                    "theme: OptionButton, DangerOutlinedButton and SubtleCard bind mutable shared brushes");
 
                 Theme.SetOptionSelected(probe, true);
                 Check(report, ref failures, ReferenceEquals(probe.Background, Theme.Accent)
@@ -918,6 +943,8 @@ namespace NUCFix.Ui
                     Theme.Chrome(chromeScroll);
                     chromeScroll.Content = new TextBlock();
                     chromeScroll.Measure(new Size(240, 200));
+                    chromeScroll.Arrange(new Rect(0, 0, 240, 200));
+                    chromeScroll.UpdateLayout();
                     Slider chromeSlider = new Slider();
                     Theme.Chrome(chromeSlider);
                     chromeSlider.Minimum = 0;
@@ -926,10 +953,16 @@ namespace NUCFix.Ui
                     chromeSlider.Measure(new Size(240, 40));
                     chromeSlider.Arrange(new Rect(0, 0, 240, 40));
                     chromeSlider.UpdateLayout();
+                    TextBox chromeBox = new TextBox();
+                    Theme.Chrome(chromeBox);
+                    chromeBox.Text = "FF0000";
+                    chromeBox.Measure(new Size(120, 30));
+                    chromeBox.Arrange(new Rect(0, 0, 120, 30));
+                    chromeBox.UpdateLayout();
                 }
                 catch { chromeLoads = false; }
-                Check(report, ref failures, chromeLoads && !Theme.Accent.IsFrozen,
-                    "theme: chrome templates load when measured without freezing Accent");
+                Check(report, ref failures, chromeLoads && !Theme.Accent.IsFrozen && !Theme.Line.IsFrozen,
+                    "theme: chrome templates load when measured without freezing shared brushes");
 
                 Border surface = Theme.Card(new TextBlock());
                 SolidColorBrush held = (SolidColorBrush)surface.Background;
@@ -1027,7 +1060,8 @@ namespace NUCFix.Ui
                 window.Show();
                 window.UpdateLayout();
                 window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
-                string[] probeNames = new string[] { "Ink", "Muted", "Line", "Paper", "Green", "Amber", "Red",
+                string[] probeNames = new string[] { "Ink", "Muted", "Line", "LineSubtle", "Paper", "SurfaceSubtle",
+                    "Green", "Amber", "Red",
                     "HeaderMuted", "BarFill", "BarHover", "BarPressed", "TileHover", "TilePressed",
                     "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White", "IconMark",
                     "Accent", "AccentInk", "StatusBadgeFill", "StatusBadgeBorder" };
@@ -1092,6 +1126,26 @@ namespace NUCFix.Ui
                 dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "page") == "control",
                     "theme: appSettings back returns to the control page");
+
+                Window shortDlg = ConfirmDialog.CreateDialog(null, "确认", "单行提示", "确定", "取消");
+                Border shortFrame = shortDlg.Content as Border;
+                Window multiDlg = ConfirmDialog.CreateDialog(null, "恢复默认值", "行1\n行2\n行3", "恢复默认值", "取消");
+                Border multiFrame = multiDlg.Content as Border;
+                Check(report, ref failures, shortFrame != null && shortFrame.Width == 400
+                    && ReferenceEquals(shortFrame.Background, Theme.White)
+                    && multiFrame != null && multiFrame.Width == 480
+                    && FindControlById<Button>(multiDlg, "CancelDefaults") != null
+                    && FindControlById<Button>(multiDlg, "ConfirmDefaults") != null,
+                    "confirm: dialog adapts width for multiline bodies and keeps AutomationIds");
+
+                PlaceholderPage placeholder = new PlaceholderPage();
+                placeholder.Show("lighting", "灯效", "键盘背光", "unsupported", true);
+                TextBlock placeholderNote = FindTextBlock(placeholder.Root, "尚未发出任何写请求，请检查与控制服务后端的连接");
+                Check(report, ref failures, placeholderNote != null && placeholderNote.Visibility == Visibility.Collapsed,
+                    "placeholder: unsupported state hides backend connection note");
+                placeholder.Show("lighting", "灯效", "键盘背光", "unknown", false);
+                Check(report, ref failures, placeholderNote != null && placeholderNote.Visibility == Visibility.Visible,
+                    "placeholder: unknown state shows backend connection note");
 
                 window.Close();
                 try { File.Delete(dumpPath); } catch { }
@@ -2158,13 +2212,15 @@ namespace NUCFix.Ui
                     .GetProperty("_appSettingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
                 Check(report, ref failures, appSettingsPage != null && appSettingsPage.ExitButton != null
                     && "退出控制台".Equals(appSettingsPage.ExitButton.Content as string)
-                    && appSettingsPage.ExitButton.Width == 120
+                    && appSettingsPage.ExitButton.MinWidth >= 108
                     && ReferenceEquals(appSettingsPage.ExitButton.Background, Theme.White)
-                    && ReferenceEquals(appSettingsPage.ExitButton.BorderBrush, Theme.Line)
+                    && ReferenceEquals(appSettingsPage.ExitButton.BorderBrush, Theme.Red)
+                    && ReferenceEquals(appSettingsPage.ExitButton.Foreground, Theme.Red)
                     && appSettingsPage.ExitButton.MinHeight == 32
                     && appSettingsPage.RestoreButton != null
+                    && ReferenceEquals(appSettingsPage.RestoreButton.BorderBrush, Theme.Red)
                     && "恢复默认值".Equals(appSettingsPage.RestoreButton.Content as string),
-                    "appSettings: the page offers outlined exit and restore-defaults buttons");
+                    "appSettings: the page offers danger-outlined exit and restore-defaults buttons");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&

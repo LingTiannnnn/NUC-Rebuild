@@ -48,20 +48,25 @@ internal struct DarkSurfaceSet
 {
     public readonly RgbColor Paper;
     public readonly RgbColor Card;
+    public readonly RgbColor SurfaceSubtle;
     public readonly RgbColor Line;
+    public readonly RgbColor LineSubtle;
     public readonly RgbColor BarFill;
     public readonly RgbColor BarHover;
     public readonly RgbColor BarPressed;
     public readonly RgbColor TileHover;
     public readonly RgbColor TilePressed;
 
-    public DarkSurfaceSet(RgbColor paper, RgbColor card, RgbColor line,
+    public DarkSurfaceSet(RgbColor paper, RgbColor card, RgbColor surfaceSubtle,
+        RgbColor line, RgbColor lineSubtle,
         RgbColor barFill, RgbColor barHover, RgbColor barPressed,
         RgbColor tileHover, RgbColor tilePressed)
     {
         Paper = paper;
         Card = card;
+        SurfaceSubtle = surfaceSubtle;
         Line = line;
+        LineSubtle = lineSubtle;
         BarFill = barFill;
         BarHover = barHover;
         BarPressed = barPressed;
@@ -370,7 +375,9 @@ internal static class ThemePrefs
         return new DarkSurfaceSet(
             Blend(new RgbColor(0x16, 0x16, 0x18), tint, 0.08),
             Blend(new RgbColor(0x22, 0x22, 0x26), tint, 0.08),
+            Blend(new RgbColor(0x1B, 0x1B, 0x1F), tint, 0.08),
             Blend(new RgbColor(0x38, 0x38, 0x40), tint, 0.14),
+            Blend(new RgbColor(0x2C, 0x2C, 0x34), tint, 0.12),
             Blend(new RgbColor(0x2C, 0x2C, 0x32), tint, 0.10),
             Blend(new RgbColor(0x37, 0x37, 0x3F), tint, 0.11),
             Blend(new RgbColor(0x42, 0x42, 0x4C), tint, 0.12),

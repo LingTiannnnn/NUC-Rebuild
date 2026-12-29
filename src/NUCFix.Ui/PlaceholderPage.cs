@@ -2,7 +2,6 @@ using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace NUCFix.Ui
 {
@@ -12,6 +11,7 @@ namespace NUCFix.Ui
         private TextBlock _body;
         private TextBlock _summary;
         private TextBlock _reason;
+        private TextBlock _note;
         private Border _badge;
         private TextBlock _badgeText;
 
@@ -32,6 +32,7 @@ namespace NUCFix.Ui
             ShownState = state;
             _title.Text = title;
             _summary.Text = summary;
+            _summary.Visibility = string.IsNullOrEmpty(summary) ? Visibility.Collapsed : Visibility.Visible;
 
             if (state == "unsupported")
             {
@@ -41,6 +42,7 @@ namespace NUCFix.Ui
                 _badgeText.Foreground = Theme.Red;
                 _body.Text = "本机不支持「" + title + "」的所需能力。";
                 _reason.Text = "能力目录中的项目需要本机缺失的特性。";
+                _note.Visibility = Visibility.Collapsed;
             }
             else if (state == "unknown")
             {
@@ -59,6 +61,7 @@ namespace NUCFix.Ui
                     _body.Text = "Core 未提供「" + title + "」的能力目录。";
                     _reason.Text = "等待 Core 提供能力目录。";
                 }
+                _note.Visibility = Visibility.Visible;
             }
             else if (state == "ready")
             {
@@ -66,6 +69,7 @@ namespace NUCFix.Ui
                 _badgeText.Text = "";
                 _body.Text = "「" + title + "」的控制项已接管。";
                 _reason.Text = "";
+                _note.Visibility = Visibility.Collapsed;
             }
             else
             {
@@ -75,6 +79,7 @@ namespace NUCFix.Ui
                 _badgeText.Foreground = Theme.Amber;
                 _body.Text = "「" + title + "」的控制项尚未接入。";
                 _reason.Text = "";
+                _note.Visibility = Visibility.Visible;
             }
             _reason.Visibility = _reason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -89,58 +94,77 @@ namespace NUCFix.Ui
             card.Background = Theme.White;
             card.BorderBrush = Theme.Line;
             card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(6);
             card.Margin = new Thickness(18, 14, 18, 0);
             card.Padding = new Thickness(20);
+            card.SnapsToDevicePixels = true;
 
             StackPanel content = new StackPanel();
-
-            DockPanel header = new DockPanel();
-            header.LastChildFill = false;
-            _title = new TextBlock();
-            _title.Text = "分组";
-            _title.FontSize = 20;
-            _title.FontWeight = FontWeights.Bold;
-            _title.Foreground = Theme.Ink;
-            _title.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(_title, Dock.Left);
-            header.Children.Add(_title);
+            content.HorizontalAlignment = HorizontalAlignment.Stretch;
 
             _badge = Theme.Badge("未接管", Theme.Amber, Theme.Amber);
             _badgeText = _badge.Child as TextBlock;
-            DockPanel.SetDock(_badge, Dock.Right);
-            header.Children.Add(_badge);
+            _badge.HorizontalAlignment = HorizontalAlignment.Center;
+            _badge.Margin = new Thickness(0, 0, 0, 10);
+            content.Children.Add(_badge);
 
-            content.Children.Add(header);
+            _title = new TextBlock();
+            _title.Text = "分组";
+            _title.FontSize = 18;
+            _title.FontWeight = FontWeights.Bold;
+            _title.Foreground = Theme.Ink;
+            _title.TextAlignment = TextAlignment.Center;
+            content.Children.Add(_title);
+
+            _summary = new TextBlock();
+            _summary.FontSize = 12;
+            _summary.Foreground = Theme.Muted;
+            _summary.TextWrapping = TextWrapping.Wrap;
+            _summary.TextAlignment = TextAlignment.Center;
+            _summary.Margin = new Thickness(0, 4, 0, 0);
+            content.Children.Add(_summary);
+
+            Border divider = new Border();
+            divider.Height = 1;
+            divider.Background = Theme.LineSubtle;
+            divider.Margin = new Thickness(0, 14, 0, 14);
+            content.Children.Add(divider);
 
             _body = new TextBlock();
             _body.FontSize = 13;
             _body.Foreground = Theme.Ink;
             _body.TextWrapping = TextWrapping.Wrap;
-            _body.Margin = new Thickness(0, 22, 0, 0);
+            _body.TextAlignment = TextAlignment.Center;
             content.Children.Add(_body);
 
-            _summary = new TextBlock();
-            _summary.FontSize = 11;
-            _summary.Foreground = Theme.Muted;
-            _summary.TextWrapping = TextWrapping.Wrap;
-            _summary.Margin = new Thickness(0, 8, 0, 0);
-            content.Children.Add(_summary);
-
             _reason = new TextBlock();
-            _reason.FontSize = 11;
+            _reason.FontSize = 12;
             _reason.Foreground = Theme.Muted;
             _reason.TextWrapping = TextWrapping.Wrap;
-            _reason.Margin = new Thickness(0, 12, 0, 0);
+            _reason.TextAlignment = TextAlignment.Center;
+            _reason.Margin = new Thickness(0, 6, 0, 0);
             content.Children.Add(_reason);
 
-            TextBlock note = new TextBlock();
-            note.Text = "尚未发出任何写请求，请检查与控制服务后端的连接";
-            note.FontSize = 11;
-            note.Foreground = Theme.Muted;
-            note.Margin = new Thickness(0, 24, 0, 0);
-            content.Children.Add(note);
+            _note = new TextBlock();
+            _note.Text = "尚未发出任何写请求，请检查与控制服务后端的连接";
+            _note.FontSize = 11;
+            _note.Foreground = Theme.Muted;
+            _note.TextWrapping = TextWrapping.Wrap;
+            _note.TextAlignment = TextAlignment.Center;
+            _note.Margin = new Thickness(0, 14, 0, 0);
+            content.Children.Add(_note);
 
-            card.Child = content;
+            Border emptyBox = Theme.SubtleCard(content);
+            emptyBox.MaxWidth = 420;
+            emptyBox.MinWidth = 320;
+            emptyBox.Padding = new Thickness(24, 22, 24, 22);
+            emptyBox.HorizontalAlignment = HorizontalAlignment.Center;
+            emptyBox.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid centerHost = new Grid();
+            centerHost.Children.Add(emptyBox);
+            card.Child = centerHost;
+
             Grid.SetRow(card, 0);
             root.Children.Add(card);
 

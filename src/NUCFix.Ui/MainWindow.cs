@@ -38,6 +38,7 @@ namespace NUCFix.Ui
 
         private ContentControl _host;
         private TextBlock _statusText;
+        private Border _statusDot;
         private Border _statusBadge;
         private TextBlock _subtitleText;
         private Button _retryButton;
@@ -439,29 +440,44 @@ namespace NUCFix.Ui
         {
             Border header = new Border();
             header.Background = Theme.Header;
-            header.Padding = new Thickness(18, 14, 18, 14);
+            header.Padding = new Thickness(18, 10, 18, 10);
+            header.MinHeight = 48;
 
             DockPanel panel = new DockPanel();
-            panel.LastChildFill = false;
+            panel.LastChildFill = true;
+
+            _statusDot = new Border();
+            _statusDot.Width = 6;
+            _statusDot.Height = 6;
+            _statusDot.CornerRadius = new CornerRadius(3);
+            _statusDot.Background = Theme.Amber;
+            _statusDot.VerticalAlignment = VerticalAlignment.Center;
+            _statusDot.Margin = new Thickness(0, 0, 7, 0);
+            _statusDot.SnapsToDevicePixels = true;
 
             _statusText = new TextBlock();
             _statusText.Text = "正在连接控制服务…";
-            _statusText.FontSize = 14;
+            _statusText.FontSize = 12;
             _statusText.FontWeight = FontWeights.Bold;
             _statusText.Foreground = Theme.Amber;
             _statusText.VerticalAlignment = VerticalAlignment.Center;
-            _statusText.HorizontalAlignment = HorizontalAlignment.Center;
-            _statusText.TextAlignment = TextAlignment.Center;
-            _statusText.MaxWidth = 480;
+            _statusText.MaxWidth = 360;
             _statusText.TextTrimming = TextTrimming.CharacterEllipsis;
             AutomationProperties.SetAutomationId(_statusText, "StatusText");
+
+            StackPanel statusRow = new StackPanel();
+            statusRow.Orientation = Orientation.Horizontal;
+            statusRow.VerticalAlignment = VerticalAlignment.Center;
+            statusRow.Children.Add(_statusDot);
+            statusRow.Children.Add(_statusText);
 
             _statusBadge = new Border();
             _statusBadge.Background = Theme.StatusBadgeFill;
             _statusBadge.BorderBrush = Theme.StatusBadgeBorder;
+            _statusBadge.CornerRadius = new CornerRadius(4);
             _statusBadge.VerticalAlignment = VerticalAlignment.Center;
             _statusBadge.SnapsToDevicePixels = true;
-            _statusBadge.Child = _statusText;
+            _statusBadge.Child = statusRow;
             UpdateHeaderBadgeChrome();
             DockPanel.SetDock(_statusBadge, Dock.Right);
             panel.Children.Add(_statusBadge);
@@ -471,32 +487,70 @@ namespace NUCFix.Ui
             _retryButton.Height = 26;
             _retryButton.Padding = new Thickness(10, 0, 10, 0);
             _retryButton.FontSize = 11;
-            _retryButton.Margin = new Thickness(0, 0, 12, 0);
+            _retryButton.Margin = new Thickness(0, 0, 10, 0);
             _retryButton.VerticalAlignment = VerticalAlignment.Center;
             _retryButton.Visibility = Visibility.Collapsed;
             AutomationProperties.SetAutomationId(_retryButton, "RetryConnection");
             DockPanel.SetDock(_retryButton, Dock.Right);
             panel.Children.Add(_retryButton);
 
-            StackPanel titles = new StackPanel();
+            Grid titles = new Grid();
+            titles.VerticalAlignment = VerticalAlignment.Center;
+            titles.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
             TextBlock title = new TextBlock();
             title.Text = SystemInfo.ProductTitle;
-            title.FontSize = 20;
+            title.FontSize = 15;
             title.FontWeight = FontWeights.Bold;
             title.Foreground = Theme.HeaderInk;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(title, 0);
+            titles.Children.Add(title);
+
+            string compactOs = CompactWindowsDisplay(SystemInfo.WindowsDisplay);
             _subtitleText = new TextBlock();
-            _subtitleText.Text = SystemInfo.WindowsDisplay;
+            _subtitleText.Text = compactOs.Length > 0 ? "·  " + compactOs : "";
             _subtitleText.FontSize = 11;
             _subtitleText.Foreground = Theme.HeaderMuted;
-            _subtitleText.Margin = new Thickness(0, 3, 0, 0);
-            titles.Children.Add(title);
+            _subtitleText.VerticalAlignment = VerticalAlignment.Center;
+            _subtitleText.Margin = new Thickness(10, 1, 14, 0);
+            _subtitleText.TextTrimming = TextTrimming.CharacterEllipsis;
+            if (!string.IsNullOrEmpty(SystemInfo.WindowsDisplay))
+                _subtitleText.ToolTip = SystemInfo.WindowsDisplay;
+            Grid.SetColumn(_subtitleText, 1);
             titles.Children.Add(_subtitleText);
 
-            DockPanel.SetDock(titles, Dock.Left);
             panel.Children.Add(titles);
 
             header.Child = panel;
             return header;
+        }
+
+        private static string CompactWindowsDisplay(string full)
+        {
+            if (string.IsNullOrEmpty(full)) return "";
+            string trimmed = full.Trim();
+            string major = "";
+            if (trimmed.IndexOf("Windows 11", StringComparison.OrdinalIgnoreCase) >= 0) major = "Win11";
+            else if (trimmed.IndexOf("Windows 10", StringComparison.OrdinalIgnoreCase) >= 0) major = "Win10";
+            if (major.Length == 0) return trimmed;
+
+            string[] parts = trimmed.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            string release = "";
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i];
+                if (part.Length == 4
+                    && char.IsDigit(part[0]) && char.IsDigit(part[1])
+                    && (part[2] == 'H' || part[2] == 'h')
+                    && char.IsDigit(part[3]))
+                {
+                    release = part.ToUpperInvariant();
+                    break;
+                }
+            }
+            return release.Length > 0 ? major + " " + release : major;
         }
 
         private void UpdateHeaderBadgeChrome()
@@ -505,7 +559,7 @@ namespace NUCFix.Ui
             if (Theme.FollowAccent)
             {
                 _statusBadge.BorderThickness = new Thickness(1);
-                _statusBadge.Padding = new Thickness(9, 2, 9, 4);
+                _statusBadge.Padding = new Thickness(9, 3, 9, 4);
             }
             else
             {
@@ -1062,15 +1116,18 @@ namespace NUCFix.Ui
         {
             if (_statusText == null) return;
             _statusText.Text = UiState.StatusText(_snapshot, _phase);
+            SolidColorBrush statusBrush;
             if (_phase == "timeout")
             {
-                _statusText.Foreground = Theme.Alert;
+                statusBrush = Theme.Alert;
             }
             else
             {
                 StatusLevel level = UiState.Level(_snapshot, _phase);
-                _statusText.Foreground = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+                statusBrush = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
             }
+            _statusText.Foreground = statusBrush;
+            if (_statusDot != null) _statusDot.Background = statusBrush;
             if (_retryButton != null)
                 _retryButton.Visibility = _phase == "timeout" ? Visibility.Visible : Visibility.Collapsed;
         }
