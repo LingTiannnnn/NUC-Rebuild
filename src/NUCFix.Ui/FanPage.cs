@@ -77,6 +77,7 @@ namespace NUCFix.Ui
         private Button _curveRestore;
         private List<CurveTable> _presetTables = new List<CurveTable>();
         private string _presetError = "未配置推荐预设";
+        private ConfirmPrompt _presetConfirm;
 
         private Dictionary<string, object> _snapshot;
         private bool _connected;
@@ -300,6 +301,11 @@ namespace NUCFix.Ui
             if (_status != null) UpdateStatus();
         }
 
+        public void SetPresetConfirm(ConfirmPrompt confirm)
+        {
+            _presetConfirm = confirm;
+        }
+
         public bool ApplyRecommendedPreset()
         {
             if (CurveLocked || _applying || PresetProblem() != null) return false;
@@ -308,6 +314,13 @@ namespace NUCFix.Ui
             CurveTable cpuTable = FindTable(_presetTables, 1, "Cpu");
             CurveTable gpuTable = FindTable(_presetTables, 1, "Gpu");
             if (cpuEdit == null || gpuEdit == null || cpuTable == null || gpuTable == null) return false;
+
+            if ((cpuEdit.Changed || gpuEdit.Changed) && _presetConfirm != null)
+            {
+                string body = "性能档 CPU 或 GPU 风扇曲线已有未应用的手动修改。\n套用推荐预设将覆盖这些修改（仅暂存，仍需点击「应用更改」提交）。";
+                if (!_presetConfirm("覆盖未应用的修改", body, "覆盖并套用", "取消"))
+                    return false;
+            }
 
             ApplyPresetTable(cpuEdit, cpuTable);
             ApplyPresetTable(gpuEdit, gpuTable);
@@ -531,7 +544,7 @@ namespace NUCFix.Ui
             rightActions.Orientation = Orientation.Horizontal;
             rightActions.VerticalAlignment = VerticalAlignment.Center;
 
-            _curvePreset = Theme.OutlinedButton("应用推荐预设", delegate { ApplyRecommendedPreset(); });
+            _curvePreset = Theme.OutlinedButton("性能档推荐预设", delegate { ApplyRecommendedPreset(); });
             _curvePreset.MinWidth = 96;
             _curvePreset.MinHeight = 28;
             _curvePreset.Padding = new Thickness(10, 2, 10, 2);
@@ -755,10 +768,17 @@ namespace NUCFix.Ui
             RenderSelector(_curveModeOptions, new string[] { "1", "2", "3" },
                 _curveMode.ToString(CultureInfo.InvariantCulture), "Fan.Curve.Mode.",
                 delegate(string value) { SelectCurveMode(int.Parse(value, CultureInfo.InvariantCulture)); },
-                delegate(string value) { return UiState.FanModeText(int.Parse(value, CultureInfo.InvariantCulture)); });
+                delegate(string value)
+                {
+                    int mode = int.Parse(value, CultureInfo.InvariantCulture);
+                    return UiState.FanModeText(mode) + (ModeHasChanges(mode) ? " ·" : "");
+                });
             RenderSelector(_curveTypeOptions, new string[] { "Cpu", "Gpu" }, _curveType, "Fan.Curve.Type.",
                 delegate(string value) { SelectCurveType(value); },
-                delegate(string value) { return value == "Cpu" ? "CPU" : "GPU"; });
+                delegate(string value)
+                {
+                    return (value == "Cpu" ? "CPU" : "GPU") + (TableHasChanges(_curveMode, value) ? " ·" : "");
+                });
 
             CurveEdit edit = CurrentEdit();
             if (!_curveDefaultsKnown)
@@ -997,6 +1017,17 @@ namespace NUCFix.Ui
                 if (edit.Mode == mode && edit.Type == type) return edit;
             }
             return null;
+        }
+
+        private bool ModeHasChanges(int mode)
+        {
+            return TableHasChanges(mode, "Cpu") || TableHasChanges(mode, "Gpu");
+        }
+
+        private bool TableHasChanges(int mode, string type)
+        {
+            CurveEdit edit = FindEdit(mode, type);
+            return edit != null && edit.Changed;
         }
 
         private static CurveTable FindTable(List<CurveTable> tables, int mode, string type)

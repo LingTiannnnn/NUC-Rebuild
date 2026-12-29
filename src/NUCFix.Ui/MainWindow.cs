@@ -216,6 +216,10 @@ namespace NUCFix.Ui
                 {
                     _fanPageStore = new FanPage();
                     _fanPageStore.SetRecommendedPreset(_defaults.RecommendedFanCurves, _defaults.RecommendedError);
+                    _fanPageStore.SetPresetConfirm(delegate(string title, string body, string confirmText, string cancelText)
+                    {
+                        return _confirmPrompt(title, body, confirmText, cancelText);
+                    });
                     _fanPageStore.ApplyRequested += delegate(List<KeyValuePair<string, string>> writes) { StartFanApply(writes); };
                     _fanPageStore.BackRequested += delegate { BackToControl(); };
                     _fanPageStore.ProfileConfigRequested += delegate { OpenProfileConfigFromFan(); };

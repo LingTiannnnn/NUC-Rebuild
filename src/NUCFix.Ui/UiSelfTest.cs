@@ -3990,6 +3990,88 @@ namespace NUCFix.Ui
             chart.SetEnabled(false);
             Check(report, ref failures, (int)dragRowField.GetValue(chart) == -1,
                 "fan chart: disabling chart cancels active drag");
+
+            FanPage guardPage = new FanPage();
+            guardPage.SetRecommendedPreset(validPreset, "");
+            guardPage.Show(FanSnapshot(), true, false, false);
+            Button presetButton = FindControlById<Button>(guardPage.Root, "Fan.Curve.Preset");
+            Button mode1Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.1");
+            Button mode2Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.2");
+            Button cpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Cpu");
+            Button gpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Gpu");
+            Check(report, ref failures, presetButton != null &&
+                Convert.ToString(presetButton.Content, CultureInfo.InvariantCulture) == "性能档推荐预设" &&
+                mode1Btn != null && Convert.ToString(mode1Btn.Content, CultureInfo.InvariantCulture) == "性能" &&
+                cpuBtn != null && Convert.ToString(cpuBtn.Content, CultureInfo.InvariantCulture) == "CPU" &&
+                gpuBtn != null && Convert.ToString(gpuBtn.Content, CultureInfo.InvariantCulture) == "GPU",
+                "fan: preset label scopes to performance and clean selectors have no dirty marker");
+
+            int confirmCalls = 0;
+            bool confirmReply = false;
+            guardPage.SetPresetConfirm(delegate(string title, string body, string confirmText, string cancelText)
+            {
+                confirmCalls++;
+                return confirmReply;
+            });
+
+            // Editing only mode 2 (Standard) must not prompt when applying Performance preset.
+            guardPage.SelectCurveMode(2);
+            guardPage.NudgeCurve("duty", 10);
+            mode1Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.1");
+            mode2Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.2");
+            cpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Cpu");
+            gpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Gpu");
+            Check(report, ref failures,
+                mode1Btn != null && Convert.ToString(mode1Btn.Content, CultureInfo.InvariantCulture) == "性能" &&
+                mode2Btn != null && Convert.ToString(mode2Btn.Content, CultureInfo.InvariantCulture) == "标准 ·" &&
+                cpuBtn != null && Convert.ToString(cpuBtn.Content, CultureInfo.InvariantCulture) == "CPU ·" &&
+                gpuBtn != null && Convert.ToString(gpuBtn.Content, CultureInfo.InvariantCulture) == "GPU",
+                "fan: selector buttons append dirty dot only for mode/table with staged edits");
+            Check(report, ref failures, guardPage.ApplyRecommendedPreset() &&
+                confirmCalls == 0 && guardPage.CurveMode == 1,
+                "fan: clean performance tables apply preset without confirmation even when standard mode is dirty");
+
+            // Now Performance CPU/GPU are dirty; cancel must leave them untouched, confirm must apply.
+            guardPage.Show(FanSnapshot(), true, false, false);
+            guardPage.NudgeCurve("duty", 20);
+            string beforeCancel = guardPage.CurveRowText(1);
+            confirmCalls = 0;
+            confirmReply = false;
+            guardPage.SelectCurveMode(2);
+            mode1Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.1");
+            cpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Cpu");
+            Check(report, ref failures,
+                mode1Btn != null && Convert.ToString(mode1Btn.Content, CultureInfo.InvariantCulture) == "性能 ·" &&
+                cpuBtn != null && Convert.ToString(cpuBtn.Content, CultureInfo.InvariantCulture) == "CPU",
+                "fan: switching to clean mode keeps dot on dirty mode button and hides it on clean type button");
+            Check(report, ref failures, !guardPage.ApplyRecommendedPreset() &&
+                confirmCalls == 1 && guardPage.CurveMode == 2 &&
+                guardPage.SelectCurveMode(1) && guardPage.CurveRowText(1) == beforeCancel,
+                "fan: cancelling preset overwrite keeps staged performance edits and current mode");
+            confirmReply = true;
+            guardPage.SelectCurveMode(2);
+            Check(report, ref failures, guardPage.ApplyRecommendedPreset() &&
+                confirmCalls == 2 && guardPage.CurveMode == 1 &&
+                guardPage.CurveRowText(1) != beforeCancel &&
+                guardPage.PendingChanges().Count == 2,
+                "fan: confirming preset overwrite switches to performance and applies preset tables");
+            guardPage.RestoreCurveTable();
+            cpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Cpu");
+            gpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Gpu");
+            mode1Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.1");
+            Check(report, ref failures,
+                cpuBtn != null && Convert.ToString(cpuBtn.Content, CultureInfo.InvariantCulture) == "CPU" &&
+                gpuBtn != null && Convert.ToString(gpuBtn.Content, CultureInfo.InvariantCulture) == "GPU ·" &&
+                mode1Btn != null && Convert.ToString(mode1Btn.Content, CultureInfo.InvariantCulture) == "性能 ·",
+                "fan: restoring cpu clears cpu dot while keeping mode dot for dirty gpu table");
+            guardPage.SelectCurveType("Gpu");
+            guardPage.RestoreCurveTable();
+            gpuBtn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Type.Gpu");
+            mode1Btn = FindControlById<Button>(guardPage.Root, "Fan.Curve.Mode.1");
+            Check(report, ref failures,
+                gpuBtn != null && Convert.ToString(gpuBtn.Content, CultureInfo.InvariantCulture) == "GPU" &&
+                mode1Btn != null && Convert.ToString(mode1Btn.Content, CultureInfo.InvariantCulture) == "性能",
+                "fan: restoring last dirty table clears both type and mode dots");
         }
 
         private static void FanNavigationTest(StringBuilder report, ref int failures)
@@ -4032,6 +4114,20 @@ namespace NUCFix.Ui
                     BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null) as ProfileConfigPage;
                 Check(report, ref failures, fanPage != null && fanPage.NudgeCurve("duty", 20),
                     "fan navigation: curve edit stages before opening profile config");
+
+                string baseCpu = FanCurveText();
+                string presetCpu = baseCpu.Replace("71/41/60;", "71/41/70;");
+                string presetGpu = presetCpu.Replace("|Cpu|", "|Gpu|");
+                fanPage.SetRecommendedPreset(new List<string> { presetCpu, presetGpu }, "");
+                int mainConfirmCalls = 0;
+                window.SetConfirmPrompt(delegate(string title, string body, string confirmText, string cancelText)
+                {
+                    mainConfirmCalls++;
+                    return false;
+                });
+                Check(report, ref failures, !fanPage.ApplyRecommendedPreset() &&
+                    mainConfirmCalls == 1 && fanPage.CurveStagedCount == 1,
+                    "fan navigation: main window wires fan preset overwrite through confirm prompt");
 
                 CallWindow(window, "OpenProfileConfigFromFan");
                 dump = ReadDump(dumpPath);
