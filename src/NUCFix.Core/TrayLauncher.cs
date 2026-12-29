@@ -13,6 +13,7 @@ namespace NUCFix.Core
     internal sealed class TrayLauncher : IDisposable
     {
         private const string TrayExeName = "NUCFix.Tray.exe";
+        private const string TrayProcessName = "NUCFix.Tray";
 
         private const int JobObjectExtendedLimitInformation = 9;
         private const uint JobObjectLimitKillOnJobClose = 0x2000;
@@ -29,6 +30,8 @@ namespace NUCFix.Core
         private const int TokenPrimary = 1;
         private const int TickIntervalSeconds = 5;
         private const int FailureCooldownSeconds = 5;
+        private const int ShortLivedSeconds = 30;
+        private const int MaxBackoffSeconds = 60;
 
         private readonly Logger _log;
         private readonly string _exePath;
@@ -38,6 +41,8 @@ namespace NUCFix.Core
         private readonly HashSet<int> _pending = new HashSet<int>();
         private readonly HashSet<int> _recheck = new HashSet<int>();
         private readonly Dictionary<int, DateTime> _failedAt = new Dictionary<int, DateTime>();
+        private readonly Dictionary<int, DateTime> _lastLaunchUtc = new Dictionary<int, DateTime>();
+        private readonly Dictionary<int, int> _shortExitCount = new Dictionary<int, int>();
         private DateTime _lastTickUtc = DateTime.MinValue;
         private IntPtr _job;
         private bool _missingLogged;
@@ -98,8 +103,33 @@ namespace NUCFix.Core
             {
                 if (_disposed) return;
 
+                DateTime now = DateTime.UtcNow;
                 int pid;
-                if (_pids.TryGetValue(sessionId, out pid) && IsAlive(pid)) return;
+                if (_pids.TryGetValue(sessionId, out pid))
+                {
+                    if (IsAlive(pid))
+                    {
+                        ClearStabilityIfReady(sessionId, now);
+                        return;
+                    }
+                    _pids.Remove(sessionId);
+                    DateTime launchedAt;
+                    if (_lastLaunchUtc.TryGetValue(sessionId, out launchedAt))
+                    {
+                        _lastLaunchUtc.Remove(sessionId);
+                        if ((now - launchedAt).TotalSeconds < ShortLivedSeconds)
+                        {
+                            int count;
+                            _shortExitCount.TryGetValue(sessionId, out count);
+                            _shortExitCount[sessionId] = count < 10 ? count + 1 : 10;
+                            _failedAt[sessionId] = now;
+                        }
+                        else
+                        {
+                            _shortExitCount.Remove(sessionId);
+                        }
+                    }
+                }
                 if (_pending.Contains(sessionId))
                 {
                     if (force) _recheck.Add(sessionId);
@@ -108,7 +138,10 @@ namespace NUCFix.Core
 
                 DateTime failedAt;
                 bool hasFailure = _failedAt.TryGetValue(sessionId, out failedAt);
-                if (ShouldSkipForCooldown(force, hasFailure, failedAt, DateTime.UtcNow)) return;
+                int shortExits;
+                _shortExitCount.TryGetValue(sessionId, out shortExits);
+                if (ShouldSkipForCooldown(force, hasFailure, failedAt, now,
+                        ShortExitCooldownSeconds(shortExits))) return;
 
                 _failedAt.Remove(sessionId);
                 _recheck.Remove(sessionId);
@@ -141,31 +174,77 @@ namespace NUCFix.Core
             {
                 if (_disposed) return;
                 int pid;
-                if (_pids.TryGetValue(sessionId, out pid) && IsAlive(pid)) return;
+                if (_pids.TryGetValue(sessionId, out pid) && IsAlive(pid))
+                {
+                    ClearStabilityIfReady(sessionId, now);
+                    return;
+                }
                 if (_pending.Contains(sessionId)) return;
             }
 
             if (!HasActiveInteractiveUser(sessionId)) return;
+
+            int existingPid = FindRunningTrayPid(sessionId);
+            if (existingPid > 0)
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _pids[sessionId] = existingPid;
+                    _lastLaunchUtc.Remove(sessionId);
+                }
+                return;
+            }
+
             Ensure(sessionId, false);
         }
 
         internal static bool ShouldSkipForCooldown(
             bool force, bool hasFailure, DateTime failedAtUtc, DateTime nowUtc)
         {
+            return ShouldSkipForCooldown(force, hasFailure, failedAtUtc, nowUtc, FailureCooldownSeconds);
+        }
+
+        internal static bool ShouldSkipForCooldown(
+            bool force, bool hasFailure, DateTime failedAtUtc, DateTime nowUtc, int cooldownSeconds)
+        {
             if (force || !hasFailure) return false;
-            return (nowUtc - failedAtUtc).TotalSeconds < FailureCooldownSeconds;
+            return (nowUtc - failedAtUtc).TotalSeconds < cooldownSeconds;
+        }
+
+        internal static int ShortExitCooldownSeconds(int consecutiveShortExits)
+        {
+            if (consecutiveShortExits <= 0) return FailureCooldownSeconds;
+            int seconds = FailureCooldownSeconds;
+            for (int i = 0; i < consecutiveShortExits && seconds < MaxBackoffSeconds; i++)
+            {
+                seconds *= 2;
+            }
+            return seconds > MaxBackoffSeconds ? MaxBackoffSeconds : seconds;
+        }
+
+        private void ClearStabilityIfReady(int sessionId, DateTime nowUtc)
+        {
+            DateTime launchedAt;
+            if (_lastLaunchUtc.TryGetValue(sessionId, out launchedAt)
+                && (nowUtc - launchedAt).TotalSeconds >= ShortLivedSeconds)
+            {
+                _shortExitCount.Remove(sessionId);
+                _failedAt.Remove(sessionId);
+            }
         }
 
         public void Dispose()
         {
+            IntPtr job;
             lock (_gate)
             {
                 if (_disposed) return;
                 _disposed = true;
+                job = _job;
+                _job = IntPtr.Zero;
             }
 
-            IntPtr job = _job;
-            _job = IntPtr.Zero;
             if (job != IntPtr.Zero) NativeMethods.CloseHandle(job);
         }
 
@@ -203,10 +282,19 @@ namespace NUCFix.Core
                         _log.Write("tray: Process.Start returned null");
                         return;
                     }
-                    AssignToJob(process.Id);
-                    lock (_gate) _pids[sessionId] = process.Id;
-                    _log.Write("tray: started pid=" + process.Id + " session=" + sessionId
-                        + " args=" + info.Arguments);
+                    if (AssignToJob(process.Id))
+                    {
+                        lock (_gate)
+                        {
+                            if (!_disposed)
+                            {
+                                _pids[sessionId] = process.Id;
+                                _lastLaunchUtc[sessionId] = DateTime.UtcNow;
+                            }
+                        }
+                        _log.Write("tray: started pid=" + process.Id + " session=" + sessionId
+                            + " args=" + info.Arguments);
+                    }
                 }
             }
             catch (Exception ex)
@@ -223,17 +311,36 @@ namespace NUCFix.Core
                 for (int attempt = 0; attempt < 3; attempt++)
                 {
                     if (attempt > 0) Thread.Sleep(1000);
-                    if (_disposed) return;
+                    lock (_gate)
+                    {
+                        if (_disposed)
+                        {
+                            _pending.Remove(sessionId);
+                            _recheck.Remove(sessionId);
+                            return;
+                        }
+                    }
 
                     int pid;
                     if (TryLaunchInSession(sessionId, out pid, out error))
                     {
-                        AssignToJob(pid);
+                        if (!AssignToJob(pid))
+                        {
+                            lock (_gate)
+                            {
+                                _pending.Remove(sessionId);
+                                _recheck.Remove(sessionId);
+                            }
+                            _log.Write("tray: terminated post-dispose pid=" + pid + " session=" + sessionId);
+                            return;
+                        }
                         lock (_gate)
                         {
-                            _pids[sessionId] = pid;
                             _pending.Remove(sessionId);
                             _recheck.Remove(sessionId);
+                            if (_disposed) return;
+                            _pids[sessionId] = pid;
+                            _lastLaunchUtc[sessionId] = DateTime.UtcNow;
                             _failedAt.Remove(sessionId);
                         }
                         _log.Write("tray: started pid=" + pid + " session=" + sessionId);
@@ -407,23 +514,68 @@ namespace NUCFix.Core
             }
         }
 
-        private void AssignToJob(int pid)
+        private bool AssignToJob(int pid)
         {
-            if (_job == IntPtr.Zero) return;
+            bool shouldTerminate = false;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    shouldTerminate = true;
+                }
+                else if (_job != IntPtr.Zero)
+                {
+                    IntPtr process = NativeMethods.OpenProcess(ProcessSetQuota | ProcessTerminate, false, pid);
+                    if (process == IntPtr.Zero)
+                    {
+                        _log.Write("tray: job open failed pid=" + pid + " error="
+                            + Marshal.GetLastWin32Error());
+                        return true;
+                    }
 
-            IntPtr process = NativeMethods.OpenProcess(ProcessSetQuota | ProcessTerminate, false, pid);
+                    try
+                    {
+                        if (!NativeMethods.AssignProcessToJobObject(_job, process))
+                        {
+                            _log.Write("tray: job assign failed pid=" + pid + " error="
+                                + Marshal.GetLastWin32Error());
+                        }
+                    }
+                    finally
+                    {
+                        NativeMethods.CloseHandle(process);
+                    }
+                    return true;
+                }
+                else
+                {
+                    return true;
+                }
+            }
+
+            if (shouldTerminate)
+            {
+                TerminatePid(pid);
+                return false;
+            }
+            return true;
+        }
+
+        private void TerminatePid(int pid)
+        {
+            IntPtr process = NativeMethods.OpenProcess(ProcessTerminate, false, pid);
             if (process == IntPtr.Zero)
             {
-                _log.Write("tray: job open failed pid=" + pid + " error="
+                _log.Write("tray: terminate skipped pid=" + pid + " error="
                     + Marshal.GetLastWin32Error());
                 return;
             }
 
             try
             {
-                if (!NativeMethods.AssignProcessToJobObject(_job, process))
+                if (!NativeMethods.TerminateProcess(process, 0))
                 {
-                    _log.Write("tray: job assign failed pid=" + pid + " error="
+                    _log.Write("tray: terminate failed pid=" + pid + " error="
                         + Marshal.GetLastWin32Error());
                 }
             }
@@ -431,6 +583,42 @@ namespace NUCFix.Core
             {
                 NativeMethods.CloseHandle(process);
             }
+        }
+
+        internal static int FindRunningTrayPid(int sessionId)
+        {
+            Process[] processes = null;
+            try
+            {
+                processes = Process.GetProcessesByName(TrayProcessName);
+                for (int i = 0; i < processes.Length; i++)
+                {
+                    Process process = processes[i];
+                    if (process == null) continue;
+                    try
+                    {
+                        if (!process.HasExited && process.SessionId == sessionId)
+                            return process.Id;
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (processes != null)
+                {
+                    for (int i = 0; i < processes.Length; i++)
+                    {
+                        if (processes[i] != null) processes[i].Dispose();
+                    }
+                }
+            }
+            return 0;
         }
 
         private static bool IsAlive(int pid)
@@ -538,6 +726,9 @@ namespace NUCFix.Core
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern bool CloseHandle(IntPtr handle);

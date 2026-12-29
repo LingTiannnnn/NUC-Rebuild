@@ -2635,6 +2635,23 @@ namespace NUCFix.Core
                 "tray cooldown: allows retry after cooldown expires");
             Check(!TrayLauncher.ShouldSkipForCooldown(false, false, DateTime.MinValue, now),
                 "tray cooldown: allows launch when no prior failure recorded");
+            Check(TrayLauncher.ShortExitCooldownSeconds(0) == 5
+                && TrayLauncher.ShortExitCooldownSeconds(1) == 10
+                && TrayLauncher.ShortExitCooldownSeconds(2) == 20
+                && TrayLauncher.ShortExitCooldownSeconds(3) == 40
+                && TrayLauncher.ShortExitCooldownSeconds(4) == 60
+                && TrayLauncher.ShortExitCooldownSeconds(10) == 60,
+                "tray cooldown: short-lived exits back off exponentially up to 60s");
+            Check(TrayLauncher.ShouldSkipForCooldown(false, true, now.AddSeconds(-8), now, 10)
+                && !TrayLauncher.ShouldSkipForCooldown(false, true, now.AddSeconds(-11), now, 10),
+                "tray cooldown: custom backoff duration is enforced");
+            Check(TrayLauncher.FindRunningTrayPid(-999) == 0,
+                "tray external detection: unmatched session returns 0 and disposes handles");
+            TrayLauncher launcher = new TrayLauncher(new Logger(false), "");
+            launcher.Dispose();
+            launcher.Dispose();
+            launcher.Ensure(1, false);
+            Check(true, "tray dispose: double dispose and post-dispose ensure are safe");
         }
 
         private static void WritePipeLine(Stream stream, string line)
