@@ -265,7 +265,7 @@ namespace NUCFix.Core
             string canonical;
             string error;
 
-            Check(PerformanceControls.KnownItems.Length == 37, "catalog: thirty-seven control items");
+            Check(PerformanceControls.KnownItems.Length == 38, "catalog: thirty-eight control items");
 
             string commandCanonical;
             string commandError;
@@ -357,8 +357,25 @@ namespace NUCFix.Core
                 && osdCanonical == "false", "catalog: keyOsd canonical false");
             Check(!PerformanceControls.TryCanonicalize("keyOsd", "1", out osdCanonical, out osdError),
                 "catalog: keyOsd rejects numeric strings");
-            Check(ReplayItems.IsReplayableKey("keyOsd") && ReplayItems.Order[23] == "keyOsd",
-                "catalog: keyOsd replays right after keyFnLock");
+            Check(PerformanceControls.IsKnownItem("keyTouchpadLock") && PerformanceControls.IsBoolItem("keyTouchpadLock"),
+                "catalog: keyTouchpadLock is a known bool item");
+            string touchpadCanonical;
+            string touchpadError;
+            Check(PerformanceControls.TryCanonicalize("keyTouchpadLock", true, out touchpadCanonical, out touchpadError)
+                && touchpadCanonical == "true", "catalog: keyTouchpadLock canonical true");
+            Check(PerformanceControls.TryCanonicalize("keyTouchpadLock", "false", out touchpadCanonical, out touchpadError)
+                && touchpadCanonical == "false", "catalog: keyTouchpadLock canonical false");
+            Check(!PerformanceControls.TryCanonicalize("keyTouchpadLock", "1", out touchpadCanonical, out touchpadError),
+                "catalog: keyTouchpadLock rejects numeric strings");
+            string touchpadKey;
+            Check(ReplayItems.IsReplayableKey("keyTouchpadLock")
+                && ReplayItems.TryKeyFor("keyTouchpadLock", "true", out touchpadKey) && touchpadKey == "keyTouchpadLock"
+                && ReplayItems.IsReplayableValue("keyTouchpadLock", "true")
+                && !ReplayItems.IsReplayableValue("keyTouchpadLock", "1"),
+                "catalog: keyTouchpadLock maps to its own replay key and validates canonical bool");
+            Check(ReplayItems.IsReplayableKey("keyOsd")
+                && ReplayItems.Order[23] == "keyTouchpadLock" && ReplayItems.Order[24] == "keyOsd",
+                "catalog: keyOsd replays right after keyTouchpadLock");
             string osdKey;
             Check(ReplayItems.TryKeyFor("keyOsd", "true", out osdKey) && osdKey == "keyOsd",
                 "catalog: keyOsd maps to its own replay key");
@@ -383,10 +400,10 @@ namespace NUCFix.Core
                     if (id == "batteryChargeRate") osdBatteryHasRate = true;
                 }
             }
-            Check(osdItemCount == 23 && osdTakenOver == 20, "catalog: 23 items / 20 taken over");
+            Check(osdItemCount == 24 && osdTakenOver == 21, "catalog: 24 items / 21 taken over");
             Check(!osdShortcutsHasNumPad && !osdBatteryHasRate,
                 "catalog: neither keyNumPad nor batteryChargeRate is a vendor write item");
-            Check(CapabilityCatalog.TakenOverItems.Length == 20, "catalog: taken-over list has 20 entries");
+            Check(CapabilityCatalog.TakenOverItems.Length == 21, "catalog: taken-over list has 21 entries");
 
             Check(PerformanceControls.TryCanonicalize("profile", "Performance", out canonical, out error)
                 && canonical == "Performance", "catalog: profile Performance canonical");
@@ -448,6 +465,7 @@ namespace NUCFix.Core
                 && error == "invalid value: maybe", "catalog: key fn lock rejects non-boolean text");
             Check(PerformanceControls.ApplyGapMs("keyWinLock") == 1000
                 && PerformanceControls.ApplyGapMs("keyFnLock") == 1000
+                && PerformanceControls.ApplyGapMs("keyTouchpadLock") == 1000
                 && PerformanceControls.ApplyGapMs("displayMode") == 0
                 && PerformanceControls.ApplyGapMs("profile") == 0
                 && PerformanceControls.ApplyGapMs("keyboardLedsEnabled") == 0,
@@ -615,8 +633,8 @@ namespace NUCFix.Core
                     }
                 }
             }
-            Check(itemCount == 23, "catalog: twenty-three entries are exposed");
-            Check(takenOver.Count == 20, "catalog: twenty entries are taken over");
+            Check(itemCount == 24, "catalog: twenty-four entries are exposed");
+            Check(takenOver.Count == 21, "catalog: twenty-one entries are taken over");
             Check(string.Join(",", takenOver.ToArray()) == string.Join(",", CapabilityCatalog.TakenOverItems),
                 "catalog: taken-over entries match the declared directory");
             Check(takenOver.Contains("fanPower"), "catalog: fan group is taken over");
@@ -1044,7 +1062,7 @@ namespace NUCFix.Core
                 && ReplayItems.TryKeyFor("lightbarEffectAc", "Rainbow", out key) && key == "lightbarEffectAc"
                 && ReplayItems.TryKeyFor("lightbarEffectDc", "Monocolor", out key) && key == "lightbarEffectDc",
                 "replay: lightbar writes map to their own key");
-            Check(ReplayItems.Order.Length == 44, "replay: the fixed order holds forty-four items");
+            Check(ReplayItems.Order.Length == 45, "replay: the fixed order holds forty-five items");
             Check(ReplayItems.IsReplayableValue("displayMode", "Standard")
                 && ReplayItems.IsReplayableValue("displayMode", "Gaming")
                 && ReplayItems.IsReplayableValue("displayMode", "Video")
@@ -1172,6 +1190,7 @@ namespace NUCFix.Core
                 "whisperFps", "45",
                 "keyWinLock", "true",
                 "keyFnLock", "false",
+                "keyTouchpadLock", "false",
                 "keyOsd", "true",
                 "displayMode", "Video",
                 "displayModeManagement", "true",
@@ -1196,7 +1215,7 @@ namespace NUCFix.Core
             ReplayController replay = new ReplayController(saved, "", delegate { return now; }, null);
 
             Dictionary<string, object> status = replay.Status();
-            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 44,
+            Check((string)status["state"] == "waiting" && Convert.ToInt32(status["total"]) == 45,
                 "replay: a saved state waits for the stable window");
 
             Check(replay.Tick(now, true, false, false) == null
@@ -1216,16 +1235,16 @@ namespace NUCFix.Core
 
             status = replay.Status();
             Check((string)status["state"] == "complete"
-                && Convert.ToInt32(status["done"]) == 44
+                && Convert.ToInt32(status["done"]) == 45
                 && Convert.ToInt32(status["failed"]) == 0
-                && Convert.ToInt32(status["attempts"]) == 44
+                && Convert.ToInt32(status["attempts"]) == 45
                 && (string)status["error"] == ""
                 && (string)status["startedUtc"] != ""
                 && (string)status["finishedUtc"] != "",
                 "replay: a confirmed round completes");
 
             Check(replay.Tick(now.AddHours(1), true, true, false) == null
-                && Convert.ToInt32(replay.Status()["attempts"]) == 44,
+                && Convert.ToInt32(replay.Status()["attempts"]) == 45,
                 "replay: a process runs one round");
         }
 
@@ -1793,7 +1812,8 @@ namespace NUCFix.Core
             StateCache cache = new StateCache();
             Dictionary<string, object> snap = cache.Build();
             Check(!(bool)snap["keyWinLock"] && !(bool)snap["keyWinLockKnown"]
-                && !(bool)snap["keyFnLock"] && !(bool)snap["keyFnLockKnown"],
+                && !(bool)snap["keyFnLock"] && !(bool)snap["keyFnLockKnown"]
+                && !(bool)snap["keyTouchpadLock"] && !(bool)snap["keyTouchpadLockKnown"],
                 "snapshot: key locks start off and unknown");
 
             KeyState win = new KeyState();
@@ -1802,17 +1822,22 @@ namespace NUCFix.Core
             KeyState fn = new KeyState();
             fn.Type = KeyType.FnKey;
             fn.State = true;
-            cache.SetKeyStates(new List<KeyState> { win, fn });
+            KeyState touchpad = new KeyState();
+            touchpad.Type = KeyType.DisableTouchPadToggle;
+            touchpad.State = true;
+            cache.SetKeyStates(new List<KeyState> { win, fn, touchpad });
 
             snap = cache.Build();
             Check(!(bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
-                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
-                "snapshot: vendor WinKey enable=true caches as unlocked, FnKey stays same-direction");
+                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"]
+                && (bool)snap["keyTouchpadLock"] && (bool)snap["keyTouchpadLockKnown"],
+                "snapshot: vendor WinKey enable=true caches as unlocked, FnKey and touchpad lock stay same-direction");
 
             cache.SetKeyState(KeyType.WinKey, false);
             snap = cache.Build();
             Check((bool)snap["keyWinLock"] && (bool)snap["keyWinLockKnown"]
-                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"],
+                && (bool)snap["keyFnLock"] && (bool)snap["keyFnLockKnown"]
+                && (bool)snap["keyTouchpadLock"] && (bool)snap["keyTouchpadLockKnown"],
                 "snapshot: a key notification only changes its own key, WinKey inverted");
         }
 
