@@ -1685,6 +1685,8 @@ namespace NUCFix.Ui
                 _powerWallPageStore.Update(snapshot, connected, benchmarkOn, whisperOn);
             if (_fanPageStore != null)
                 _fanPageStore.Update(snapshot, connected, benchmarkOn, whisperOn);
+            if (_displayPageStore != null)
+                _displayPageStore.Update(snapshot, connected);
         }
 
         private string DefaultsSummary(List<RestoreEntry> entries)

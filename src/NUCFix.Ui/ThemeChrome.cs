@@ -95,7 +95,7 @@ namespace NUCFix.Ui
         private const string SliderMarkup =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
             "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type Slider}'>" +
-            "<Grid>" +
+            "<Grid x:Name='Root'>" +
             "<Border Height='4' VerticalAlignment='Center' Background='{TemplateBinding Background}'/>" +
             "<Track x:Name='PART_Track' Orientation='Horizontal' " +
             "Minimum='{TemplateBinding Minimum}' Maximum='{TemplateBinding Maximum}' " +
@@ -123,6 +123,11 @@ namespace NUCFix.Ui
             "</Track.IncreaseRepeatButton>" +
             "</Track>" +
             "</Grid>" +
+            "<ControlTemplate.Triggers>" +
+            "<Trigger Property='IsEnabled' Value='False'>" +
+            "<Setter TargetName='Root' Property='Opacity' Value='0.45'/>" +
+            "</Trigger>" +
+            "</ControlTemplate.Triggers>" +
             "</ControlTemplate>";
 
         private const string ScrollViewerMarkup =

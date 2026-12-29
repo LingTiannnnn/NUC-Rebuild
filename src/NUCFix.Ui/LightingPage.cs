@@ -1465,12 +1465,19 @@ namespace NUCFix.Ui
             if (row.Item == "keyboardColor") return "#" + row.Staged;
             if (row.Item == "lightbarEnabledAc" || row.Item == "lightbarEnabledDc"
                 || row.Item == "lightbarBreathing") return row.Staged == "true" ? "开" : "关";
-            if (row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
-                return row.Staged == "reset" ? "恢复默认" : LevelsText(row.Staged);
             if (row.Item == "keyboardIdleTimerAc" || row.Item == "keyboardIdleTimerDc"
                 || row.Item == "lightbarIdleTimerAc" || row.Item == "lightbarIdleTimerDc")
                 return UiState.IdleTimerText(row.Staged);
             return row.Staged + "%";
+        }
+
+        private static string LightbarColorStagedLabel(string stagedColor, string stagedEffect)
+        {
+            if (stagedColor.Length > 0 && stagedEffect.Length > 0)
+                return LevelsText(stagedColor) + " · " + ControlSpec.EffectLabel(stagedEffect);
+            if (stagedColor.Length > 0)
+                return LevelsText(stagedColor);
+            return ControlSpec.EffectLabel(stagedEffect);
         }
 
         private static bool IsLightbarRow(string item)
@@ -1506,7 +1513,9 @@ namespace NUCFix.Ui
             else if (row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
             {
                 row.Live = liveColor;
-                row.Staged = stagedColor;
+                row.Staged = stagedColor.Length > 0
+                    ? (stagedEffect.Length > 0 ? stagedColor + " " + stagedEffect : stagedColor)
+                    : (stagedEffect.Length > 0 ? "effect:" + stagedEffect : "");
                 SetCurrentActive(row.Current, "当前：" + (row.Known
                         ? LevelsText(liveColor) + " · " + (effect.Length > 0 ? effect : "未知")
                         : "—"), _powerKnown && active);
@@ -1542,7 +1551,9 @@ namespace NUCFix.Ui
             }
             else if (row.Staged.Length > 0)
             {
-                row.Note.Text = "待应用：" + StagedLabel(row);
+                row.Note.Text = "待应用：" + ((row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
+                    ? LightbarColorStagedLabel(stagedColor, stagedEffect)
+                    : StagedLabel(row));
             }
             else if ((row.Item == "lightbarColorAc" || row.Item == "lightbarColorDc")
                 && effect == "Rainbow" && stagedEffect.Length == 0)
@@ -1650,13 +1661,16 @@ namespace NUCFix.Ui
             _enabledButtons["false"].IsEnabled = CanEditEnabled();
 
             string selectedColor = _stagedColor.Length > 0 ? _stagedColor : _selectedColor;
+            bool colorEditable = CanEditColor();
             foreach (KeyValuePair<string, Button> pair in _paletteButtons)
             {
                 bool selected = pair.Key == selectedColor;
                 pair.Value.BorderThickness = new Thickness(selected ? 2 : 1);
                 pair.Value.BorderBrush = selected ? Theme.Accent : Theme.Line;
-                pair.Value.IsEnabled = CanEditColor();
+                pair.Value.IsEnabled = colorEditable;
             }
+            _colorInput.IsEnabled = colorEditable;
+            if (!colorEditable) SetColorInputNote("");
             UpdateColorPreview(selectedColor);
             SyncColorInput();
             SyncIdleButtons(_idleAcButtons, _stagedIdleAc.Length > 0 ? _stagedIdleAc : _liveIdleAc, CanEditIdle());
@@ -1675,8 +1689,8 @@ namespace NUCFix.Ui
             }
             _acSlider.IsEnabled = CanEditBrightness();
             _dcSlider.IsEnabled = CanEditBrightness();
-            _acValue.Text = (_stagedAc >= 0 ? _stagedAc : _liveAc >= 0 ? _liveAc : 0) + "%";
-            _dcValue.Text = (_stagedDc >= 0 ? _stagedDc : _liveDc >= 0 ? _liveDc : 0) + "%";
+            _acValue.Text = _stagedAc >= 0 ? _stagedAc + "%" : (_brightnessKnown && _liveAc >= 0 ? _liveAc + "%" : "—");
+            _dcValue.Text = _stagedDc >= 0 ? _stagedDc + "%" : (_brightnessKnown && _liveDc >= 0 ? _liveDc + "%" : "—");
         }
 
         private void SetEnabledButtonState(string value, string selected)
@@ -1748,14 +1762,16 @@ namespace NUCFix.Ui
             Slider[] sliders = ac ? _lightbarAcSliders : _lightbarDcSliders;
             TextBlock[] values = ac ? _lightbarAcValues : _lightbarDcValues;
             bool editable = CanEditLightbarProfile();
+            bool unknown = !_lightbarProfileKnown && staged.Length == 0;
             for (int i = 0; i < 3; i++)
             {
                 sliders[i].Value = levels[i];
                 sliders[i].IsEnabled = editable;
-                values[i].Text = levels[i].ToString(CultureInfo.InvariantCulture);
+                values[i].Text = unknown ? "—" : levels[i].ToString(CultureInfo.InvariantCulture);
             }
-            _lightbarSwatches[ac ? 0 : 1].Background = new SolidColorBrush(
-                Color.FromRgb(LevelByte(levels[0]), LevelByte(levels[1]), LevelByte(levels[2])));
+            _lightbarSwatches[ac ? 0 : 1].Background = unknown
+                ? Theme.SurfaceSubtle
+                : new SolidColorBrush(Color.FromRgb(LevelByte(levels[0]), LevelByte(levels[1]), LevelByte(levels[2])));
         }
 
         private void SyncColorInput()

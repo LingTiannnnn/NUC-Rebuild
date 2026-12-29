@@ -108,6 +108,18 @@ namespace NUCFix.Ui
 
         public void Show(Dictionary<string, object> snapshot, bool connected)
         {
+            if (!_applying) _progressText = "";
+            ApplySnapshot(snapshot, connected);
+        }
+
+        public void Update(Dictionary<string, object> snapshot, bool connected)
+        {
+            if (!connected && !_applying) _progressText = "";
+            ApplySnapshot(snapshot, connected);
+        }
+
+        private void ApplySnapshot(Dictionary<string, object> snapshot, bool connected)
+        {
             _snapshot = snapshot;
             _connected = connected;
             if (_editMode.Length == 0 || !SavedModes().Contains(_editMode))
@@ -120,11 +132,6 @@ namespace NUCFix.Ui
                 }
             }
             Refresh();
-        }
-
-        public void Update(Dictionary<string, object> snapshot, bool connected)
-        {
-            Show(snapshot, connected);
         }
 
         public List<KeyValuePair<string, string>> PendingChanges()
@@ -151,6 +158,7 @@ namespace NUCFix.Ui
         public bool SelectConsole(string value)
         {
             if (!ConsoleEnabled() || (value != "true" && value != "false")) return false;
+            _progressText = "";
             _stagedConsole = value == LiveConsole() ? "" : value;
             Refresh();
             return true;
@@ -159,6 +167,7 @@ namespace NUCFix.Ui
         public bool SelectManagement(string value)
         {
             if (!ManagementEnabled() || (value != "true" && value != "false")) return false;
+            _progressText = "";
             _stagedManagement = value == LiveManagement() ? "" : value;
             Refresh();
             return true;
@@ -167,6 +176,7 @@ namespace NUCFix.Ui
         public bool SelectMode(string value)
         {
             if (!ModeEnabled() || !SavedModes().Contains(value)) return false;
+            _progressText = "";
             _stagedMode = value == LiveMode() ? "" : value;
             Refresh();
             return true;
@@ -174,7 +184,8 @@ namespace NUCFix.Ui
 
         public bool SelectEditMode(string value)
         {
-            if (!_connected || !SavedModes().Contains(value)) return false;
+            if (!_connected || _applying || !SavedModes().Contains(value)) return false;
+            _progressText = "";
             _editMode = value;
             Refresh();
             return true;
@@ -182,7 +193,7 @@ namespace NUCFix.Ui
 
         public bool SetField(string field, int value)
         {
-            if (!_connected || _editMode.Length == 0 || FieldLocked(_editMode, field)) return false;
+            if (!_connected || _applying || _editMode.Length == 0 || FieldLocked(_editMode, field)) return false;
             SliderRow row = FindSlider(field);
             if (row == null || value < row.Min || value > row.Max) return false;
             if ((value - row.Min) % row.Step != 0) return false;
@@ -202,13 +213,15 @@ namespace NUCFix.Ui
             if (same) _stagedFields.Remove(_editMode);
             else _stagedFields[_editMode] = fields;
             _stagedRecover.Remove(_editMode);
+            _progressText = "";
             Refresh();
             return true;
         }
 
         public void StageRecover()
         {
-            if (!_connected || _editMode.Length == 0 || _editMode == "Standard") return;
+            if (!_connected || _applying || _editMode.Length == 0 || _editMode == "Standard") return;
+            _progressText = "";
             _stagedFields.Remove(_editMode);
             _stagedRecover[_editMode] = true;
             Refresh();
@@ -251,9 +264,9 @@ namespace NUCFix.Ui
             if (key == "console") return ConsoleEnabled() ? (_stagedConsole.Length > 0 ? "staged" : "ready") : "locked";
             if (key == "management") return ManagementEnabled() ? (_stagedManagement.Length > 0 ? "staged" : "ready") : "locked";
             if (key == "mode") return ModeEnabled() ? (_stagedMode.Length > 0 ? "staged" : "ready") : "locked";
-            if (key == "edit") return _connected && SavedModes().Count > 0 ? "ready" : "locked";
-            if (key == "color") return _connected && _editMode.Length > 0 ? "ready" : "locked";
-            return _connected && _editMode.Length > 0 ? "ready" : "locked";
+            if (key == "edit") return _connected && !_applying && SavedModes().Count > 0 ? "ready" : "locked";
+            if (key == "color") return _connected && !_applying && _editMode.Length > 0 ? "ready" : "locked";
+            return _connected && !_applying && _editMode.Length > 0 ? "ready" : "locked";
         }
 
         public string ConsoleNote { get { return _consoleNote.Text; } }
@@ -261,17 +274,17 @@ namespace NUCFix.Ui
 
         private bool ConsoleEnabled()
         {
-            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleKnown");
+            return _connected && !_applying && _snapshot != null && UiState.GetBool(_snapshot, "vendorConsoleKnown");
         }
 
         private bool ManagementEnabled()
         {
-            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagementKnown");
+            return _connected && !_applying && _snapshot != null && UiState.GetBool(_snapshot, "displayModeManagementKnown");
         }
 
         private bool ModeEnabled()
         {
-            return _connected && _snapshot != null && UiState.GetBool(_snapshot, "displayModeKnown") && SavedModes().Count > 0;
+            return _connected && !_applying && _snapshot != null && UiState.GetBool(_snapshot, "displayModeKnown") && SavedModes().Count > 0;
         }
 
         private string LiveConsole()
@@ -383,6 +396,8 @@ namespace NUCFix.Ui
         private void Refresh()
         {
             List<string> modes = SavedModes();
+            bool modeEnabled = ModeEnabled();
+            bool editEnabled = _connected && !_applying && modes.Count > 0;
             string key = (_connected ? "1" : "0") + (_applying ? "1" : "0") + "|" + LiveConsole() + "|" + LiveManagement()
                 + "|" + LiveMode() + "|" + _editMode + "|" + string.Join(",", modes.ToArray())
                 + "|" + _stagedConsole + "|" + _stagedManagement + "|" + _stagedMode
@@ -391,9 +406,14 @@ namespace NUCFix.Ui
             {
                 _renderKey = key;
                 RebuildOptions(_modeOptions, _modeButtons, modes, "Display.Mode.", LiveMode(), _stagedMode,
-                    delegate(string value) { SelectMode(value); });
+                    modeEnabled, delegate(string value) { SelectMode(value); });
                 RebuildOptions(_editOptions, _editButtons, modes, "Display.EditMode.", _editMode, "",
-                    delegate(string value) { SelectEditMode(value); });
+                    editEnabled, delegate(string value) { SelectEditMode(value); });
+            }
+            else
+            {
+                SyncPair(_modeButtons, _stagedMode.Length > 0 ? _stagedMode : LiveMode(), modeEnabled);
+                SyncPair(_editButtons, _editMode, editEnabled);
             }
 
             SyncPair(_consoleButtons, _stagedConsole.Length > 0 ? _stagedConsole : LiveConsole(), ConsoleEnabled());
@@ -429,7 +449,13 @@ namespace NUCFix.Ui
                 row.Slider.Value = fields[i];
                 row.Value.Text = fields[i].ToString(CultureInfo.InvariantCulture);
                 row.Slider.IsEnabled = _connected && _editMode.Length > 0 && !_applying && !locked;
-                row.Line.Opacity = locked ? 0.45 : 1.0;
+                // Keep the row container opaque so SliderMarkup's disabled opacity does not compound.
+                row.Line.Opacity = 1.0;
+                double textOpacity = locked ? 0.45 : 1.0;
+                foreach (UIElement child in row.Line.Children)
+                {
+                    if (child != row.Slider) child.Opacity = textOpacity;
+                }
             }
             _syncing = false;
             _preview.Background = Theme.Brush((byte)fields[4], (byte)fields[5], (byte)fields[6]);
@@ -463,7 +489,7 @@ namespace NUCFix.Ui
         }
 
         private void RebuildOptions(WrapPanel panel, Dictionary<string, Button> buttons, List<string> values,
-            string idPrefix, string live, string staged, Action<string> onSelect)
+            string idPrefix, string live, string staged, bool enabled, Action<string> onSelect)
         {
             panel.Children.Clear();
             buttons.Clear();
@@ -479,7 +505,7 @@ namespace NUCFix.Ui
                 buttons[value] = button;
                 panel.Children.Add(button);
             }
-            SyncPair(buttons, staged.Length > 0 ? staged : live, true);
+            SyncPair(buttons, staged.Length > 0 ? staged : live, enabled);
         }
 
         private void BuildLayout()

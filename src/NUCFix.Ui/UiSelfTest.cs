@@ -955,6 +955,14 @@ namespace NUCFix.Ui
                     chromeSlider.Measure(new Size(240, 40));
                     chromeSlider.Arrange(new Rect(0, 0, 240, 40));
                     chromeSlider.UpdateLayout();
+                    FrameworkElement sliderRoot = chromeSlider.Template == null
+                        ? null : chromeSlider.Template.FindName("Root", chromeSlider) as FrameworkElement;
+                    chromeSlider.IsEnabled = false;
+                    chromeSlider.UpdateLayout();
+                    if (sliderRoot == null || Math.Abs(sliderRoot.Opacity - 0.45) > 0.001) chromeLoads = false;
+                    chromeSlider.IsEnabled = true;
+                    chromeSlider.UpdateLayout();
+                    if (sliderRoot == null || Math.Abs(sliderRoot.Opacity - 1.0) > 0.001) chromeLoads = false;
                     TextBox chromeBox = new TextBox();
                     Theme.Chrome(chromeBox);
                     chromeBox.Text = "FF0000";
@@ -2733,6 +2741,82 @@ namespace NUCFix.Ui
                 ControlSpec.CanonicalValue("vendorConsole", @"C:\Windows\System32\UniwillService\UniwillConsole.exe") == null &&
                 ControlSpec.CanonicalValue("displayModeManagement", "FALSE") == "false",
                 "display: the write surface canonicalizes names and bools, never paths");
+
+            // Status text survives connected snapshot updates, then clears on edit, disconnect or re-entry.
+            DisplayPage statusPage = new DisplayPage();
+            statusPage.Show(snapshot, true);
+            TextBlock displayStatus = FindControlById<TextBlock>(statusPage.Root, "SettingsStatus");
+            statusPage.ApplyCompleted(2, 0, false, "");
+            statusPage.Update(snapshot, true);
+            Check(report, ref failures, displayStatus != null && displayStatus.Text == "已应用 2 项",
+                "display: connected snapshot update preserves the latest ApplyCompleted status");
+            statusPage.SelectEditMode("Reading");
+            Check(report, ref failures, displayStatus != null && displayStatus.Text == "选择后点击应用更改",
+                "display: editing clears the stale ApplyCompleted status");
+            statusPage.ApplyCompleted(0, 1, false, "");
+            statusPage.Update(snapshot, false);
+            Check(report, ref failures, displayStatus != null && displayStatus.Text == "控制服务未连接",
+                "display: disconnect clears the stale ApplyCompleted status");
+            statusPage.Update(snapshot, true);
+            statusPage.ApplyCompleted(1, 0, false, "");
+            statusPage.Show(snapshot, true);
+            Check(report, ref failures, displayStatus != null && displayStatus.Text == "选择后点击应用更改",
+                "display: re-entering the page clears the stale ApplyCompleted status");
+
+            // While applying, all edit entries and both option-button groups stay disabled.
+            DisplayPage applyingPage = new DisplayPage();
+            applyingPage.Show(snapshot, true);
+            applyingPage.SetApplyingProgress(0, 1, "显示模式");
+            Button modeStd = FindControlById<Button>(applyingPage.Root, "Display.Mode.Standard");
+            Button editReading = FindControlById<Button>(applyingPage.Root, "Display.EditMode.Reading");
+            Button consoleOn = FindControlById<Button>(applyingPage.Root, "Display.VendorConsole.true");
+            Button mgmtOff = FindControlById<Button>(applyingPage.Root, "Display.Management.false");
+            applyingPage.StageRecover();
+            Check(report, ref failures,
+                !applyingPage.SelectConsole("true") &&
+                !applyingPage.SelectManagement("false") &&
+                !applyingPage.SelectMode("Standard") &&
+                !applyingPage.SelectEditMode("Reading") &&
+                !applyingPage.SetField("BrightnessAc", 40) &&
+                applyingPage.PendingChanges().Count == 0 &&
+                applyingPage.RowState(0) == "locked" && applyingPage.RowState(1) == "locked" &&
+                applyingPage.RowState(2) == "locked" && applyingPage.RowState(3) == "locked" &&
+                applyingPage.RowState(4) == "locked" && applyingPage.RowState(5) == "locked" &&
+                modeStd != null && !modeStd.IsEnabled &&
+                editReading != null && !editReading.IsEnabled &&
+                consoleOn != null && !consoleOn.IsEnabled &&
+                mgmtOff != null && !mgmtOff.IsEnabled,
+                "display: applying locks every edit entry and option button group");
+
+            // Mode buttons must disable when displayModeKnown flips false even without rebuilding options.
+            DisplayPage modeKnownPage = new DisplayPage();
+            modeKnownPage.Show(snapshot, true);
+            Dictionary<string, object> modeUnknown = DisplaySnapshot();
+            modeUnknown["displayModeKnown"] = false;
+            modeKnownPage.Update(modeUnknown, true);
+            Button modeBtnUnknown = FindControlById<Button>(modeKnownPage.Root, "Display.Mode.Standard");
+            modeKnownPage.Update(snapshot, false);
+            Button editBtnOffline = FindControlById<Button>(modeKnownPage.Root, "Display.EditMode.Reading");
+            Check(report, ref failures, modeBtnUnknown != null && !modeBtnUnknown.IsEnabled &&
+                editBtnOffline != null && !editBtnOffline.IsEnabled,
+                "display: mode and edit buttons disable on unknown mode state and disconnect");
+
+            // Locked display rows fade sibling labels/values without double-fading the slider container.
+            DisplayPage opacityPage = new DisplayPage();
+            opacityPage.Show(snapshot, true);
+            Slider contrastSlider = FindControlById<Slider>(opacityPage.Root, "Display.Contrast");
+            Panel contrastLine = contrastSlider == null ? null : VisualTreeHelper.GetParent(contrastSlider) as Panel;
+            bool contrastSiblingsFaded = contrastLine != null && Math.Abs(contrastLine.Opacity - 1.0) < 0.001;
+            if (contrastLine != null)
+            {
+                foreach (UIElement child in contrastLine.Children)
+                {
+                    if (child != contrastSlider && Math.Abs(child.Opacity - 0.45) > 0.001)
+                        contrastSiblingsFaded = false;
+                }
+            }
+            Check(report, ref failures, contrastSlider != null && !contrastSlider.IsEnabled && contrastSiblingsFaded,
+                "display: locked slider row keeps parent opaque and fades only non-slider siblings");
         }
 
         private static Dictionary<string, object> LightbarSnapshot(string ac, string dc, string acEffect,
@@ -2850,6 +2934,18 @@ namespace NUCFix.Ui
                 rainbowPage.StagedLightbarEffectAc == "",
                 "lightbar: a color write preserves the current rainbow effect");
 
+            // Effect-only and combined color+effect edits must mark the color row as staged.
+            LightingPage effectHintPage = new LightingPage();
+            effectHintPage.Show(snapshot, true, true, true);
+            effectHintPage.SelectLightbarEffect(true, "Rainbow");
+            Check(report, ref failures, effectHintPage.RowState(7) == "staged" &&
+                effectHintPage.RowNote(7) == "待应用：彩虹",
+                "lightbar: switching effect alone marks the color row staged with the effect label");
+            effectHintPage.SetLightbarLevel(true, 0, 50);
+            Check(report, ref failures, effectHintPage.RowState(7) == "staged" &&
+                effectHintPage.RowNote(7) == "待应用：R50 G0 B0 · 彩虹",
+                "lightbar: combining color and effect shows both in the staged note");
+
             Dictionary<string, object> rainbowZero = LightbarSnapshot("0|0|0", "0|0|0", "Rainbow",
                 false, 0, 30, "100|100|100", "");
             LightingPage rainbowZeroPage = new LightingPage();
@@ -2861,6 +2957,8 @@ namespace NUCFix.Ui
             Check(report, ref failures, rainbowZeroPage.SelectLightbarEnabled(true, "false") &&
                 rainbowZeroPage.StagedLightbarColorAc == "" &&
                 rainbowZeroPage.StagedLightbarEffectAc == "Monocolor" &&
+                rainbowZeroPage.RowState(7) == "staged" &&
+                rainbowZeroPage.RowNote(7) == "待应用：单色" &&
                 rainbowZeroPage.PendingChanges().Count == 1 &&
                 rainbowZeroPage.PendingChanges()[0].Key == "lightbarEffectAc" &&
                 rainbowZeroPage.PendingChanges()[0].Value == "Monocolor",
@@ -2885,9 +2983,19 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
             unreadPage.Show(unread, true, true, true);
+            TextBlock lbAcR = FindControlById<TextBlock>(unreadPage.Root, "Setting.lightbarColorAc.R.Value");
+            TextBlock lbAcG = FindControlById<TextBlock>(unreadPage.Root, "Setting.lightbarColorAc.G.Value");
+            TextBlock lbAcB = FindControlById<TextBlock>(unreadPage.Root, "Setting.lightbarColorAc.B.Value");
+            TextBlock lbDcR = FindControlById<TextBlock>(unreadPage.Root, "Setting.lightbarColorDc.R.Value");
+            Border lbAcSwatch = FindControlById<Border>(unreadPage.Root, "Setting.lightbarColorAc.Preview");
+            Border lbDcSwatch = FindControlById<Border>(unreadPage.Root, "Setting.lightbarColorDc.Preview");
             Check(report, ref failures, unreadPage.RowState(6) == "unknown" &&
                 unreadPage.RowState(11) == "unknown" && !unreadPage.RowEnabled(7) &&
-                !unreadPage.SelectLightbarBreathing("true"),
+                !unreadPage.SelectLightbarBreathing("true") &&
+                lbAcR != null && lbAcR.Text == "—" && lbAcG != null && lbAcG.Text == "—" &&
+                lbAcB != null && lbAcB.Text == "—" && lbDcR != null && lbDcR.Text == "—" &&
+                lbAcSwatch != null && ReferenceEquals(lbAcSwatch.Background, Theme.SurfaceSubtle) &&
+                lbDcSwatch != null && ReferenceEquals(lbDcSwatch.Background, Theme.SurfaceSubtle),
                 "lightbar: an unread profile stays unknown and read-only");
 
             LightingPage disconnected = new LightingPage();
@@ -3040,29 +3148,42 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             LightingPage unreadPage = new LightingPage();
             unreadPage.Show(unread, true, true, true);
+            TextBox unreadColorInput = FindControlById<TextBox>(unreadPage.Root, "Setting.keyboardColor.Input");
+            TextBlock unreadAcVal = FindControlById<TextBlock>(unreadPage.Root, "Setting.keyboardBrightnessAc.Value");
+            TextBlock unreadDcVal = FindControlById<TextBlock>(unreadPage.Root, "Setting.keyboardBrightnessDc.Value");
             Check(report, ref failures, unreadPage.RowCount == 13 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "unknown" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "unknown" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.SelectEnabled("true") &&
                 !unreadPage.SelectColor("00FF00") && !unreadPage.SetBrightness(true, 30) &&
-                !unreadPage.SelectIdleTimer(true, "300"),
+                !unreadPage.SelectIdleTimer(true, "300") &&
+                unreadColorInput != null && !unreadColorInput.IsEnabled &&
+                unreadAcVal != null && unreadAcVal.Text == "—" &&
+                unreadDcVal != null && unreadDcVal.Text == "—",
                 "lighting: an unread state stays unknown and read-only");
 
             LightingPage unsupported = new LightingPage();
             unsupported.Show(snapshot, true, false, false);
+            TextBox unsupportedColorInput = FindControlById<TextBox>(unsupported.Root, "Setting.keyboardColor.Input");
             Check(report, ref failures, unsupported.RowState(0) == "unsupported" &&
                 unsupported.RowState(1) == "unsupported" && unsupported.RowState(4) == "unsupported" &&
                 unsupported.RowState(5) == "unsupported" && !unsupported.RowEnabled(1) &&
-                !unsupported.SelectColor("00FF00") && !unsupported.SelectIdleTimer(true, "300"),
+                !unsupported.SelectColor("00FF00") && !unsupported.SelectIdleTimer(true, "300") &&
+                unsupportedColorInput != null && !unsupportedColorInput.IsEnabled,
                 "lighting: a missing keyboard feature is unsupported and read-only");
 
             LightingPage disconnected = new LightingPage();
-            disconnected.Show(snapshot, false, true, true);
+            disconnected.Show(snapshot, true, true, true);
+            TextBox disconnectedColorInput = FindControlById<TextBox>(disconnected.Root, "Setting.keyboardColor.Input");
+            if (disconnectedColorInput != null) disconnectedColorInput.Text = "#BAD";
+            disconnected.Update(snapshot, false, true, true);
             Check(report, ref failures, disconnected.RowState(0) == "locked" &&
                 disconnected.RowState(1) == "locked" && disconnected.RowState(4) == "locked" &&
                 !disconnected.RowEnabled(0) &&
-                disconnected.RowNote(1).IndexOf("未连接", StringComparison.Ordinal) >= 0,
+                disconnected.RowNote(1).IndexOf("未连接", StringComparison.Ordinal) >= 0 &&
+                disconnectedColorInput != null && !disconnectedColorInput.IsEnabled &&
+                disconnected.ColorInputNote == "",
                 "lighting: a disconnected control service locks every row");
 
             Check(report, ref failures,
@@ -3471,6 +3592,23 @@ namespace NUCFix.Ui
             presetPage.Show(unknownWall, true, false, false);
             Check(report, ref failures, !presetPage.PresetReady && !presetPage.ApplyRecommendedPreset(),
                 "power wall: unknown blobs lock out the recommended preset");
+
+            // Locked knobs keep their line container opaque and fade only non-slider siblings.
+            PowerWallPage opacityPage = new PowerWallPage();
+            opacityPage.Show(PowerWallSnapshot(), true, false, false);
+            Slider lockedTgp = FindControlById<Slider>(opacityPage.Root, "PowerWall.Balanced.Tgp");
+            Panel tgpLine = lockedTgp == null ? null : VisualTreeHelper.GetParent(lockedTgp) as Panel;
+            bool tgpSiblingsFaded = tgpLine != null && Math.Abs(tgpLine.Opacity - 1.0) < 0.001;
+            if (tgpLine != null)
+            {
+                foreach (UIElement child in tgpLine.Children)
+                {
+                    if (child != lockedTgp && Math.Abs(child.Opacity - 0.45) > 0.001)
+                        tgpSiblingsFaded = false;
+                }
+            }
+            Check(report, ref failures, lockedTgp != null && !lockedTgp.IsEnabled && tgpSiblingsFaded,
+                "power wall: locked knob row keeps parent opaque and fades only non-slider siblings");
         }
 
         private static void FanPageTest(StringBuilder report, ref int failures)
@@ -4008,10 +4146,50 @@ namespace NUCFix.Ui
                 Check(report, ref failures, client.Requests.Count == 3 &&
                     UiState.GetString(dump, "lastMessage").IndexOf("无效写入：displayModeConfig", StringComparison.Ordinal) >= 0,
                     "display apply: an illegal colour value is refused locally before anything is sent");
+
+                // Reply snapshots must reach DisplayPage immediately so ApplyCompleted does not snap back.
+                Dictionary<string, object> replySnap = DisplaySnapshot();
+                replySnap["vendorConsoleEnabled"] = true;
+                window.SetWriteClientForTest(new SnapshotWriteClient(replySnap));
+                page.SelectConsole("true");
+                typeof(DisplayPage).GetMethod("RequestApply", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(page, null);
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+                Check(report, ref failures, page.ConsoleNote == "已启用，下次登录后才会生效" &&
+                    page.PendingChanges().Count == 0,
+                    "display apply: UpdateAfterWrite refreshes DisplayPage from the reply snapshot");
             }
             finally
             {
                 try { File.Delete(dumpPath); } catch { }
+            }
+        }
+
+        private sealed class SnapshotWriteClient : IWriteClient
+        {
+            private readonly Dictionary<string, object> _snapshot;
+
+            public SnapshotWriteClient(Dictionary<string, object> snapshot)
+            {
+                _snapshot = snapshot;
+            }
+
+            public bool Refresh()
+            {
+                return true;
+            }
+
+            public bool SendSet(string item, string value, int timeoutMs, Action<WriteReply> onReply)
+            {
+                WriteReply reply = new WriteReply();
+                reply.Id = 1;
+                reply.Item = item;
+                reply.Requested = value;
+                reply.Observed = value;
+                reply.Confirmed = true;
+                reply.Snapshot = _snapshot;
+                if (onReply != null) onReply(reply);
+                return true;
             }
         }
 

@@ -718,13 +718,19 @@ namespace NUCFix.Ui
             }
         }
 
-        // A knob reads as fixed only when its whole line fades: the slider template has no disabled
-        // look, while the footer buttons already fade when disabled.
+        // SliderMarkup fades the disabled slider itself, so only sibling label/value controls
+        // fade here to avoid compounding the row opacity down to ~0.20.
         private static void SetKnobEnabled(Slider slider, bool enabled)
         {
             slider.IsEnabled = enabled;
-            FrameworkElement line = VisualTreeHelper.GetParent(slider) as FrameworkElement;
-            if (line != null) line.Opacity = enabled ? 1.0 : 0.45;
+            Panel line = VisualTreeHelper.GetParent(slider) as Panel;
+            if (line == null) return;
+            line.Opacity = 1.0;
+            double opacity = enabled ? 1.0 : 0.45;
+            foreach (UIElement child in line.Children)
+            {
+                if (child != slider) child.Opacity = opacity;
+            }
         }
 
         private void UpdateStatus()
