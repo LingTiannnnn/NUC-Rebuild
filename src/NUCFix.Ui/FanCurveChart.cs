@@ -35,6 +35,8 @@ namespace NUCFix.Ui
         private int _dragRow = -1;
         private bool _dragDown;
         private bool _enabled = true;
+        private readonly Action _themeChanged;
+        private bool _themeSubscribed;
 
         public event Action<int> PointSelected;
         public event Action<int, bool, int, int> PointDragged;
@@ -42,8 +44,30 @@ namespace NUCFix.Ui
         public FanCurveChart()
         {
             // OnRender rebuilds pens from the Theme brushes, but a brush color change does not
-            // invalidate the element on its own.
-            Theme.Changed += delegate { InvalidateVisual(); };
+            // invalidate the element on its own. Subscribe only while loaded so the static
+            // Theme.Changed event never pins a closed window in resident mode.
+            _themeChanged = delegate { InvalidateVisual(); };
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            if (!_themeSubscribed)
+            {
+                Theme.Changed += _themeChanged;
+                _themeSubscribed = true;
+            }
+            InvalidateVisual();
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (_themeSubscribed)
+            {
+                Theme.Changed -= _themeChanged;
+                _themeSubscribed = false;
+            }
         }
 
         public void SetCurve(int[] up, int[] down, int[] duty,

@@ -278,22 +278,25 @@ namespace NUCFix.Ui
             ConsoleSettingsPage appSettings = _appSettingsPage;
         }
 
+        private bool _closed;
+        private int _pausedPreloadStep = -1;
+
         // After the first frame, build the hidden pages one per idle turn. ApplicationIdle yields
         // to input, render and the Normal-priority snapshot, so a fast click never waits behind
         // preload. Reading a lazy accessor is a no-op once its page already exists.
         private void PostPreload(int step)
         {
-            if (Dispatcher.HasShutdownStarted) return;
+            if (_closed || step < 0 || step >= 8 || Dispatcher.HasShutdownStarted) return;
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
                 new Action(delegate { PreloadStep(step); }));
         }
 
         private void PreloadStep(int step)
         {
-            if (step >= 8 || Dispatcher.HasShutdownStarted) return;
+            if (_closed || step < 0 || step >= 8 || Dispatcher.HasShutdownStarted) return;
             if (_writeActive)
             {
-                PostPreload(step);
+                _pausedPreloadStep = step;
                 return;
             }
             switch (step)
@@ -388,6 +391,8 @@ namespace NUCFix.Ui
             ContentRendered += delegate { PostPreload(0); };
             Closed += delegate
             {
+                _closed = true;
+                _pausedPreloadStep = -1;
                 if (_hwndSource != null)
                 {
                     _hwndSource.RemoveHook(WndProc);
@@ -573,6 +578,7 @@ namespace NUCFix.Ui
         private void OnThemeChanged()
         {
             UpdateHeaderBadgeChrome();
+            UpdateStatus();
             NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
             if (_appSettingsPageStore != null)
             {
@@ -1154,7 +1160,10 @@ namespace NUCFix.Ui
             else
             {
                 StatusLevel level = UiState.Level(_snapshot, _phase);
-                statusBrush = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+                if (Theme.FollowAccent)
+                    statusBrush = level == StatusLevel.Ok ? Theme.Green : level == StatusLevel.Wait ? Theme.Amber : Theme.Red;
+                else
+                    statusBrush = level == StatusLevel.Ok ? Theme.HeaderGreen : level == StatusLevel.Wait ? Theme.HeaderAmber : Theme.HeaderRed;
             }
             _statusText.Foreground = statusBrush;
             if (_statusDot != null) _statusDot.Background = statusBrush;
@@ -1572,6 +1581,12 @@ namespace NUCFix.Ui
 
             _writeActive = false;
             _writeQueue = null;
+            if (_pausedPreloadStep >= 0 && !_closed)
+            {
+                int next = _pausedPreloadStep;
+                _pausedPreloadStep = -1;
+                PostPreload(next);
+            }
             _writeState = stopped ? "stopped"
                 : (_writeFailed == 0 ? "done" : (_writeConfirmed == 0 ? "failed" : "partial"));
 

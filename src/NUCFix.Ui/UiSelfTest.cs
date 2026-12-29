@@ -994,6 +994,18 @@ namespace NUCFix.Ui
                     && Theme.AccentInk.Color == Theme.White.Color
                     && Theme.StatusBadgeFill.Color.A == 0,
                     "theme: accent off mirrors neutral Ink/White with transparent header badge");
+                Check(report, ref failures,
+                    !Theme.HeaderGreen.IsFrozen && !Theme.HeaderAmber.IsFrozen && !Theme.HeaderRed.IsFrozen
+                    && ThemePrefs.ContrastRatio(
+                        new RgbColor(Theme.HeaderGreen.Color.R, Theme.HeaderGreen.Color.G, Theme.HeaderGreen.Color.B),
+                        new RgbColor(Theme.Header.Color.R, Theme.Header.Color.G, Theme.Header.Color.B)) >= 4.5
+                    && ThemePrefs.ContrastRatio(
+                        new RgbColor(Theme.HeaderAmber.Color.R, Theme.HeaderAmber.Color.G, Theme.HeaderAmber.Color.B),
+                        new RgbColor(Theme.Header.Color.R, Theme.Header.Color.G, Theme.Header.Color.B)) >= 4.5
+                    && ThemePrefs.ContrastRatio(
+                        new RgbColor(Theme.HeaderRed.Color.R, Theme.HeaderRed.Color.G, Theme.HeaderRed.Color.B),
+                        new RgbColor(Theme.Header.Color.R, Theme.Header.Color.G, Theme.Header.Color.B)) >= 4.5,
+                    "theme: default light header status brushes stay unfrozen and meet WCAG AA on charcoal header");
 
                 int fired = 0;
                 Action counter = delegate { fired++; };
@@ -1100,6 +1112,51 @@ namespace NUCFix.Ui
                     "theme: header background uses the dedicated Header brush");
                 Check(report, ref failures, ReferenceEquals(title == null ? null : title.Foreground, Theme.HeaderInk),
                     "theme: header title uses the dedicated HeaderInk brush");
+                TextBlock headerStatus = (TextBlock)typeof(MainWindow)
+                    .GetField("_statusText", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                FieldInfo phaseField = typeof(MainWindow)
+                    .GetField("_phase", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo snapshotField = typeof(MainWindow)
+                    .GetField("_snapshot", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo updateStatusMethod = typeof(MainWindow)
+                    .GetMethod("UpdateStatus", BindingFlags.Instance | BindingFlags.NonPublic);
+                object prevPhase = phaseField.GetValue(window);
+                object prevSnapshot = snapshotField.GetValue(window);
+                try
+                {
+                    phaseField.SetValue(window, "watching");
+                    snapshotField.SetValue(window, Snapshot(true, true, ""));
+                    Theme.Apply(false, false, default(RgbColor));
+                    updateStatusMethod.Invoke(window, null);
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.HeaderGreen),
+                        "theme: non-accent header ok status uses bright HeaderGreen");
+                    Theme.Apply(false, true, new RgbColor(0x00, 0x78, 0xD4));
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.Green),
+                        "theme: switching accent on updates header ok status to Theme.Green for the white badge");
+                    Theme.Apply(false, false, default(RgbColor));
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.HeaderGreen),
+                        "theme: switching accent off restores header ok status to bright HeaderGreen");
+                    phaseField.SetValue(window, "connecting");
+                    snapshotField.SetValue(window, null);
+                    updateStatusMethod.Invoke(window, null);
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.HeaderAmber),
+                        "theme: non-accent header wait status uses bright HeaderAmber");
+                    phaseField.SetValue(window, "watching");
+                    snapshotField.SetValue(window, Snapshot(false, false, "EndpointNotFoundException"));
+                    updateStatusMethod.Invoke(window, null);
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.HeaderRed),
+                        "theme: non-accent header error status uses bright HeaderRed");
+                    Theme.Apply(false, true, new RgbColor(0x00, 0x78, 0xD4));
+                    Check(report, ref failures, ReferenceEquals(headerStatus.Foreground, Theme.Red),
+                        "theme: switching accent on updates header error status to Theme.Red for the white badge");
+                }
+                finally
+                {
+                    phaseField.SetValue(window, prevPhase);
+                    snapshotField.SetValue(window, prevSnapshot);
+                    Theme.Apply(false, false, default(RgbColor));
+                    updateStatusMethod.Invoke(window, null);
+                }
                 Check(report, ref failures, FindControlById<Button>(header, "ConsoleSettingsButton") == null
                     && FindControlById<Button>(header, "ThemeToggle") == null
                     && settingsBtn != null
@@ -3991,6 +4048,51 @@ namespace NUCFix.Ui
             Check(report, ref failures, (int)dragRowField.GetValue(chart) == -1,
                 "fan chart: disabling chart cancels active drag");
 
+            FieldInfo themeChangedField = typeof(Theme).GetField("Changed",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            FieldInfo chartSubscribedField = typeof(FanCurveChart).GetField("_themeSubscribed",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Delegate beforeChanged = (Delegate)themeChangedField.GetValue(null);
+            int beforeCount = beforeChanged == null ? 0 : beforeChanged.GetInvocationList().Length;
+            FanCurveChart lifecycleChart = new FanCurveChart();
+            Delegate afterCtor = (Delegate)themeChangedField.GetValue(null);
+            int ctorCount = afterCtor == null ? 0 : afterCtor.GetInvocationList().Length;
+            Check(report, ref failures,
+                !(bool)chartSubscribedField.GetValue(lifecycleChart) && ctorCount == beforeCount,
+                "fan chart: constructor does not subscribe static Theme.Changed");
+            lifecycleChart.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            lifecycleChart.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            Delegate afterLoad = (Delegate)themeChangedField.GetValue(null);
+            int loadCount = afterLoad == null ? 0 : afterLoad.GetInvocationList().Length;
+            Check(report, ref failures,
+                (bool)chartSubscribedField.GetValue(lifecycleChart) && loadCount == beforeCount + 1,
+                "fan chart: repeated Loaded subscribes Theme.Changed exactly once");
+            lifecycleChart.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            Delegate afterUnload = (Delegate)themeChangedField.GetValue(null);
+            int unloadCount = afterUnload == null ? 0 : afterUnload.GetInvocationList().Length;
+            Check(report, ref failures,
+                !(bool)chartSubscribedField.GetValue(lifecycleChart) && unloadCount == beforeCount,
+                "fan chart: Unloaded detaches Theme.Changed subscription");
+
+            Window chartHost = new Window();
+            chartHost.Width = 200;
+            chartHost.Height = 160;
+            chartHost.ShowInTaskbar = false;
+            chartHost.WindowStyle = WindowStyle.None;
+            chartHost.Left = -10000;
+            chartHost.Top = -10000;
+            chartHost.Content = lifecycleChart;
+            chartHost.Show();
+            chartHost.Dispatcher.Invoke(DispatcherPriority.Loaded, new Action(delegate { }));
+            bool subscribedInWindow = (bool)chartSubscribedField.GetValue(lifecycleChart);
+            chartHost.Close();
+            chartHost.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+            Delegate afterClose = (Delegate)themeChangedField.GetValue(null);
+            int closeCount = afterClose == null ? 0 : afterClose.GetInvocationList().Length;
+            Check(report, ref failures,
+                subscribedInWindow && !(bool)chartSubscribedField.GetValue(lifecycleChart) && closeCount == beforeCount,
+                "fan chart: closing host window fires Unloaded and detaches Theme.Changed");
+
             FanPage guardPage = new FanPage();
             guardPage.SetRecommendedPreset(validPreset, "");
             guardPage.Show(FanSnapshot(), true, false, false);
@@ -4575,6 +4677,66 @@ namespace NUCFix.Ui
             finally
             {
                 window.Close();
+            }
+
+            MainWindow pausedWindow = new MainWindow("NUCFix.UiSelftest.Unused", 1000, null, false);
+            FieldInfo writeActiveField = typeof(MainWindow).GetField("_writeActive",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo pausedStepField = typeof(MainWindow).GetField("_pausedPreloadStep",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo closedField = typeof(MainWindow).GetField("_closed",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo preloadStep = typeof(MainWindow).GetMethod("PreloadStep",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo postPreload = typeof(MainWindow).GetMethod("PostPreload",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo finishWrite = typeof(MainWindow).GetMethod("FinishWriteSequence",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            try
+            {
+                writeActiveField.SetValue(pausedWindow, true);
+                preloadStep.Invoke(pausedWindow, new object[] { 0 });
+                pausedWindow.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate { }));
+                Check(report, ref failures,
+                    (int)pausedStepField.GetValue(pausedWindow) == 0
+                    && HiddenPagesAbsent(pausedWindow, HiddenPageStoreNames),
+                    "preload: active write pauses preload without busy-looping or building pages");
+
+                finishWrite.Invoke(pausedWindow, new object[] { false, "" });
+                Check(report, ref failures, (int)pausedStepField.GetValue(pausedWindow) == -1,
+                    "preload: FinishWriteSequence clears paused step and reschedules preload");
+                for (int i = 0; i < 60 && HiddenPagesAbsent(pausedWindow, HiddenPageStoreNames); i++)
+                {
+                    pausedWindow.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate { }));
+                    Thread.Sleep(10);
+                }
+                Check(report, ref failures, !HiddenPagesAbsent(pausedWindow, HiddenPageStoreNames),
+                    "preload: paused preload resumes and builds remaining hidden pages");
+            }
+            finally
+            {
+                pausedWindow.Close();
+            }
+
+            MainWindow closedWindow = new MainWindow("NUCFix.UiSelftest.Unused", 1000, null, false);
+            try
+            {
+                writeActiveField.SetValue(closedWindow, true);
+                preloadStep.Invoke(closedWindow, new object[] { 0 });
+                closedWindow.Close();
+                Check(report, ref failures,
+                    (bool)closedField.GetValue(closedWindow)
+                    && (int)pausedStepField.GetValue(closedWindow) == -1,
+                    "preload: Close marks window closed and clears paused preload step");
+                postPreload.Invoke(closedWindow, new object[] { 0 });
+                closedWindow.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate { }));
+                Check(report, ref failures, HiddenPagesAbsent(closedWindow, HiddenPageStoreNames),
+                    "preload: closed window never builds hidden pages");
+            }
+            catch
+            {
+                closedWindow.Close();
+                throw;
             }
         }
 

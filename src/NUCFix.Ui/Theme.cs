@@ -19,6 +19,10 @@ namespace NUCFix.Ui
         public static readonly SolidColorBrush Green = Brush(0x2E, 0x7D, 0x32);
         public static readonly SolidColorBrush Amber = Brush(0xB2, 0x6A, 0x00);
         public static readonly SolidColorBrush Red = Brush(0xC6, 0x28, 0x28);
+        // Bright status brushes for the charcoal header when accent following is off (no badge).
+        public static readonly SolidColorBrush HeaderGreen = Brush(0x57, 0xC4, 0x6A);
+        public static readonly SolidColorBrush HeaderAmber = Brush(0xF8, 0xA7, 0x38);
+        public static readonly SolidColorBrush HeaderRed = Brush(0xFF, 0x7A, 0x70);
         // Connection-timeout indicator shares the OSD "off" red in both modes.
         public static readonly SolidColorBrush Alert = Brush(0xE7, 0x48, 0x56);
         public static readonly SolidColorBrush HeaderMuted = Brush(0xAA, 0xB2, 0xC0);
