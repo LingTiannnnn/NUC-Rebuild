@@ -34,6 +34,12 @@ namespace NUCFix.Ui
         public static readonly SolidColorBrush White = Brush(0xFF, 0xFF, 0xFF);
         // Tile icons are knocked-out tiles: the glyph shows the card behind them.
         public static readonly SolidColorBrush IconMark = Brush(0x00, 0x00, 0x00);
+        // Accent brushes mirror Ink/White when accent following is off, or hold contrast-safe
+        // Windows accent colors when enabled. Header status badge fills are transparent when off.
+        public static readonly SolidColorBrush Accent = Brush(0x22, 0x26, 0x2E);
+        public static readonly SolidColorBrush AccentInk = Brush(0xFF, 0xFF, 0xFF);
+        public static readonly SolidColorBrush StatusBadgeFill = AlphaBrush(0, 0, 0, 0);
+        public static readonly SolidColorBrush StatusBadgeBorder = AlphaBrush(0, 0, 0, 0);
 
         public static readonly FontFamily UiFont = new FontFamily("Microsoft YaHei UI");
         public static readonly FontFamily MonoFont = new FontFamily("Consolas");
@@ -58,7 +64,14 @@ namespace NUCFix.Ui
 
         private static readonly Entry[] Palette;
 
+        private static bool _hasApplied;
+        private static bool _lastDark;
+        private static bool _lastFollowAccent;
+        private static RgbColor _lastRawAccent;
+
         public static bool IsDark { get; private set; }
+        public static bool FollowAccent { get; private set; }
+        public static ThemeMode CurrentMode { get; private set; }
 
         public static event Action Changed;
 
@@ -102,36 +115,112 @@ namespace NUCFix.Ui
         // bindings, attached state values) sees the new color without a rebuild.
         public static void Apply(bool dark)
         {
+            Apply(dark, false, new RgbColor(0x00, 0x78, 0xD4));
+        }
+
+        public static void Apply(bool dark, bool followAccent, RgbColor rawAccent)
+        {
             for (int i = 0; i < Palette.Length; i++)
             {
                 Palette[i].Brush.Color = dark ? Palette[i].Dark : Palette[i].Light;
             }
+
+            if (!followAccent)
+            {
+                Accent.Color = Ink.Color;
+                AccentInk.Color = White.Color;
+                StatusBadgeFill.Color = Color.FromArgb(0, 0, 0, 0);
+                StatusBadgeBorder.Color = Color.FromArgb(0, 0, 0, 0);
+            }
+            else
+            {
+                if (dark)
+                {
+                    DarkSurfaceSet surfaces = ThemePrefs.DeriveDarkSurfaces(rawAccent);
+                    Paper.Color = ToMediaColor(surfaces.Paper);
+                    White.Color = ToMediaColor(surfaces.Card);
+                    Line.Color = ToMediaColor(surfaces.Line);
+                    BarFill.Color = ToMediaColor(surfaces.BarFill);
+                    BarHover.Color = ToMediaColor(surfaces.BarHover);
+                    BarPressed.Color = ToMediaColor(surfaces.BarPressed);
+                    TileHover.Color = ToMediaColor(surfaces.TileHover);
+                    TilePressed.Color = ToMediaColor(surfaces.TilePressed);
+                }
+
+                AccentSet accent = ThemePrefs.DeriveAccentSet(rawAccent, dark, ToRgb(White.Color));
+                Accent.Color = ToMediaColor(accent.Accent);
+                AccentInk.Color = ToMediaColor(accent.AccentInk);
+                PrimaryHover.Color = ToMediaColor(accent.Hover);
+                PrimaryPressed.Color = ToMediaColor(accent.Pressed);
+                Header.Color = ToMediaColor(accent.Header);
+                HeaderInk.Color = ToMediaColor(accent.HeaderInk);
+                HeaderMuted.Color = ToMediaColor(accent.HeaderMuted);
+                StatusBadgeFill.Color = White.Color;
+                StatusBadgeBorder.Color = Line.Color;
+            }
+
             IsDark = dark;
+            FollowAccent = followAccent;
+            _hasApplied = true;
+            _lastDark = dark;
+            _lastFollowAccent = followAccent;
+            _lastRawAccent = rawAccent;
+
             Action handler = Changed;
             if (handler != null) handler();
         }
 
+        public static bool ApplyFromPrefs()
+        {
+            return ApplyFromPrefs(false);
+        }
+
+        public static bool ApplyFromPrefs(bool force)
+        {
+            ThemeMode mode = ThemePrefs.ReadUiThemeMode();
+            bool followAccent = ThemePrefs.ReadUiFollowAccent();
+            bool dark = ThemePrefs.ResolveUiDark(mode, ThemePrefs.SystemAppsUseLight());
+            RgbColor rawAccent = followAccent ? ThemePrefs.ReadWindowsAccentColor() : default(RgbColor);
+            CurrentMode = mode;
+
+            if (!force && _hasApplied && dark == _lastDark && followAccent == _lastFollowAccent
+                && (!followAccent || rawAccent == _lastRawAccent))
+            {
+                return false;
+            }
+
+            Apply(dark, followAccent, rawAccent);
+            return true;
+        }
+
         public static bool ReadDarkFlag()
         {
-            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
-            {
-                if (key == null) return false;
-                object raw = key.GetValue("UiDarkMode");
-                return raw is int && (int)raw == 1;
-            }
+            return ThemePrefs.ResolveUiDark(ThemePrefs.ReadUiThemeMode(), ThemePrefs.SystemAppsUseLight());
         }
 
         public static void WriteDarkFlag(bool dark)
         {
-            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
-            {
-                key.SetValue("UiDarkMode", dark ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
-            }
+            ThemePrefs.WriteUiThemeMode(dark ? ThemeMode.Dark : ThemeMode.Light);
         }
 
         public static SolidColorBrush Brush(byte red, byte green, byte blue)
         {
             return new SolidColorBrush(Color.FromRgb(red, green, blue));
+        }
+
+        private static SolidColorBrush AlphaBrush(byte alpha, byte red, byte green, byte blue)
+        {
+            return new SolidColorBrush(Color.FromArgb(alpha, red, green, blue));
+        }
+
+        private static Color ToMediaColor(RgbColor c)
+        {
+            return Color.FromRgb(c.R, c.G, c.B);
+        }
+
+        private static RgbColor ToRgb(Color c)
+        {
+            return new RgbColor(c.R, c.G, c.B);
         }
 
         public static SolidColorBrush LevelBrush(StatusLevel level)
@@ -167,7 +256,7 @@ namespace NUCFix.Ui
 
         public static Button PrimaryButton(string text, RoutedEventHandler onClick)
         {
-            Button button = BaseButton(text, Ink, Ink, White);
+            Button button = BaseButton(text, Accent, Accent, AccentInk);
             button.BorderThickness = new Thickness(1);
             button.Padding = new Thickness(14, 5, 14, 5);
             button.MinWidth = 88;
@@ -226,7 +315,7 @@ namespace NUCFix.Ui
         {
             button.SetValue(HoverBrushProperty, hover);
             button.SetValue(PressedBrushProperty, pressed);
-            button.SetValue(FocusBrushProperty, Ink);
+            button.SetValue(FocusBrushProperty, Accent);
         }
 
         // Keeps option/toggle buttons aligned with PrimaryButton/OutlinedButton so selected
@@ -234,9 +323,9 @@ namespace NUCFix.Ui
         public static void SetOptionSelected(Button button, bool selected)
         {
             if (button == null) return;
-            button.Background = selected ? Ink : White;
-            button.Foreground = selected ? White : Ink;
-            button.BorderBrush = selected ? Ink : Line;
+            button.Background = selected ? Accent : White;
+            button.Foreground = selected ? AccentInk : Ink;
+            button.BorderBrush = selected ? Accent : Line;
             ApplyState(button, selected ? PrimaryHover : BarHover, selected ? PrimaryPressed : BarPressed);
         }
 

@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $staging = Join-Path $root 'staging'
@@ -3368,10 +3368,10 @@ try {
             Fail 'could not invoke the shortcuts tile'
         }
         else {
-            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 10 } 10
+            $ds = Wait-Dump $dump1 { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' -and [int]$d.shortcutRowCount -eq 9 } 10
             if ($ds -eq $null) {
                 $dsLast = Read-Dump $dump1
-                Fail ('shortcuts page did not open with ten rows: page=' + [string]$dsLast.page +
+                Fail ('shortcuts page did not open with nine rows: page=' + [string]$dsLast.page +
                     ' group=' + [string]$dsLast.group + ' rows=' + [string]$dsLast.shortcutRowCount)
             }
             else {
@@ -4070,11 +4070,11 @@ try {
                 if ($woke) { Pass 'a relaunch wakes the parked console window' }
                 else { Fail 'the parked console did not wake on relaunch' }
                 if ($woke -and -not $uiRes.HasExited) {
-                    $null = Invoke-UiElement $uiRes.Id 'Tile.shortcuts'
-                    $null = Wait-Dump $dumpRes { param($d) $d.page -eq 'settings' -and $d.group -eq 'shortcuts' } 10
+                    $null = Invoke-UiElement $uiRes.Id 'ConsoleSettingsButton'
+                    $null = Wait-Dump $dumpRes { param($d) $d.page -eq 'appSettings' } 10
                     $exitClicked = Invoke-UiElement $uiRes.Id 'ExitConsoleButton'
                     if ($exitClicked -and $uiRes.WaitForExit(5000)) {
-                        Pass 'the shortcuts page exit button ends the resident console'
+                        Pass 'the settings page exit button ends the resident console'
                     }
                     else {
                         Fail ('exit button: clicked=' + [string]$exitClicked + ' exited=' + [string]$uiRes.HasExited)
@@ -4137,8 +4137,10 @@ try {
             Set-FanCurveBlob $hrCustom
         }
 
-        if ($hrOk -and -not (Invoke-UiElement $uiHr.Id 'RestoreDefaultsButton')) {
-            Fail 'could not invoke the home restore button'
+        if ($hrOk -and (-not (Invoke-UiElement $uiHr.Id 'ConsoleSettingsButton') -or
+            (Wait-Dump $dumpHr { param($d) $d.page -eq 'appSettings' } 10) -eq $null -or
+            -not (Invoke-UiElement $uiHr.Id 'RestoreDefaultsButton'))) {
+            Fail 'could not invoke the restore button in settings'
             $hrOk = $false
         }
         if ($hrOk -and -not (Invoke-UiElementAnyWindow $uiHr.Id 'ConfirmDefaults')) {

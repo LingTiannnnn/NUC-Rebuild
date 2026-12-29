@@ -71,7 +71,7 @@ namespace NUCFix.Ui
         private TextBlock _historyTitle;
 
         public event Action<string> TileActivated;
-        public event Action RestoreDefaultsRequested;
+        public event Action SettingsRequested;
         public event Action MonitorRequested;
 
         public FrameworkElement Root { get; private set; }
@@ -245,7 +245,7 @@ namespace NUCFix.Ui
             get { return _messageBar; }
         }
 
-        public Button RestoreButton { get; private set; }
+        public Button SettingsButton { get; private set; }
 
         public Button MonitorButton { get; private set; }
 
@@ -366,11 +366,11 @@ namespace NUCFix.Ui
             Grid.SetColumn(_messageBar, 0);
             bottom.Children.Add(_messageBar);
 
-            RestoreButton = Theme.BarButton("恢复默认值", delegate { RequestRestoreDefaults(); });
-            RestoreButton.Margin = new Thickness(6, 0, 6, 0);
-            AutomationProperties.SetAutomationId(RestoreButton, "RestoreDefaultsButton");
-            Grid.SetColumn(RestoreButton, 1);
-            bottom.Children.Add(RestoreButton);
+            SettingsButton = Theme.BarButton("设置 ›", delegate { RequestSettings(); });
+            SettingsButton.Margin = new Thickness(6, 0, 6, 0);
+            AutomationProperties.SetAutomationId(SettingsButton, "ConsoleSettingsButton");
+            Grid.SetColumn(SettingsButton, 1);
+            bottom.Children.Add(SettingsButton);
 
             MonitorButton = Theme.BarButton("监控面板 ›", delegate { RequestMonitor(); });
             MonitorButton.Margin = new Thickness(6, 0, 0, 0);
@@ -593,9 +593,9 @@ namespace NUCFix.Ui
             if (handler != null) handler(key);
         }
 
-        private void RequestRestoreDefaults()
+        private void RequestSettings()
         {
-            Action handler = RestoreDefaultsRequested;
+            Action handler = SettingsRequested;
             if (handler != null) handler();
         }
 

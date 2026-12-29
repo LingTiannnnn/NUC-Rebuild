@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -29,15 +31,18 @@ namespace NUCFix.Ui
         private LightingPage _lightingPageStore;
         private FanPage _fanPageStore;
         private DisplayPage _displayPageStore;
+        private ConsoleSettingsPage _appSettingsPageStore;
         private readonly DefaultsDocument _defaults;
         private readonly List<KeyValuePair<string, string>> _setOnce;
         private IWriteClient _writeClient;
 
         private ContentControl _host;
         private TextBlock _statusText;
+        private Border _statusBadge;
         private TextBlock _subtitleText;
-        private Button _themeToggle;
         private Button _retryButton;
+        private HwndSource _hwndSource;
+        private Action _themeChangedHandler;
 
         private Dictionary<string, object> _snapshot;
         private string _phase = "connecting";
@@ -150,7 +155,6 @@ namespace NUCFix.Ui
                     _settingsPageStore.BackRequested += delegate { BackToControl(); };
                     _settingsPageStore.ProfileConfigRequested += delegate { OpenProfileConfig(); };
                     _settingsPageStore.PowerWallRequested += delegate { OpenPowerWall(); };
-                    _settingsPageStore.ExitRequested += delegate { RequestConsoleExit(); };
                 }
                 return _settingsPageStore;
             }
@@ -233,6 +237,29 @@ namespace NUCFix.Ui
             }
         }
 
+        private ConsoleSettingsPage _appSettingsPage
+        {
+            get
+            {
+                if (_appSettingsPageStore == null)
+                {
+                    _appSettingsPageStore = new ConsoleSettingsPage();
+                    _appSettingsPageStore.BackRequested += delegate { BackToControl(); };
+                    _appSettingsPageStore.ThemeChanged += delegate
+                    {
+                        NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
+                        UpdateHeaderBadgeChrome();
+                        Dump();
+                    };
+                    _appSettingsPageStore.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
+                    _appSettingsPageStore.ExitRequested += delegate { RequestConsoleExit(); };
+                    bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
+                    _appSettingsPageStore.Refresh(connected, _writeActive);
+                }
+                return _appSettingsPageStore;
+            }
+        }
+
         // Dump reports every page's structure, so diagnostic mode materializes them all.
         private void EnsureAllPages()
         {
@@ -243,6 +270,7 @@ namespace NUCFix.Ui
             LightingPage lighting = _lightingPage;
             FanPage fan = _fanPage;
             DisplayPage display = _displayPage;
+            ConsoleSettingsPage appSettings = _appSettingsPage;
         }
 
         // After the first frame, build the hidden pages one per idle turn. ApplicationIdle yields
@@ -257,7 +285,7 @@ namespace NUCFix.Ui
 
         private void PreloadStep(int step)
         {
-            if (step >= 7 || Dispatcher.HasShutdownStarted) return;
+            if (step >= 8 || Dispatcher.HasShutdownStarted) return;
             if (_writeActive)
             {
                 PostPreload(step);
@@ -272,6 +300,7 @@ namespace NUCFix.Ui
                 case 4: { FanPage page = _fanPage; break; }
                 case 5: { PowerWallPage page = _powerWallPage; break; }
                 case 6: { ProfileConfigPage page = _profileConfigPage; break; }
+                case 7: { ConsoleSettingsPage page = _appSettingsPage; break; }
             }
             PostPreload(step + 1);
         }
@@ -302,7 +331,9 @@ namespace NUCFix.Ui
                 return ConfirmDialog.Show(this, title, body, confirmText, cancelText);
             };
 
-            Theme.Apply(Theme.ReadDarkFlag());
+            Theme.ApplyFromPrefs(true);
+            _themeChangedHandler = delegate { OnThemeChanged(); };
+            Theme.Changed += _themeChangedHandler;
 
             Title = "NUC控制台";
             Width = 960;
@@ -314,7 +345,16 @@ namespace NUCFix.Ui
             FontFamily = Theme.UiFont;
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-            SourceInitialized += delegate { NativeTheme.ApplyDarkCaption(this, Theme.IsDark); };
+            SourceInitialized += delegate
+            {
+                NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
+                IntPtr handle = new WindowInteropHelper(this).Handle;
+                if (handle != IntPtr.Zero)
+                {
+                    _hwndSource = HwndSource.FromHwnd(handle);
+                    if (_hwndSource != null) _hwndSource.AddHook(WndProc);
+                }
+            };
             // Tab must not walk the controls (an accidental Tab plus Space/Enter would fire the
             // newly focused control), and no element may paint the dotted keyboard-cue rectangle.
             FocusVisualStyle = null;
@@ -327,7 +367,7 @@ namespace NUCFix.Ui
             _placeholderPage = new PlaceholderPage();
 
             _controlPage.TileActivated += delegate(string key) { OpenTile(key); };
-            _controlPage.RestoreDefaultsRequested += delegate { OnRestoreDefaults(); };
+            _controlPage.SettingsRequested += delegate { OpenAppSettings(); };
             _controlPage.MonitorRequested += delegate { NavigateTo("monitor"); };
             _placeholderPage.BackRequested += delegate { BackToControl(); };
 
@@ -343,6 +383,16 @@ namespace NUCFix.Ui
             ContentRendered += delegate { PostPreload(0); };
             Closed += delegate
             {
+                if (_hwndSource != null)
+                {
+                    _hwndSource.RemoveHook(WndProc);
+                    _hwndSource = null;
+                }
+                if (_themeChangedHandler != null)
+                {
+                    Theme.Changed -= _themeChangedHandler;
+                    _themeChangedHandler = null;
+                }
                 _client.Dispose();
                 _controlPage.CloseHistory();
             };
@@ -400,25 +450,21 @@ namespace NUCFix.Ui
             _statusText.FontWeight = FontWeights.Bold;
             _statusText.Foreground = Theme.Amber;
             _statusText.VerticalAlignment = VerticalAlignment.Center;
-            _statusText.HorizontalAlignment = HorizontalAlignment.Right;
-            _statusText.TextAlignment = TextAlignment.Right;
+            _statusText.HorizontalAlignment = HorizontalAlignment.Center;
+            _statusText.TextAlignment = TextAlignment.Center;
             _statusText.MaxWidth = 480;
             _statusText.TextTrimming = TextTrimming.CharacterEllipsis;
             AutomationProperties.SetAutomationId(_statusText, "StatusText");
-            DockPanel.SetDock(_statusText, Dock.Right);
-            panel.Children.Add(_statusText);
 
-            _themeToggle = Theme.BarButton("", delegate { ToggleTheme(); });
-            _themeToggle.MinHeight = 26;
-            _themeToggle.Height = 26;
-            _themeToggle.Padding = new Thickness(10, 0, 10, 0);
-            _themeToggle.FontSize = 11;
-            _themeToggle.Margin = new Thickness(0, 0, 12, 0);
-            _themeToggle.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAutomationId(_themeToggle, "ThemeToggle");
-            DockPanel.SetDock(_themeToggle, Dock.Right);
-            panel.Children.Add(_themeToggle);
-            UpdateThemeToggleText();
+            _statusBadge = new Border();
+            _statusBadge.Background = Theme.StatusBadgeFill;
+            _statusBadge.BorderBrush = Theme.StatusBadgeBorder;
+            _statusBadge.VerticalAlignment = VerticalAlignment.Center;
+            _statusBadge.SnapsToDevicePixels = true;
+            _statusBadge.Child = _statusText;
+            UpdateHeaderBadgeChrome();
+            DockPanel.SetDock(_statusBadge, Dock.Right);
+            panel.Children.Add(_statusBadge);
 
             _retryButton = Theme.BarButton("重试服务连接", delegate { RetryServiceConnection(); });
             _retryButton.MinHeight = 26;
@@ -453,17 +499,67 @@ namespace NUCFix.Ui
             return header;
         }
 
-        private void UpdateThemeToggleText()
+        private void UpdateHeaderBadgeChrome()
         {
-            if (_themeToggle != null) _themeToggle.Content = Theme.IsDark ? "浅色模式" : "深色模式";
+            if (_statusBadge == null) return;
+            if (Theme.FollowAccent)
+            {
+                _statusBadge.BorderThickness = new Thickness(1);
+                _statusBadge.Padding = new Thickness(9, 2, 9, 4);
+            }
+            else
+            {
+                _statusBadge.BorderThickness = new Thickness(0);
+                _statusBadge.Padding = new Thickness(0);
+            }
         }
 
-        private void ToggleTheme()
+        private void OnThemeChanged()
         {
-            Theme.Apply(!Theme.IsDark);
-            Theme.WriteDarkFlag(Theme.IsDark);
-            UpdateThemeToggleText();
+            UpdateHeaderBadgeChrome();
             NativeTheme.ApplyDarkCaption(this, Theme.IsDark);
+            if (_appSettingsPageStore != null)
+            {
+                bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
+                _appSettingsPageStore.Refresh(connected, _writeActive);
+            }
+        }
+
+        private const int WmSettingChange = 0x001A;
+        private const int WmDwmColorizationColorChanged = 0x0320;
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WmDwmColorizationColorChanged)
+            {
+                Dispatcher.BeginInvoke(new Action(RefreshThemeFromSystem));
+            }
+            else if (msg == WmSettingChange)
+            {
+                string area = lParam == IntPtr.Zero ? null : Marshal.PtrToStringUni(lParam);
+                if (string.IsNullOrEmpty(area) || string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                    Dispatcher.BeginInvoke(new Action(RefreshThemeFromSystem));
+            }
+            return IntPtr.Zero;
+        }
+
+        private void RefreshThemeFromSystem()
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            bool changed = Theme.ApplyFromPrefs(false);
+            if (_appSettingsPageStore != null)
+            {
+                bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
+                _appSettingsPageStore.Refresh(connected, _writeActive);
+            }
+            if (changed) Dump();
+        }
+
+        private void OpenAppSettings()
+        {
+            bool connected = _snapshot != null && UiState.GetBool(_snapshot, "connected");
+            _appSettingsPage.Refresh(connected, _writeActive);
+            NavigateTo("appSettings");
         }
 
         private void RetryServiceConnection()
@@ -530,6 +626,13 @@ namespace NUCFix.Ui
                 ControlGroup group = ControlPage.FindGroup(_group);
                 _host.Content = _placeholderPage.Root;
                 _page = "placeholder";
+            }
+            else if (page == "appSettings")
+            {
+                _host.Content = _appSettingsPage.Root;
+                _page = "appSettings";
+                _group = "";
+                _groupState = "";
             }
             else
             {
@@ -874,6 +977,7 @@ namespace NUCFix.Ui
             if (_powerWallPageStore != null) _powerWallPageStore.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
             if (_fanPageStore != null) _fanPageStore.Update(snapshot, connected, BenchmarkOn(), WhisperOn());
             if (_displayPageStore != null) _displayPageStore.Update(snapshot, connected);
+            if (_appSettingsPageStore != null) _appSettingsPageStore.Refresh(connected, _writeActive);
 
             if (_monitorPageStore != null)
             {
@@ -1103,12 +1207,10 @@ namespace NUCFix.Ui
         {
             if (writes.Count == 0 && (_settingsPage.StagedNumLockPreference().Length > 0
                 || _settingsPage.StagedFullscreenPreference().Length > 0
-                || _settingsPage.StagedResidentPreference().Length > 0
                 || _settingsPage.HasPendingHotkeys()))
             {
                 _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
-                _settingsPage.ApplyResidentPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, false, "");
                 AppendMessage(StatusLevel.Ok, "本地偏好已应用");
@@ -1120,7 +1222,6 @@ namespace NUCFix.Ui
             {
                 _settingsPage.ApplyNumLockPreference();
                 _settingsPage.ApplyFullscreenPreference();
-                _settingsPage.ApplyResidentPreference();
                 _settingsPage.ApplyHotkeyPreferences();
                 _settingsPage.ApplyCompleted(0, 0, true, error);
                 AppendMessage(StatusLevel.Error, "应用未开始：" + error);
@@ -1243,6 +1344,8 @@ namespace NUCFix.Ui
             _writeLastError = "";
             _writeCurrentItem = "";
             _writePage = page;
+            if (_appSettingsPageStore != null)
+                _appSettingsPageStore.Refresh(_snapshot != null && UiState.GetBool(_snapshot, "connected"), true);
 
             if (source == "defaults")
             {
@@ -1389,7 +1492,6 @@ namespace NUCFix.Ui
                 {
                     _settingsPageStore.ApplyNumLockPreference();
                     _settingsPageStore.ApplyFullscreenPreference();
-                    _settingsPageStore.ApplyResidentPreference();
                     _settingsPageStore.ApplyHotkeyPreferences();
                 }
                 _writePage = null;
@@ -1407,6 +1509,8 @@ namespace NUCFix.Ui
                 SystemNumLock.Set(false);
                 RequestRefresh();
             }
+            if (_appSettingsPageStore != null)
+                _appSettingsPageStore.Refresh(_snapshot != null && UiState.GetBool(_snapshot, "connected"), false);
 
             if (_writeSource == "defaults")
             {
@@ -1796,6 +1900,11 @@ namespace NUCFix.Ui
                 state["page"] = _page;
                 state["group"] = _group;
                 state["groupState"] = _groupState;
+                state["uiThemeMode"] = ThemePrefs.ModeToString(ThemePrefs.ReadUiThemeMode());
+                state["uiDark"] = Theme.IsDark;
+                state["uiFollowAccent"] = Theme.FollowAccent;
+                state["trayThemeMode"] = ThemePrefs.ModeToString(ThemePrefs.ReadTrayThemeMode());
+                state["trayFollowAccent"] = ThemePrefs.ReadTrayFollowAccent();
                 state["tiles"] = _controlPage.TileCount;
                 state["tilePending"] = _controlPage.PendingTileCount;
                 state["tileReady"] = _controlPage.ReadyTileCount;

@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -765,10 +766,28 @@ namespace NUCFix.Ui
             return method == null ? null : method.Invoke(window, null) as Border;
         }
 
-        private static Button InvokeThemeToggle(MainWindow window)
+        private static T FindControlById<T>(DependencyObject root, string automationId) where T : DependencyObject
         {
-            FieldInfo field = typeof(MainWindow).GetField("_themeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
-            return field == null ? null : field.GetValue(window) as Button;
+            if (root == null) return null;
+            if (root is T && AutomationProperties.GetAutomationId(root) == automationId)
+                return (T)root;
+            if (root is Visual)
+            {
+                int count = VisualTreeHelper.GetChildrenCount(root);
+                for (int i = 0; i < count; i++)
+                {
+                    T found = FindControlById<T>(VisualTreeHelper.GetChild(root, i), automationId);
+                    if (found != null) return found;
+                }
+            }
+            foreach (object child in LogicalTreeHelper.GetChildren(root))
+            {
+                DependencyObject node = child as DependencyObject;
+                if (node == null) continue;
+                T found = FindControlById<T>(node, automationId);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private static TextBlock FindTextBlock(DependencyObject root, string text)
@@ -831,13 +850,17 @@ namespace NUCFix.Ui
 
         private static void ThemeTest(StringBuilder report, ref int failures)
         {
-            bool hadFlag = false;
-            int originalFlag = 0;
+            object origUiMode = null, origUiDark = null, origTrayMode = null, origUiAccent = null, origTrayAccent = null;
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
             {
-                object raw = key == null ? null : key.GetValue("UiDarkMode");
-                hadFlag = raw is int;
-                if (raw is int) originalFlag = (int)raw;
+                if (key != null)
+                {
+                    origUiMode = key.GetValue("UiThemeMode");
+                    origUiDark = key.GetValue("UiDarkMode");
+                    origTrayMode = key.GetValue("TrayThemeMode");
+                    origUiAccent = key.GetValue("UiFollowAccent");
+                    origTrayAccent = key.GetValue("TrayFollowAccent");
+                }
             }
 
             try
@@ -860,7 +883,8 @@ namespace NUCFix.Ui
                     Theme.Ink, Theme.Muted, Theme.Line, Theme.Paper, Theme.Green, Theme.Amber, Theme.Red,
                     Theme.HeaderMuted, Theme.BarFill, Theme.BarHover, Theme.BarPressed, Theme.TileHover,
                     Theme.TilePressed, Theme.PrimaryHover, Theme.PrimaryPressed, Theme.Header, Theme.HeaderInk,
-                    Theme.White, Theme.IconMark
+                    Theme.White, Theme.IconMark, Theme.Accent, Theme.AccentInk, Theme.StatusBadgeFill,
+                    Theme.StatusBadgeBorder
                 };
                 bool unfrozen = true;
                 for (int i = 0; i < all.Length; i++) if (all[i].IsFrozen) unfrozen = false;
@@ -871,12 +895,12 @@ namespace NUCFix.Ui
                     "theme: White is a mutable instance, not the frozen Brushes.White");
 
                 Theme.SetOptionSelected(probe, true);
-                Check(report, ref failures, ReferenceEquals(probe.Background, Theme.Ink)
-                    && ReferenceEquals(probe.Foreground, Theme.White)
-                    && ReferenceEquals(probe.BorderBrush, Theme.Ink)
+                Check(report, ref failures, ReferenceEquals(probe.Background, Theme.Accent)
+                    && ReferenceEquals(probe.Foreground, Theme.AccentInk)
+                    && ReferenceEquals(probe.BorderBrush, Theme.Accent)
                     && ReferenceEquals(probe.GetValue(Theme.HoverBrushProperty), Theme.PrimaryHover)
                     && ReferenceEquals(probe.GetValue(Theme.PressedBrushProperty), Theme.PrimaryPressed),
-                    "theme: selecting an option switches border and hover/pressed brushes");
+                    "theme: selecting an option binds accent, border and hover/pressed brushes");
                 Theme.SetOptionSelected(probe, false);
                 Check(report, ref failures, ReferenceEquals(probe.Background, Theme.White)
                     && ReferenceEquals(probe.Foreground, Theme.Ink)
@@ -896,11 +920,16 @@ namespace NUCFix.Ui
                     chromeScroll.Measure(new Size(240, 200));
                     Slider chromeSlider = new Slider();
                     Theme.Chrome(chromeSlider);
+                    chromeSlider.Minimum = 0;
+                    chromeSlider.Maximum = 100;
+                    chromeSlider.Value = 50;
                     chromeSlider.Measure(new Size(240, 40));
+                    chromeSlider.Arrange(new Rect(0, 0, 240, 40));
+                    chromeSlider.UpdateLayout();
                 }
                 catch { chromeLoads = false; }
-                Check(report, ref failures, chromeLoads,
-                    "theme: chrome templates load when measured");
+                Check(report, ref failures, chromeLoads && !Theme.Accent.IsFrozen,
+                    "theme: chrome templates load when measured without freezing Accent");
 
                 Border surface = Theme.Card(new TextBlock());
                 SolidColorBrush held = (SolidColorBrush)surface.Background;
@@ -918,6 +947,10 @@ namespace NUCFix.Ui
                     "theme: hardware color brushes are unaffected by Apply");
 
                 Theme.Apply(false);
+                Check(report, ref failures, Theme.Accent.Color == Theme.Ink.Color
+                    && Theme.AccentInk.Color == Theme.White.Color
+                    && Theme.StatusBadgeFill.Color.A == 0,
+                    "theme: accent off mirrors neutral Ink/White with transparent header badge");
 
                 int fired = 0;
                 Action counter = delegate { fired++; };
@@ -927,51 +960,140 @@ namespace NUCFix.Ui
                 Check(report, ref failures, fired == 1, "theme: Changed fires once per Apply");
                 Theme.Apply(false);
 
+                // Verify contrast safety across extreme Windows accent colors.
+                RgbColor[] samples = new RgbColor[]
+                {
+                    new RgbColor(0x62, 0x13, 0x15),
+                    new RgbColor(0x00, 0x78, 0xD4),
+                    new RgbColor(0xFF, 0xB9, 0x00)
+                };
+                bool accentContrastOk = true;
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    RgbColor lightCard = new RgbColor(0xFF, 0xFF, 0xFF);
+                    AccentSet lightSet = ThemePrefs.DeriveAccentSet(samples[i], false, lightCard);
+                    if (ThemePrefs.ContrastRatio(lightSet.Accent, lightCard) < 4.5
+                        || ThemePrefs.ContrastRatio(lightSet.AccentInk, lightSet.Accent) < 4.5
+                        || ThemePrefs.ContrastRatio(lightSet.HeaderInk, lightSet.Header) < 5.0
+                        || lightSet.Hover == lightSet.Accent || lightSet.Pressed == lightSet.Accent
+                        || lightSet.Hover == lightSet.Pressed)
+                        accentContrastOk = false;
+
+                    DarkSurfaceSet darkSurf = ThemePrefs.DeriveDarkSurfaces(samples[i]);
+                    AccentSet darkSet = ThemePrefs.DeriveAccentSet(samples[i], true, darkSurf.Card);
+                    if (ThemePrefs.ContrastRatio(darkSet.Accent, darkSurf.Card) < 4.5
+                        || ThemePrefs.ContrastRatio(darkSet.AccentInk, darkSet.Accent) < 4.5
+                        || ThemePrefs.ContrastRatio(darkSet.HeaderInk, darkSet.Header) < 5.0
+                        || darkSet.Hover == darkSet.Accent || darkSet.Pressed == darkSet.Accent
+                        || darkSet.Hover == darkSet.Pressed)
+                        accentContrastOk = false;
+                }
+                Check(report, ref failures, accentContrastOk,
+                    "theme: derived accent and header colors maintain WCAG AA contrast in light and dark modes");
+
+                Check(report, ref failures,
+                    !ThemePrefs.ResolveUiDark(ThemeMode.Auto, true) &&
+                    ThemePrefs.ResolveUiDark(ThemeMode.Auto, false) &&
+                    !ThemePrefs.ResolveUiDark(ThemeMode.Light, false) &&
+                    ThemePrefs.ResolveUiDark(ThemeMode.Dark, true) &&
+                    ThemePrefs.ResolveTrayLight(ThemeMode.Auto, true) &&
+                    !ThemePrefs.ResolveTrayLight(ThemeMode.Auto, false) &&
+                    ThemePrefs.ResolveTrayLight(ThemeMode.Light, false) &&
+                    !ThemePrefs.ResolveTrayLight(ThemeMode.Dark, true),
+                    "theme: auto/light/dark mode resolution follows system or overrides cleanly");
+
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.DeleteValue("UiThemeMode", false);
+                    key.SetValue("UiDarkMode", 1, RegistryValueKind.DWord);
+                }
+                Check(report, ref failures, ThemePrefs.ReadUiThemeMode() == ThemeMode.Dark,
+                    "theme: legacy UiDarkMode=1 falls back to Dark when UiThemeMode is absent");
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
+                {
+                    key.DeleteValue("UiThemeMode", false);
+                    key.DeleteValue("UiDarkMode", false);
+                }
+                Check(report, ref failures, ThemePrefs.ReadUiThemeMode() == ThemeMode.Auto,
+                    "theme: missing UiThemeMode and UiDarkMode default to Auto");
+
+                ThemePrefs.WriteUiThemeMode(ThemeMode.Light);
+                ThemePrefs.WriteUiFollowAccent(false);
+                ThemePrefs.WriteTrayThemeMode(ThemeMode.Auto);
+                ThemePrefs.WriteTrayFollowAccent(false);
+
                 string dumpPath = Path.Combine(Path.GetTempPath(), "nuc-theme-" + Guid.NewGuid().ToString("N") + ".json");
                 MainWindow window = new MainWindow("NUCFix.UiSelftest.Unused", 1000, dumpPath, false);
-                // Regression: a fired template trigger used to freeze the brush it resolved, which made
-                // Apply throw on the next toggle. Show + focus + Apply must leave every brush mutable.
                 window.Show();
                 window.UpdateLayout();
                 window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
                 string[] probeNames = new string[] { "Ink", "Muted", "Line", "Paper", "Green", "Amber", "Red",
                     "HeaderMuted", "BarFill", "BarHover", "BarPressed", "TileHover", "TilePressed",
-                    "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White", "IconMark" };
-                Button probeToggle = InvokeThemeToggle(window);
-                if (probeToggle != null) probeToggle.Focus();
+                    "PrimaryHover", "PrimaryPressed", "Header", "HeaderInk", "White", "IconMark",
+                    "Accent", "AccentInk", "StatusBadgeFill", "StatusBadgeBorder" };
+                ControlPage controlPage = (ControlPage)typeof(MainWindow)
+                    .GetField("_controlPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                Button settingsBtn = controlPage == null ? null : controlPage.SettingsButton;
+                if (settingsBtn != null) settingsBtn.Focus();
                 window.Dispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
                 for (int i = 0; i < all.Length; i++)
                     Check(report, ref failures, !all[i].IsFrozen,
                         "theme: " + probeNames[i] + " stays unfrozen after focus trigger fires");
-                Theme.Apply(true);
+                Theme.Apply(true, true, new RgbColor(0x62, 0x13, 0x15));
                 for (int i = 0; i < all.Length; i++)
                     Check(report, ref failures, !all[i].IsFrozen,
-                        "theme: " + probeNames[i] + " stays unfrozen after Apply on a shown window");
+                        "theme: " + probeNames[i] + " stays unfrozen after accent Apply on a shown window");
+                Check(report, ref failures, Theme.StatusBadgeFill.Color == Theme.White.Color
+                    && Theme.StatusBadgeBorder.Color == Theme.Line.Color
+                    && Theme.Header.Color != Theme.Ink.Color,
+                    "theme: accent mode enables the header status badge and distinct header color");
+
                 Theme.Apply(false);
-                window.Close();
+
                 Border header = InvokeBuildHeader(window);
                 TextBlock title = FindTextBlock(header, SystemInfo.ProductTitle);
                 Check(report, ref failures, ReferenceEquals(header == null ? null : header.Background, Theme.Header),
                     "theme: header background uses the dedicated Header brush");
                 Check(report, ref failures, ReferenceEquals(title == null ? null : title.Foreground, Theme.HeaderInk),
                     "theme: header title uses the dedicated HeaderInk brush");
-                Theme.Apply(true);
-                Check(report, ref failures, Theme.Header.Color != Theme.Ink.Color,
-                    "theme: header stays distinct from inverted body ink");
-                Theme.Apply(false);
+                Check(report, ref failures, FindControlById<Button>(header, "ConsoleSettingsButton") == null
+                    && FindControlById<Button>(header, "ThemeToggle") == null
+                    && settingsBtn != null
+                    && AutomationProperties.GetAutomationId(settingsBtn) == "ConsoleSettingsButton",
+                    "theme: settings button sits in the control bottom bar, not the header");
 
-                Button toggle = InvokeThemeToggle(window);
-                Check(report, ref failures, toggle != null && "深色模式".Equals(toggle.Content as string),
-                    "theme: header toggle offers the dark target while light");
-                bool wasDark = Theme.IsDark;
-                if (toggle != null) toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(report, ref failures, toggle != null && Theme.IsDark == !wasDark,
-                    "theme: header toggle flips the mode");
-                Check(report, ref failures, toggle != null && "浅色模式".Equals(toggle.Content as string),
-                    "theme: header toggle label follows the new mode");
-                if (toggle != null) toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(report, ref failures, Theme.IsDark == wasDark,
-                    "theme: header toggle flips back");
+                // Verify settings page navigation from bottom bar and live preference toggling.
+                if (settingsBtn != null) settingsBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dictionary<string, object> dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "appSettings",
+                    "theme: control bottom settings button opens appSettings");
+
+                ConsoleSettingsPage appSettings = (ConsoleSettingsPage)typeof(MainWindow)
+                    .GetProperty("_appSettingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
+                Button darkModeBtn = FindControlById<Button>(appSettings.Root, "AppSetting.UiTheme.Dark");
+                Button uiAccentOnBtn = FindControlById<Button>(appSettings.Root, "AppSetting.UiAccent.true");
+                Button trayLightBtn = FindControlById<Button>(appSettings.Root, "AppSetting.TrayTheme.Light");
+                Button trayAccentOnBtn = FindControlById<Button>(appSettings.Root, "AppSetting.TrayAccent.true");
+                if (darkModeBtn != null) darkModeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (uiAccentOnBtn != null) uiAccentOnBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (trayLightBtn != null) trayLightBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (trayAccentOnBtn != null) trayAccentOnBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, Theme.IsDark && Theme.FollowAccent
+                    && UiState.GetString(dump, "uiThemeMode") == "dark"
+                    && UiState.GetBool(dump, "uiDark")
+                    && UiState.GetBool(dump, "uiFollowAccent")
+                    && UiState.GetString(dump, "trayThemeMode") == "light"
+                    && UiState.GetBool(dump, "trayFollowAccent"),
+                    "theme: settings page toggles apply immediately and reflect in dump");
+
+                Button backBtn = FindControlById<Button>(appSettings.Root, "AppSettingsBack");
+                if (backBtn != null) backBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dump = ReadDump(dumpPath);
+                Check(report, ref failures, UiState.GetString(dump, "page") == "control",
+                    "theme: appSettings back returns to the control page");
+
+                window.Close();
                 try { File.Delete(dumpPath); } catch { }
 
                 Theme.WriteDarkFlag(true);
@@ -983,12 +1105,24 @@ namespace NUCFix.Ui
             }
             finally
             {
-                Theme.Apply(false);
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\NUCFix"))
                 {
-                    if (hadFlag) key.SetValue("UiDarkMode", originalFlag, RegistryValueKind.DWord);
-                    else key.DeleteValue("UiDarkMode", false);
+                    if (key != null)
+                    {
+                        RestoreRegValue(key, "UiThemeMode", origUiMode);
+                        RestoreRegValue(key, "UiDarkMode", origUiDark);
+                        RestoreRegValue(key, "TrayThemeMode", origTrayMode);
+                        RestoreRegValue(key, "UiFollowAccent", origUiAccent);
+                        RestoreRegValue(key, "TrayFollowAccent", origTrayAccent);
+                    }
                 }
+                bool empty = false;
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+                {
+                    empty = key != null && key.ValueCount == 0 && key.SubKeyCount == 0;
+                }
+                if (empty) Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix", false);
+                Theme.ApplyFromPrefs(true);
             }
         }
 
@@ -1226,14 +1360,15 @@ namespace NUCFix.Ui
                 tileActivated = true;
                 activatedKey = key;
             };
-            bool restoreRequested = false;
-            page.RestoreDefaultsRequested += delegate { restoreRequested = true; };
+            bool settingsRequested = false;
+            page.SettingsRequested += delegate { settingsRequested = true; };
             bool monitorRequested = false;
             page.MonitorRequested += delegate { monitorRequested = true; };
 
             Check(report, ref failures, page.TileCount == 6 && page.PendingTileCount == 6 &&
-                page.ReadyTileCount == 0 && page.UnsupportedTileCount == 0 && page.MessageBarButton != null,
-                "control: six pending tiles and a message bar are built");
+                page.ReadyTileCount == 0 && page.UnsupportedTileCount == 0 &&
+                page.MessageBarButton != null && page.SettingsButton != null && page.MonitorButton != null,
+                "control: six pending tiles and a three-button bottom bar are built");
 
             string[] expected = new string[] { "性能", "风扇", "灯效", "快捷开关", "显示设置", "电池" };
             bool titles = true;
@@ -1267,10 +1402,10 @@ namespace NUCFix.Ui
                 "control: tile icons follow the theme in place");
 
             page.TileButton(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            page.RestoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             page.MonitorButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(report, ref failures, tileActivated && activatedKey == "fan" && restoreRequested && monitorRequested,
-                "control: tile, restore and monitor actions are wired");
+            Check(report, ref failures, tileActivated && activatedKey == "fan" && settingsRequested && monitorRequested,
+                "control: tile, settings and monitor actions are wired");
 
             log.Add(StatusLevel.Wait, "message one");
             Check(report, ref failures, page.LatestMessageText == "message one",
@@ -1691,18 +1826,17 @@ namespace NUCFix.Ui
             SettingsPage page = new SettingsPage();
             page.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, true);
             // The numpad row reads the real system toggle, so its current value is not asserted.
-            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 10 &&
+            Check(report, ref failures, page.CurrentGroup == "shortcuts" && page.RowCount == 9 &&
                 page.RowLabel(0) == "Windows 键" && page.RowLabel(1) == "Fn 锁定" &&
                 page.RowLabel(2) == "数字键盘" && page.RowLabel(3) == "触控板切换键" &&
                 page.RowLabel(4) == "屏显提示（OSD）" &&
                 page.RowLabel(5) == "全屏时显示OSD" && page.RowLabel(6) == "全局快捷键" &&
                 page.RowLabel(7) == "切换档位快捷键" &&
-                page.RowLabel(8) == "狂暴模式快捷键" && page.RowLabel(9) == "控制台启动增强" &&
+                page.RowLabel(8) == "狂暴模式快捷键" &&
                 page.RowState(0) == "ready" && page.RowState(1) == "ready" && page.RowState(2) == "ready" &&
                 page.RowState(3) == "ready" && page.RowState(4) == "ready" &&
                 page.RowState(5) == "ready" && page.RowState(6) == "ready" &&
                 page.RowState(7) == "ready" && page.RowState(8) == "ready" &&
-                page.RowState(9) == "ready" &&
                 page.RowCurrent(0) == "当前：关" && page.RowCurrent(1) == "当前：关" &&
                 page.RowCurrent(3) == "当前：开" && page.RowCurrent(4) == "当前：关",
                 "shortcuts: touchpad toggle key sits under numpad and the switches render live state");
@@ -1772,12 +1906,12 @@ namespace NUCFix.Ui
             Dictionary<string, object> unread = Snapshot(true, true, "");
             SettingsPage unreadPage = new SettingsPage();
             unreadPage.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, unread, features, true);
-            Check(report, ref failures, unreadPage.RowCount == 10 &&
+            Check(report, ref failures, unreadPage.RowCount == 9 &&
                 unreadPage.RowState(0) == "unknown" && unreadPage.RowState(1) == "unknown" &&
                 unreadPage.RowState(2) == "ready" && unreadPage.RowState(3) == "unknown" &&
                 unreadPage.RowState(4) == "unknown" && unreadPage.RowState(5) == "ready" &&
                 unreadPage.RowState(6) == "ready" && unreadPage.RowState(7) == "ready" &&
-                unreadPage.RowState(8) == "ready" && unreadPage.RowState(9) == "ready" &&
+                unreadPage.RowState(8) == "ready" &&
                 !unreadPage.RowEnabled(0) && !unreadPage.RowEnabled(1) && !unreadPage.RowEnabled(3) &&
                 !unreadPage.RowEnabled(4) &&
                 unreadPage.RowEnabled(2) &&
@@ -1789,12 +1923,12 @@ namespace NUCFix.Ui
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, noFeatures, true);
-            Check(report, ref failures, unsupported.RowCount == 10 &&
+            Check(report, ref failures, unsupported.RowCount == 9 &&
                 unsupported.RowState(0) == "unsupported" && unsupported.RowState(1) == "unsupported" &&
                 unsupported.RowState(2) == "ready" && unsupported.RowState(3) == "ready" &&
                 unsupported.RowState(4) == "unsupported" && unsupported.RowState(5) == "ready" &&
                 unsupported.RowState(6) == "ready" && unsupported.RowState(7) == "ready" &&
-                unsupported.RowState(8) == "ready" && unsupported.RowState(9) == "ready" &&
+                unsupported.RowState(8) == "ready" &&
                 !unsupported.RowEnabled(0) && !unsupported.RowEnabled(1) && !unsupported.RowEnabled(4) &&
                 unsupported.RowEnabled(2) && unsupported.RowEnabled(3) &&
                 !unsupported.SelectValue("keyFnLock", "true") &&
@@ -1804,7 +1938,7 @@ namespace NUCFix.Ui
 
             SettingsPage disconnected = new SettingsPage();
             disconnected.Show("shortcuts", "快捷开关", "键锁与屏显提示", items, snapshot, features, false);
-            Check(report, ref failures, disconnected.RowCount == 10 &&
+            Check(report, ref failures, disconnected.RowCount == 9 &&
                 disconnected.RowState(2) == "locked" && !disconnected.RowEnabled(2) &&
                 disconnected.RowState(3) == "locked" && !disconnected.RowEnabled(3) &&
                 disconnected.RowState(4) == "locked" && !disconnected.RowEnabled(4) &&
@@ -1812,17 +1946,21 @@ namespace NUCFix.Ui
                 disconnected.RowState(6) == "locked" && !disconnected.RowEnabled(6) &&
                 disconnected.RowState(7) == "locked" && !disconnected.RowEnabled(7) &&
                 disconnected.RowState(8) == "locked" && !disconnected.RowEnabled(8) &&
-                disconnected.RowState(9) == "locked" && !disconnected.RowEnabled(9) &&
                 !disconnected.SelectValue("numLock", "true") &&
                 !disconnected.SelectValue("keyOsd", "true") &&
                 !disconnected.SelectValue("hotkeyProfileNext", "Ctrl+Shift+Alt+J") &&
                 disconnected.PendingChanges().Count == 0,
                 "shortcuts: a disconnect locks the OSD switch and every local preference");
 
+            object originalFullscreenRaw = null;
+            using (Microsoft.Win32.RegistryKey key =
+                Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NUCFix"))
+            {
+                if (key != null) originalFullscreenRaw = key.GetValue("OsdShowInFullscreen");
+            }
             try
             {
                 // The apply path writes the real hive, so the user's flag is restored below.
-                bool originalFullscreen = SettingsPage.ReadFullscreenFlag();
                 typeof(SettingsPage).GetMethod("Apply",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     .Invoke(page, null);
@@ -1841,7 +1979,6 @@ namespace NUCFix.Ui
                 Check(report, ref failures, page.SelectValue("numLock", numLockLive) &&
                     page.RowSelected(2) == numLockLive,
                     "shortcuts: reselecting the numpad live value hands the row back to the toggle read");
-                SettingsPage.WriteFullscreenFlag(originalFullscreen);
             }
             finally
             {
@@ -1850,8 +1987,8 @@ namespace NUCFix.Ui
                 {
                     if (key != null)
                     {
-                        key.DeleteValue("OsdShowInFullscreen", false);
-                        if (key.ValueCount == 0)
+                        RestoreRegValue(key, "OsdShowInFullscreen", originalFullscreenRaw);
+                        if (key.ValueCount == 0 && key.SubKeyCount == 0)
                             Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\NUCFix");
                     }
                 }
@@ -2015,17 +2152,19 @@ namespace NUCFix.Ui
                 CallWindow(window, "OpenTile", "shortcuts");
                 Dictionary<string, object> dump = ReadDump(dumpPath);
                 Check(report, ref failures, UiState.GetString(dump, "group") == "shortcuts" &&
-                    UiState.GetInt(dump, "shortcutRowCount") == 10,
-                    "osd dump: the shortcuts page renders ten rows");
-                SettingsPage shortcutsPage = (SettingsPage)typeof(MainWindow)
-                    .GetProperty("_settingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
-                Check(report, ref failures, shortcutsPage != null && shortcutsPage.ExitButton != null
-                    && "退出控制台".Equals(shortcutsPage.ExitButton.Content as string)
-                    && shortcutsPage.ExitButton.Width == 120
-                    && ReferenceEquals(shortcutsPage.ExitButton.Background, Theme.White)
-                    && ReferenceEquals(shortcutsPage.ExitButton.BorderBrush, Theme.Line)
-                    && shortcutsPage.ExitButton.MinHeight == 32,
-                    "shortcuts: the page offers an outlined exit button");
+                    UiState.GetInt(dump, "shortcutRowCount") == 9,
+                    "osd dump: the shortcuts page renders nine rows");
+                ConsoleSettingsPage appSettingsPage = (ConsoleSettingsPage)typeof(MainWindow)
+                    .GetProperty("_appSettingsPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window, null);
+                Check(report, ref failures, appSettingsPage != null && appSettingsPage.ExitButton != null
+                    && "退出控制台".Equals(appSettingsPage.ExitButton.Content as string)
+                    && appSettingsPage.ExitButton.Width == 120
+                    && ReferenceEquals(appSettingsPage.ExitButton.Background, Theme.White)
+                    && ReferenceEquals(appSettingsPage.ExitButton.BorderBrush, Theme.Line)
+                    && appSettingsPage.ExitButton.MinHeight == 32
+                    && appSettingsPage.RestoreButton != null
+                    && "恢复默认值".Equals(appSettingsPage.RestoreButton.Content as string),
+                    "appSettings: the page offers outlined exit and restore-defaults buttons");
                 Check(report, ref failures, !UiState.GetBool(dump, "keyOsd") &&
                     UiState.GetBool(dump, "keyOsdKnown") &&
                     !UiState.GetBool(dump, "osdRunKeyPresent") &&
@@ -3725,7 +3864,8 @@ namespace NUCFix.Ui
         private static readonly string[] HiddenPageStoreNames =
         {
             "_monitorPageStore", "_settingsPageStore", "_profileConfigPageStore",
-            "_powerWallPageStore", "_lightingPageStore", "_fanPageStore", "_displayPageStore"
+            "_powerWallPageStore", "_lightingPageStore", "_fanPageStore", "_displayPageStore",
+            "_appSettingsPageStore"
         };
 
         // Showing the window fires ContentRendered, which starts the idle preload. Pumping the

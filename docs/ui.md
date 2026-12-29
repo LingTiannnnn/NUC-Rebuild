@@ -13,18 +13,18 @@
 - 单连接 `watch(seconds=0)`；`set` 单飞行、10 秒超时；`busy` 退避 10 秒。
 - 消息只来自真实管道与快照；历史最多 100 条；首个快照的 `lastWrite` 只作基线。
 - OSD 是功能条件自启：`keyOsd=true` 或热键启用（`HKCU\Software\NUCFix\HotkeyEnabled`，缺失按开启）时写 `HKCU\...\Run\NUCFixOsd` 并拉起；两者都关闭时删值并结束进程。
-- 默认值文件只含性能与电池 10 项；主页「恢复默认值」在文件项之外另按代码追加功耗墙、风扇曲线、键锁/OSD、显示、键盘背光与光条，并收尾落本地偏好。详见「默认值」节。
-- 配色只在 `src/NUCFix.Ui/Theme.cs` 一处定义；深色模式靠就地改共享刷子的 `Color` 生效，不得把色值散落到页面。按钮状态色不得放进任何 `Setter`——裸值在模板 Seal 时冻结、DynamicResource 在触发器激活时冻结，都会让下一次切换抛异常；状态层只用 Opacity 触发器，颜色经绑定读按钮上的本地 attached 值。
+- 默认值文件只含性能与电池 10 项；设置页「全部恢复默认值」在文件项之外另按代码追加功耗墙、风扇曲线、键锁/OSD、显示、键盘背光与光条，并收尾落本地偏好。详见「默认值」节。
+- 配色只在 `src/NUCFix.Ui/Theme.cs` 与 `src/Shared/ThemePrefs.cs` 定义；深浅色与 Windows 取色靠就地改共享刷子的 `Color` 生效，不得把色值散落到页面。按钮状态色不得放进任何 `Setter`——裸值在模板 Seal 时冻结、DynamicResource 在触发器激活时冻结，都会让下一次切换抛异常；状态层只用 Opacity 触发器，颜色经绑定读按钮上的本地 attached 值。
 
 ## 配色与主题
 
-- 调色板是 `Theme` 的 20 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）。
-- 两态：浅色（默认）与深色。`Theme.Apply(bool dark)` 直接改这批实例的 `Color`；页面、按钮模板状态、曲线图持有的是同一实例，都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画。
-- 深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。
-- **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色下页头仍是深色带，白色标识继续成立；不得让页头随正文反色变成亮带。
+- 调色板是 `Theme` 的 24 个共享 `SolidColorBrush`：`Paper` 窗底、`White` 卡面、`Ink` 正文、`Muted` 次要字、`Line` 边框、`Green`/`Amber`/`Red` 状态、`Alert` 超时红 `#E74856`、`HeaderMuted` 页头副标题、`BarFill`/`BarHover`/`BarPressed` 条按钮、`TileHover`/`TilePressed` 格按钮、`PrimaryHover`/`PrimaryPressed` 强调按钮、`Header`/`HeaderInk` 页头栏与标题、`IconMark` 一级格图标（浅色 `#000000`、深色 `#FFFFFF`）、`Accent`/`AccentInk` 强调主色与前景、`StatusBadgeFill`/`StatusBadgeBorder` 页头状态徽章底色与边框。
+- 三态模式：跟随系统（默认，读 `AppsUseLightTheme`）、浅色、深色；另设「跟随 Windows 取色」开关（默认关）。`Theme.Apply(bool dark, bool followAccent, RgbColor rawAccent)` 直接改这批实例的 `Color`；页面、按钮模板状态、曲线图持有的是同一实例，都会实时变色，不重建页面。切换后调用 `Theme.Changed`，曲线图据此重画，窗口监听 `WM_SETTINGCHANGE` 与 `WM_DWMCOLORIZATIONCOLORCHANGED` 实时响应系统切换。
+- 中性深色锚 `#202B38` 一级（卡面 `White` 的深色值，见 `src/NUCFix.Ui/Theme.cs` 的调色板表），纯扁平、无渐变/阴影。深色下窗底比卡面深、页头最深；hover/pressed 单调可辨；正文与状态色对卡面对比度均 ≥4.5:1。开启 Windows 取色时：浅色模式直接采用或压暗取色使强调色对卡面 ≥4.5:1；深色模式采用中性暗炭混入微弱取色底面并将取色提亮至对卡面 ≥4.5:1，`AccentInk` 自动选白或深字保证 ≥4.5:1；作用域为主按钮、选中态选项按钮、滑块把手与已滑轨道、焦点框、风扇曲线主线与灯效选中色块边框。
+- **页头**：背景用 `Header`、标题用 `HeaderInk`，与正文的 `Ink`/`White` 分开。深色与开启取色下页头均保持深沉底色配亮字；开启取色时右侧状态文字套中性底徽章（`StatusBadgeFill`/`StatusBadgeBorder`）防止状态色与取色页头撞色。
 - **物理色不随主题变**：键盘 7 色调色板、灯条 AC/DC 预览、显示页 RGB 校准预览都代表真实硬件颜色，每次新建独立刷子，不持有调色板实例，`Apply` 天然不影响它们。这些色块的边框仍用 `Line`，可以跟着变。
-- **切换入口**：页头右上角、状态提示「服务已连接」左侧的条按钮，文案显示目标模式（浅色时「深色模式」、深色时「浅色模式」），`AutomationId=ThemeToggle`；超时态在其左再出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
-- **持久化**：`HKCU\Software\NUCFix\UiDarkMode`（DWord，1=深色，缺失=浅色）。启动时 `MainWindow` 构造最先应用；切换时写回。这是纯 UI 偏好，不进 Core、不进 `desired.json`、不进默认值文件。
+- **入口**：主页底栏中间「设置 ›」按钮（`AutomationId=ConsoleSettingsButton`），点开进入控制台设置页（`appSettings`）管理控制台与托盘面板的外观、启动增强、退出与恢复默认值；页头右上角状态提示在超时态左侧出现「重试服务连接」按钮（`AutomationId=RetryConnection`）。
+- **持久化**：`HKCU\Software\NUCFix\UiThemeMode`（String：`auto`/`light`/`dark`，缺失时兼容读取旧键 `UiDarkMode`：`1→dark`、`0→light`，皆缺失=`auto`）、`UiFollowAccent`（DWord：`0`/`1`，默认 `0`）、`TrayThemeMode`（String：`auto`/`light`/`dark`，默认 `auto`）、`TrayFollowAccent`（DWord：`0`/`1`，默认 `0`）。均为纯 UI/托盘偏好，不进 Core、不进 `desired.json`、不进默认值文件。
 - **原生控件**：`Theme.Chrome(...)` 给 `ScrollViewer`/`Slider`/`TextBox` 套扁平模板或本地配色，覆盖滚动条、滑块、输入框、热键框；模板由常量标记字符串运行时解析（不新增 `.xaml` 文件、不引入 XAML 构建），刷子一律走本地值 + `TemplateBinding`，避免 Seal 冻结。`ToolTip` 与系统标题栏（DWM 属性 20）一并转深色。
 
 ## 焦点与输入
@@ -41,16 +41,17 @@
 | 性能 | 设置页 `performance` | 狂暴、性能配置、功耗墙、被动散热、Whisper；`配置 ›` 进三级页 |
 | 风扇 | `fan` | 电源/转速、档位风扇策略摘要（跳转高级设置）、风扇曲线编辑 |
 | 灯效 | `lighting` | 键盘背光 6 行、灯条 7 行 |
-| 快捷开关 | `shortcuts` | 左右两半：左 6 行（4 个 Core 写项 + 数字键盘 + 全屏吐司），右 4 行（3 个全局快捷键 + 控制台启动增强）；右半底部「退出控制台」按钮 |
+| 快捷开关 | `shortcuts` | 左右两半：左 6 行（4 个 Core 写项 + 数字键盘 + 全屏吐司），右 3 行（全局快捷键开关 + 2 个快捷键录入框） |
 | 显示设置 | `display` | 组件开关、色彩管理、模式选择、五模式色彩编辑、恢复默认 |
 | 电池 | 设置页 `battery` | 充电上限、自定义上限 |
 
+- 控制台设置页（`appSettings`，主页底栏「设置 ›」入口，返回控制台）：分外观（控制台深浅色、托盘面板深浅色、控制台跟随 Windows 取色、托盘面板跟随 Windows 取色，均点击即生效）、控制台行为（控制台启动增强开关、`退出控制台` 按钮）、维护与重置（`全部恢复默认值` 按钮）。主页底栏为三等分：`消息条`、`设置 ›`、`监控面板 ›`。
 - 状态来自快照 `catalog` 与 `features`：`ready` 已接管、`pending` 未接管、`unsupported` 设备不支持、`unknown` 待读取。`unknown` 分两种成因：目录缺失显示「目录未知」，`featureCount<0`（特性读取失败）显示「特性未知」；两者都不渲染控件、不发写请求。本机 6/0/0/0。
 - 一级格自上而下显示图标、标题与态徽标、一行范围摘要、进入/查看。图标是 `LOGO/FinalV1/function icons` 路径数据的内联几何（44px 盒、EvenOdd 方瓷砖挖空字形，瓷砖占 viewBox 32..224；左/上各以 5.5px 负边距抵消安全边，让瓷砖贴齐内容左上角），填充用 `IconMark` 随主题黑/白，不随页面重建。占位页只显示原因，不出现控件、不发写请求；占位页底部固定提示「尚未发出任何写请求，请检查与控制服务后端的连接」。
 - 窗口标题（系统标题栏/任务栏）=「NUC控制台」；页头标题 = `Intel® NUC X15 Laptop Kit · <系统型号>`（型号取 WMI `Win32_ComputerSystem.Model`）；页头副标题 = Windows 本地化版本 + DisplayVersion + 内部版本号（build.UBR），不随导航变；页头无图标。
 - 状态行与留白：风扇/灯效/显示标题下有一行 11px 次要色状态行（Margin 0,10,0,12），风扇转速文字与「当前电源」同色；性能/快捷开关/电池无状态行，用等效下边距补标题下留白。
 - `NUCFix.Core.v1` 是默认管道名，不是 Core 版本，界面不显示。
-- 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示七页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏渲染完成后按 `DispatcherPriority.ApplicationIdle` 逐页预加载（每轮空闲只建一页，写入进行中的轮次顺延），所以之后的首次点击不再承担构造成本，也不会插队抢在用户点击前。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
+- 页面惰性构造：首屏只建控制页与占位页；监控、设置、性能配置、功耗墙、灯效、风扇、显示与控制台设置八页在首次进入时构造，构造即接事件并用最新快照补齐。历史消息 Popup 也在首次点开时才建，其 ScrollViewer 模板解析不进首屏。首屏渲染完成后按 `DispatcherPriority.ApplicationIdle` 逐页预加载（每轮空闲只建一页，写入进行中的轮次顺延），所以之后的首次点击不再承担构造成本，也不会插队抢在用户点击前。首屏成本主要是一次性 WPF/JIT 预热，不是逐项构造。
 
 ## 性能与电池
 
@@ -188,10 +189,9 @@
 | 全局快捷键 | 开/关 | `HKCU\Software\NUCFix\HotkeyEnabled` |
 | 切档快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyProfileNext` |
 | 狂暴快捷键 | 录入框 | `HKCU\Software\NUCFix\HotkeyBenchmark` |
-| 控制台启动增强 | 开/关 | `HKCU\Software\NUCFix\UiResident`（默认关）；见「控制台驻留」 |
 
-- 前四行是 Core 写项，本组厂商项已全部接管；后六行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
-- 右半行区下方是「退出控制台」按钮（固定宽 120，AutomationId `ExitConsoleButton`）：写入进行中第一次点击无效，空闲时直接结束本进程，驻留与否都适用。它与上一行间距等同行间间距。
+- 前四行是 Core 写项，本组厂商项已全部接管；后五行是 UI 本地效果，随「应用更改」生效但不进 Core 写队列。
+- 「控制台启动增强」与「退出控制台」在主页底栏「设置 ›」页内（见「控制台驻留」）。
 - `HotkeyEnabled` 缺失视为开；两个绑定缺失或非法回退 `Ctrl+Shift+Alt+K`/`Ctrl+Shift+Alt+L`；值存在但为空表示该条停止监听，另一条不受影响。
 - 绑定录入：点击后按组合键即录入；Esc 保留原值，Backspace 清空（该条不监听）；录入框内不参与 Tab 焦点屏蔽，`Ctrl+Tab` 与带 Alt 的组合照常录入；先查两个绑定内部冲突，再查系统保留组合，最后用一次试注册探测外部占用；失败且等于本机当前绑定时视为自己的屏显进程占着，不算冲突。
 - 两个键锁同键两次写入至少间隔 1 秒；`keyOsd` 不是 EC 键位，不受去抖约束。
@@ -213,16 +213,16 @@
 
 ## 托盘
 
-- `NUCFix.Tray.exe` 在用户会话显示黑白通知区图标，颜色取进程启动时的任务栏深浅；Core 停止或崩溃时随 Job 结束。
-- 左键（5 秒防抖）把同会话的 `NUCFix.Ui` 切到前台，未运行时经 `explorer.exe` 拉起；驻留中的控制台没有窗口，先发一次唤醒事件（`Local\NUCFix.Ui.Wake`）并在原地等待窗口出现，仍在建窗的进程不会被重复拉起。右键面板失焦即关。
+- `NUCFix.Tray.exe` 在用户会话显示黑白通知区图标，监听 `WM_SETTINGCHANGE` 实时跟随任务栏深浅（`SystemUsesLightTheme`）；Core 停止或崩溃时随 Job 结束。
+- 左键（5 秒防抖）把同会话的 `NUCFix.Ui` 切到前台，未运行时经 `explorer.exe` 拉起；驻留中的控制台没有窗口，先发一次唤醒事件（`Local\NUCFix.Ui.Wake`）并在原地等待窗口出现，仍在建窗的进程不会被重复拉起。右键面板失焦即关，每次打开现读 `TrayThemeMode`（`auto` 跟随任务栏深浅）与 `TrayFollowAccent` 构建调色板（取色仅作用于面板标题栏、边框与深色底面，状态词保留语义色）。
 - 面板上半在打开时经托盘的常驻 `watch` 连接现发一次 `status` 取缓存快照（性能/风扇/充电上限），下半本地探测 Uniwill Service、Uniwill Console、Core、OSD；进程与管道细节见 `docs/core.md`。
 
 ## 控制台驻留
 
-- 「控制台启动增强」开：关闭窗口不结束进程，只销毁窗口与页面，断开本进程到 Core 的管道连接，释放单客户端槽位；进程后台等唤醒事件，工作集被裁剪，并置 `ProcessPowerThrottling` 效率模式（CPU≈0）。
+- 设置页「控制台启动增强」（`HKCU\Software\NUCFix\UiResident`，默认关）开：关闭窗口不结束进程，只销毁窗口与页面，断开本进程到 Core 的管道连接，释放单客户端槽位；进程后台等唤醒事件，工作集被裁剪，并置 `ProcessPowerThrottling` 效率模式（CPU≈0）。
 - 唤醒（托盘左键、直接再启动 `NUCFix.Ui.exe`）走完整启动流程：重建窗口与会话、重新连接后端、重新按快照补页面，所以不是热加载；省掉的只是进程与 WPF 运行时的一次性预热。本机实测从事件置位到窗口句柄可见约 0.13 秒，新进程冷启动同样口径约 1.77 秒（探针 `staging/ui-wake-probe.ps1`）。
 - 驻留只由关窗触发。唤醒事件在首次进入驻留时创建并保留到进程结束：此后窗口开着时再次启动 exe 也只发信号并退出，由已有进程激活窗口，不再起第二个控制台；进程从未进入过驻留时没有事件，重复启动仍是两个独立窗口。
-- 「退出控制台」触发 `Application.Shutdown`，`Exit` 让后台等待线程结束；事件句柄随进程关闭释放。
+- 设置页「退出控制台」（`AutomationId=ExitConsoleButton`）触发 `Application.Shutdown`，`Exit` 让后台等待线程结束；事件句柄随进程关闭释放。写入进行中点击提示等待而不立即退出。
 - 关（默认）：关闭窗口即结束进程，与普通应用一致。
 
 ## 暂存与应用
@@ -231,7 +231,7 @@
 |---|---|
 | 性能 | 关闭狂暴（如有）→ `profile` → 被动散热 → Whisper 风量 → Whisper 帧率 → 开启狂暴（如有） |
 | 电池 | `batteryChargeLimit`（仅自定义）→ 自定义上限 |
-| 快捷开关 | Windows 键 → 触控板切换键 → Fn 锁定 → 屏显提示；全屏偏好、驻留开关与热键在写序列结束后落注册表 |
+| 快捷开关 | Windows 键 → 触控板切换键 → Fn 锁定 → 屏显提示；全屏偏好与热键在写序列结束后落注册表 |
 | 显示 | 厂商色彩组件 → 色彩管理 → 显示模式 → 各暂存模式 `displayModeConfig` → 恢复默认 |
 | 风扇 | 曲线（每个有改动的表一条 `fanCurve`） |
 | 功耗墙 | 性能→平衡→省电→狂暴，每个有暂存的档位按改动的旋钮各发一条 `cpuPower`/`gpuPower`；写序列结束后发一次 `refresh` |
@@ -332,7 +332,8 @@ batteryChargeLimit=80
 
 | 组 | 字段 |
 |---|---|
-| 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`）、`group`、`groupState` |
+| 页面 | `page`（`control`/`monitor`/`settings`/`placeholder`/`profileConfig`/`powerWall`/`lighting`/`fan`/`display`/`appSettings`）、`group`、`groupState` |
+| 主题 | `uiThemeMode`（`auto`/`light`/`dark`）、`uiDark`、`uiFollowAccent`、`trayThemeMode`（`auto`/`light`/`dark`）、`trayFollowAccent` |
 | 一级页 | `tiles`、`tilePending`、`tileReady`、`tileUnsupported`、`tileUnknown`、`featuresKnown`、`catalogItems`、`catalogTakenOver`；本机 6/0/6/0/0、24/21 |
 | 键锁/OSD | `keyWinLock`/`keyWinLockKnown`、`keyFnLock`/`keyFnLockKnown`、`keyOsd`/`keyOsdKnown`、`osdSeq`、`osdType`、`osdStatus`、`osdRunKeyPresent`、`osdProcessRunning`、`osdSyncError`、`shortcutRowCount`、`osdShowInFullscreen` |
 | 显示 | `displayMode`、`displayModeKnown`、`displayModeCount`、`displayStaged`、`displayStagedFields`、`displayLocked`、`displayEditMode`、`displayRowCount` |

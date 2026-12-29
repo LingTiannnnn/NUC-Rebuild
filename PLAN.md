@@ -56,8 +56,9 @@ build.cmd               csc 分段构建入口，产物落 src/<项目>/bin 与 
 - 已接管：CPU/GPU 功耗墙、风扇曲线、键盘与光条灯光、托盘、显示设置与快捷开关；能力目录 24 项、21 项已接管。未接管项与收口方向见 `docs/review-deferred.md`。
 - 固化口径：Core 38 写项与 45 个回放键；四类补丁 29/8/19/3，各自幂等；安装器九阶段事务回滚与三层备份；`restore` 正常/`--degraded`/`--prune` 三条路径可用。细节见 `docs/core.md` 与 `docs/installer.md`。
 - 已知边界：NSS 包本体不备份；Core 管道 ACL 仍允许 `BuiltinUsers`；Core 服务未配置 SCM 失败恢复；不做 MSI/MSIX、签名、自动更新。
-- UI 首屏只构造控制页与占位页，首帧渲染后按 `DispatcherPriority.ApplicationIdle` 逐页预加载其余七页（写入进行中顺延），首次点击不再付构造成本；`--dump-state` 诊断模式仍全量构造以保结构键齐全。窗口可见后的连接提示保持原样。
-- 控制台启动增强（快捷开关页开关，`HKCU\Software\NUCFix\UiResident`，默认关）：开启时关窗只销毁窗口、断开后端并驻留进程，唤醒走完整启动流程但不付 WPF 运行时预热；托盘左键与再次启动 exe 都发 `Local\NUCFix.Ui.Wake` 唤醒，快捷开关页右半的「退出控制台」按钮真正结束进程。
+- UI 首屏只构造控制页与占位页，首帧渲染后按 `DispatcherPriority.ApplicationIdle` 逐页预加载其余八页（写入进行中顺延），首次点击不再付构造成本；`--dump-state` 诊断模式仍全量构造以保结构键齐全。窗口可见后的连接提示保持原样。
+- 控制台设置页（主页底栏「设置 ›」入口，取代原页头深浅色开关）：整合控制台深浅色（跟随系统/浅色/深色）与 Windows 取色跟随、托盘面板独立深浅色（跟随系统/浅色/深色）与 Windows 取色跟随、控制台启动增强（`HKCU\Software\NUCFix\UiResident`，默认关）与「退出控制台」、以及「全部恢复默认值」。托盘通知区图标监听任务栏深浅实时切换；托盘面板右键打开时现读偏好。
+- 控制台启动增强开启时关窗只销毁窗口、断开后端并驻留进程，唤醒走完整启动流程但不付 WPF 运行时预热；托盘左键与再次启动 exe 都发 `Local\NUCFix.Ui.Wake` 唤醒，设置页「退出控制台」按钮真正结束进程。
 - 屏显 CapsLock/NumPad 改由渲染进程 Raw Input 本地检测（裸按即弹，UI 改数字键盘同样弹），文案取系统键态；Core 丢弃这两类厂商码。实测厂商回调约 190–210ms；性能/狂暴吐司仍走写+回读确认，实测确认耗时约 280–550ms，缩短回读节拍无可辨收益；core 合成帧不再触发 `ReadProfiles`。
 - 下一步：补 UI Tab/Alt 焦点键门；`benchmarkToggle` 复用 Guard 状态（W3）待定夺；按 `docs/review-deferred.md` 的收口方向推进未接管能力。
 

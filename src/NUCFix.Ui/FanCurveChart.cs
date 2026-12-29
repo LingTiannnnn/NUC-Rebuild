@@ -125,7 +125,7 @@ namespace NUCFix.Ui
             Pen axis = new Pen(Theme.Muted, 1);
             Pen baseline = new Pen(Theme.Line, 1);
             baseline.DashStyle = DashStyles.Dash;
-            Pen curve = new Pen(Theme.Ink, 1.6);
+            Pen curve = new Pen(Theme.Accent, 1.6);
 
             for (int duty = MinDuty; duty <= MaxDuty; duty += 50)
             {

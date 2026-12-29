@@ -27,7 +27,7 @@ namespace NUCFix.Ui
         {
             if (slider == null) return;
             slider.Background = Line;
-            slider.Foreground = Ink;
+            slider.Foreground = Accent;
             slider.Template = SliderTemplate();
             slider.FocusVisualStyle = null;
         }
@@ -73,9 +73,9 @@ namespace NUCFix.Ui
             "Minimum='{TemplateBinding Minimum}' Maximum='{TemplateBinding Maximum}' " +
             "Value='{TemplateBinding Value}'>" +
             "<Track.DecreaseRepeatButton>" +
-            "<RepeatButton Focusable='False' Command='{x:Static Slider.DecreaseLarge}'>" +
+            "<RepeatButton Focusable='False' Foreground='{TemplateBinding Foreground}' Command='{x:Static Slider.DecreaseLarge}'>" +
             "<RepeatButton.Template><ControlTemplate TargetType='{x:Type RepeatButton}'>" +
-            "<Border Background='Transparent'/>" +
+            "<Grid Background='Transparent'><Border Height='4' VerticalAlignment='Center' Background='{TemplateBinding Foreground}'/></Grid>" +
             "</ControlTemplate></RepeatButton.Template>" +
             "</RepeatButton>" +
             "</Track.DecreaseRepeatButton>" +

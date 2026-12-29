@@ -1431,7 +1431,7 @@ namespace NUCFix.Ui
             {
                 bool selected = pair.Key == selectedColor;
                 pair.Value.BorderThickness = new Thickness(selected ? 2 : 1);
-                pair.Value.BorderBrush = selected ? Theme.Ink : Theme.Line;
+                pair.Value.BorderBrush = selected ? Theme.Accent : Theme.Line;
                 pair.Value.IsEnabled = CanEditColor();
             }
             UpdateColorPreview(selectedColor);
