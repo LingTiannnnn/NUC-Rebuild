@@ -22,7 +22,7 @@ NUCFix.Tray ─托盘管道──┴─ NUCFix.Core (Windows Service) ──WCF�
 | 托盘 | WinForms 通知区图标，由 Core 拉入活动用户会话并随 Job 终止 |
 | IPC | 命名管道，本机、单客户端、行分隔 JSON |
 | 反编译修补 | dnlib / Mono.Cecil + ILSpy，IL 级定点注入 |
-| 安装器 | 独立 C# 控制台 + 阶段状态机，失败自动回滚 |
+| 安装器 | 独立单文件 WPF 安装壳（`NUCFix.Setup`）+ C# 事务引擎（`NUCFix.Installer`），支持安装、覆盖更新、卸载与回滚 |
 | 辅助脚本 | PowerShell 7，只做查询、验收与导出 |
 
 不引入 Electron、Python、`.sln`/`.csproj` 或 `dotnet` 构建；不用批处理做文件覆盖。
@@ -35,7 +35,8 @@ src/NUCFix.Core         Windows 服务：单连接、单写者队列、状态缓
 src/NUCFix.Ui           WPF 控制台：只发意图，不碰硬件
 src/NUCFix.Osd          屏显与全局热键进程（用户会话）
 src/NUCFix.Tray         用户会话托盘宿主：深浅色黑白图标，由 Core 拉起
-src/NUCFix.Installer    事务化安装 / 卸载 / 回滚
+src/NUCFix.Installer    事务化安装 / 覆盖更新 / 卸载 / 回滚
+src/NUCFix.Setup        单文件纯代码 WPF 图形安装程序（内嵌全部载荷）
 src/NUCFix.Patcher      snapshot / verify / patch / rewrite / restore
 src/Shared              补丁落位、受管 .bak 与厂商色彩组件的共用知识
 patches/                声明式补丁规格（版本与哈希锁定）
@@ -71,6 +72,7 @@ src\NUCFix.Ui\bin\NUCFix.Ui.exe --selftest
 src\NUCFix.Osd\bin\NUCFix.Osd.exe --selftest
 src\NUCFix.Tray\bin\NUCFix.Tray.exe --selftest
 src\NUCFix.Installer\bin\NUCFix.Installer.exe selftest
+src\NUCFix.Setup\bin\NUCFix.Setup.exe --selftest
 tools\gate\launch.ps1 -Phase <阶段标签> -Gate <p2|p3|p4|e2e>
 ```
 

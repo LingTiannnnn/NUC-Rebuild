@@ -121,6 +121,27 @@ if errorlevel 1 exit /b 1
 copy /y "patches\uniwillservice-1.0.3.11.json" "src\NUCFix.Installer\bin\uniwillservice-1.0.3.11.json" >nul
 if errorlevel 1 exit /b 1
 
+if not exist "src\NUCFix.Setup\bin" mkdir "src\NUCFix.Setup\bin"
+
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ ^
+  /out:"src\NUCFix.Setup\bin\NUCFix.Setup.exe" ^
+  /win32icon:"%APPICON%" ^
+  /lib:"%CSCDIR%WPF" ^
+  /r:System.dll /r:System.Core.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll /r:System.Xaml.dll ^
+  /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Installer.exe",NUCFix.Setup.Payload.NUCFix.Installer.exe ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Core.exe",NUCFix.Setup.Payload.NUCFix.Core.exe ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Contracts.dll",NUCFix.Setup.Payload.NUCFix.Contracts.dll ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Ui.exe",NUCFix.Setup.Payload.NUCFix.Ui.exe ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Osd.exe",NUCFix.Setup.Payload.NUCFix.Osd.exe ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Tray.exe",NUCFix.Setup.Payload.NUCFix.Tray.exe ^
+  /resource:"src\NUCFix.Installer\bin\console-defaults.json",NUCFix.Setup.Payload.console-defaults.json ^
+  /resource:"src\NUCFix.Installer\bin\NUCFix.Patcher.exe",NUCFix.Setup.Payload.NUCFix.Patcher.exe ^
+  /resource:"src\NUCFix.Installer\bin\Mono.Cecil.dll",NUCFix.Setup.Payload.Mono.Cecil.dll ^
+  /resource:"src\NUCFix.Installer\bin\uniwillservice-1.0.3.11.json",NUCFix.Setup.Payload.uniwillservice-1.0.3.11.json ^
+  src\Shared\ProductVersion.cs src\Shared\ThemePrefs.cs src\NUCFix.Setup\*.cs
+if errorlevel 1 exit /b 1
+
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ ^
   /out:"tools\inspect\Inspector.exe" ^
   /r:System.dll /r:System.Core.dll ^

@@ -18,13 +18,16 @@
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Tray.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格 |
-| `%ProgramData%\NUCFix\installer-state.json` | 版本 1 状态：`Stage`/`MaxStage`、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式 |
+| `C:\Program Files\NUCFix` | `NUCFix.Core.exe`、`NUCFix.Ui.exe`、`NUCFix.Osd.exe`、`NUCFix.Tray.exe`、`NUCFix.Contracts.dll`、`console-defaults.json`、Patcher 与补丁规格、`NUCFix.Installer.exe`，以及由 `NUCFix.Setup.exe` 安装时部署的 `NUCFix.Uninstall.exe` |
+| `%ProgramData%\NUCFix\installer-state.json` | 版本 1 状态：`Stage`/`MaxStage`、T0 路径、NSS 原值、补丁后哈希、受管 `.bak` 路径/哈希、降级标记、快捷方式、`InstalledVersion`、`ArpRegistered`、`UninstallerPath` |
 | `%ProgramData%\NUCFix\backups\install-<UTC>` | T0 快照：`manifest.json`、files、registry、drivers |
 | `%ProgramData%\NUCFix\logs` | Core、installer 与热键日志；卸载保留 |
 | `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk` | 指向安装后的 UI |
+| `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NUCFix` | Windows「应用和功能」卸载项；`UninstallString` 指向 `NUCFix.Uninstall.exe --uninstall`（无 GUI 卸载器时指向 `NUCFix.Installer.exe uninstall`） |
 
-- 安装器不复制自身；输出目录同时是默认载荷目录（构建把 Core、Contracts、UI、Osd、Tray、默认值、Patcher、Mono.Cecil、`uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`）；卸载使用同一份包；`--payload` 可指向同布局目录。
+- `NUCFix.Setup.exe` 是纯代码 WPF 单文件图形安装程序，编译期通过 `csc.exe /resource:` 内嵌 `src\NUCFix.Installer\bin` 的全部 10 个运行时载荷；执行时解压到 `%TEMP%\NUCFix.Setup.*`，调用 `NUCFix.Installer.exe` 完成事务，退出前清理临时目录。
+- `NUCFix.Installer.exe` 的输出目录同时是默认载荷目录（构建把 Core、Contracts、UI、Osd、Tray、默认值、Patcher、Mono.Cecil、`uniwillservice-1.0.3.11.json` 复制到 `src\NUCFix.Installer\bin`）；`install` 会把 `NUCFix.Installer.exe` 一并复制到安装目录，传入 `--uninstaller` 时还会把 `NUCFix.Setup.exe` 复制为 `NUCFix.Uninstall.exe`；`--payload` 可指向同布局目录。
+- 从安装目录触发卸载（含 Windows「应用和功能」点击卸载）时，`NUCFix.Uninstall.exe` 与 `NUCFix.Installer.exe` 都会先将自身迁至 `%TEMP%` 再退出原进程释放目录锁，结束后延迟清理临时目录。
 - `NUCFix.Osd.exe` 不由安装器登录自启；`keyOsd` 或热键启用时由 UI 写 `HKCU\...\Run\NUCFixOsd` 并拉起，两者都关闭时由 UI 删值并结束进程。
 - `NUCFix.Tray.exe` 不设登录自启；由 Core 服务在活动用户会话拉起，Core 停止或崩溃时随 Job 终止；卸载时安装器先结束该进程再删安装目录。
 
@@ -79,11 +82,23 @@ NSS 有两条自启链：
 - 可整键导入的 `.reg` 缺失（apply 前置校验）或 `reg import` 非 0 都使 restore 非 0 退出，安装器据此不删除受管 `.bak`；`--dry-run` 只报告缺失项并保持退出 0。
 - 回滚只在动过厂商侧之后比对基线：`snapshot` 及更早阶段跳过 `patcher verify`，避免读不出的 T0 让回滚必然失败。
 
+覆盖更新（`upgrade`）：
+
+1. 未安装且无目录/服务残留时直接转入 `install`；有不受管残留或处于未完成状态时拒绝覆盖（退出 2）。
+2. 先做卸载前只读预检（管理员、x64、Windows 构建号、路径、待重启、设备、载荷、旧控制台未运行、服务路径、扩展驱动 1.0.3.11 与 T0 清单存在；不校验原厂哈希，因为现场二进制处于已打补丁态）。
+3. 默认清除 `desired.json`（`--clear-config`）；传入 `--keep-config` 时先将 `desired.json` 耐久备份到临时文件，完整卸载并确认未降级后再原子写回，随后执行 `install`；若卸载失败或降级则中止更新并尽可能写回备份配置。
+4. `NUCFix.Setup.exe` 在覆盖更新页提供「更新时清除旧配置（推荐）」复选框（默认勾选），并提示「因不确定配置文件跨版本的兼容性，建议清除后安装」。
+
 ## 命令
 
 ```text
+NUCFix.Setup.exe     [--uninstall] [--selftest]
 NUCFix.Installer.exe install   [--payload <dir>] [--install-dir <dir>] [--state <path>]
-                               [--backup-root <dir>] [--spec <path>] [--no-start-ui] [--dry-run]
+                               [--backup-root <dir>] [--spec <path>] [--uninstaller <path>]
+                               [--no-start-ui] [--dry-run]
+NUCFix.Installer.exe upgrade   [--payload <dir>] [--install-dir <dir>] [--state <path>]
+                               [--backup-root <dir>] [--spec <path>] [--uninstaller <path>]
+                               [--clear-config | --keep-config] [--no-start-ui] [--dry-run]
 NUCFix.Installer.exe uninstall [--payload <dir>] [--state <path>]
 NUCFix.Installer.exe rollback  [--payload <dir>] [--state <path>]
 NUCFix.Installer.exe status    [--state <path>]
@@ -98,13 +113,15 @@ NUCFix.Installer.exe selftest
 | `detect` 字段 | `nssGuardPresent`、`nssTaskPackageInstalled`、`nssTaskFound`、`nssTaskState`/`nssTaskStateText`、`nssTaskDisabled`、`nssPackageName`、`nssPackageInstalled`、`nssPackageFullName`、`nssPackageVersion`、`nssPackageHealthy`、`nssBinaryBackedUp`（恒 `false`）、`nssPackageBoundary` |
 
 - `detect` 不需要提权；预检把同一包状态写入日志。
-- `install`/`uninstall`/`rollback` 在非管理员进程中运行时以 `runas` 重启自身、等待子进程并返回其退出码；UAC 取消不写状态、退出 2。`status`/`detect`/`selftest` 不提权。
+- `install`/`upgrade`/`uninstall`/`rollback` 在非管理员进程中运行时以 `runas` 重启自身、等待子进程并返回其退出码；UAC 取消不写状态、退出 2。`status`/`detect`/`selftest` 不提权。
+- `NUCFix.Setup.exe` 首页探测只读不提权；用户点击操作后才按需以 `runas` 拉起自身执行；`--selftest` 不提权、不取单实例锁。
 - 包缺失按普通状态记录：NSS 本体不在备份范围，但没有 NSS 不影响驱动侧还原。
 
 ## 验收
 
-- `NUCFix.Installer.exe selftest`：覆盖选项默认值、状态文件往返/损坏/版本、启动项字节格式、NSS 任务状态判定、按最远阶段回滚、落位与受管 `.bak` 规则、改名对双向识别、NSS 边界文案与载荷完整性。
-- `tools/p4/p4.ps1`（提权）：九个阶段注入失败均回滚到门禁 T0；安装/卸载与降级、NSS 两条链模拟、功耗墙与风扇曲线清理、状态管道与托盘生命周期、事件日志与基线复核；项数与最近结果见 `docs/gate-runs.md`。
+- `NUCFix.Setup.exe --selftest`：覆盖 10 份内嵌载荷校验与解压清理、安装态分类、进度映射、参数拼接、路径自迁移判据及深浅色窗口 `Measure`/`Arrange`。
+- `NUCFix.Installer.exe selftest`：覆盖选项默认值、状态文件往返/旧格式兼容/损坏/版本、ARP 卸载命令构造、路径包含判据、启动项字节格式、NSS 任务状态判定、按最远阶段回滚、落位与受管 `.bak` 规则、改名对双向识别、NSS 边界文案与载荷完整性。
+- `tools/p4/p4.ps1`（提权）：九个阶段注入失败均回滚到门禁 T0；安装/卸载与降级、ARP 注册与清理、`upgrade` 清除配置与保留配置、NSS 两条链模拟、功耗墙与风扇曲线清理、状态管道与托盘生命周期、`NUCFix.Setup.exe --selftest`、事件日志与基线复核；项数与最近结果见 `docs/gate-runs.md`。
 - 默认安装路径（不带 `--no-start-ui`）另行验证 shell 拉起 UI；门禁用 `--no-start-ui` 并由门禁自身启动/关闭 UI 做读取验证。
 
 ## 不变量

@@ -48,15 +48,18 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 
 
 
-**安装 / 卸载**
+**安装 / 覆盖更新 / 卸载**
 
-> 安装：使用管理员权限运行Release中打包的 `install.bat` 或在PowerShell里运行 `.\NUCFix.Installer.exe install`
-> 
-> （**原厂 NucSoftwareStudio 还在运行时，为避免冲突会拒绝安装，请先手动退出它**）
-> 
-> 卸载：使用管理员权限运行Release中打包的 `uninstall.bat` 或在PowerShell里运行 `.\NUCFix.Installer.exe uninstall`
-> 
-> （卸载会使用安装时创建的快照逐项还原。）
+> 图形安装器（推荐）：直接双击运行单文件 `NUCFix.Setup.exe`（已内嵌全部运行时载荷），按界面引导执行安装、覆盖更新或卸载。
+> 检测到已安装时可选择**覆盖更新**（先按旧快照完整卸载还原，再重新安装）；默认勾选清除旧配置 `desired.json`，并提示「因不确定配置文件跨版本的兼容性，建议清除后安装」，可按需取消勾选保留。
+> 安装后也会出现在 Windows「设置 → 应用 / 控制面板」列表中，可直接从中卸载。
+>
+> 命令行方式：管理员权限运行 `install.bat` / `uninstall.bat`，或在 PowerShell 里运行：
+> - 安装：`.\NUCFix.Installer.exe install`
+> - 覆盖更新：`.\NUCFix.Installer.exe upgrade`（默认清除 `desired.json`，加 `--keep-config` 可保留）
+> - 卸载：`.\NUCFix.Installer.exe uninstall`
+>
+> （**原厂 NucSoftwareStudio 还在运行时，为避免冲突会拒绝安装或更新，请先手动退出它**）
 
 **紧急抢修**
 
@@ -87,7 +90,8 @@ NUCFix.Tray ──管道───┴─ NUCFix.Core (Windows Service) ── WCF
 | 位置                                     | 行为内容        | 卸载后          |
 |:-------------------------------------- | ----------- | ------------ |
 | 创建 服务 NUCFixCore                       | 后台读写硬件，开机自启 | 删除           |
-| 创建 C:\Program Files\NUCFix             | 程序文件        | 删除           |
+| 创建 C:\Program Files\NUCFix             | 程序文件与本地卸载入口  | 删除           |
+| 注册 HKLM\...\Uninstall\NUCFix           | Windows 应用卸载入口 | 删除           |
 | 修改 C:\Windows\System32\UniwillService\ | 打补丁并替换      | 还原成原厂        |
 | 修改 NSS 自启链                             | 禁用原控制台自启动   | 按原值恢复        |
 | 创建 %ProgramData%\NUCFix\               | 配置默认值、快照、日志 | 快照与配置清除，日志保留 |
