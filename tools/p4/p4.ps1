@@ -5,6 +5,7 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $staging = Join-Path $root 'staging'
 $log = Join-Path $staging 'p4.log'
 $installer = Join-Path $root 'src\NUCFix.Installer\bin\NUCFix.Installer.exe'
+$setupExe = Join-Path $root 'src\NUCFix.Setup\bin\NUCFix.Setup.exe'
 $patcher = Join-Path $root 'src\NUCFix.Patcher\bin\NUCFix.Patcher.exe'
 $coreCli = Join-Path $root 'tools\core-cli\bin\CoreCli.exe'
 $ui = Join-Path $root 'src\NUCFix.Ui\bin\NUCFix.Ui.exe'
@@ -14,6 +15,8 @@ $gateBaseline = Join-Path $staging 'p4-baseline'
 $gateManifest = Join-Path $gateBaseline 'manifest.json'
 $installDir = 'C:\Program Files\NUCFix'
 $statePath = 'C:\ProgramData\NUCFix\installer-state.json'
+$desiredPath = 'C:\ProgramData\NUCFix\desired.json'
+$arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NUCFix'
 $shortcut = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk'
 $live = 'C:\Windows\System32\UniwillService\UniwillService.exe'
 $managedBak = $live + '.bak'
@@ -346,6 +349,10 @@ function Test-Clean([switch]$Report) {
         if ($Report) { Fail 'start menu shortcut still exists' }
         $ok = $false
     }
+    if (Test-Path $arpKey) {
+        if ($Report) { Fail 'ARP uninstall registry key still exists' }
+        $ok = $false
+    }
     $procs = @(Get-Process -Name 'NUCFix.Ui', 'NUCFix.Core', 'NUCFix.Tray' -ErrorAction SilentlyContinue)
     if ($procs.Count -gt 0) {
         if ($Report) { Fail 'NUCFix process still running' }
@@ -436,6 +443,9 @@ function Recover-Baseline {
     Stop-NUCFixService
     Stop-NUCFixProcesses
     Remove-Shortcut
+    if (Test-Path $arpKey) {
+        try { Remove-Item -Path $arpKey -Recurse -Force -ErrorAction Stop } catch { Write-Host ('recover: arp key: ' + $_.Exception.Message) }
+    }
     if (Test-Path $installDir) {
         try { Remove-Item -Path $installDir -Recurse -Force -ErrorAction Stop } catch { Write-Host ('recover: install dir: ' + $_.Exception.Message) }
     }
@@ -706,7 +716,7 @@ function Test-Installed {
         $ok = $false
     }
 
-    $files = @('NUCFix.Core.exe', 'NUCFix.Contracts.dll', 'NUCFix.Ui.exe', 'NUCFix.Tray.exe', 'console-defaults.json', 'NUCFix.Patcher.exe', 'Mono.Cecil.dll', 'uniwillservice-1.0.3.11.json')
+    $files = @('NUCFix.Core.exe', 'NUCFix.Contracts.dll', 'NUCFix.Ui.exe', 'NUCFix.Tray.exe', 'console-defaults.json', 'NUCFix.Patcher.exe', 'Mono.Cecil.dll', 'uniwillservice-1.0.3.11.json', 'NUCFix.Installer.exe')
     $missing = @()
     foreach ($file in $files) {
         if (-not (Test-Path (Join-Path $installDir $file))) { $missing += $file }
@@ -715,6 +725,14 @@ function Test-Installed {
         Pass 'installed files, shortcut and installer state exist'
     } else {
         Fail ('installed files missing: ' + ($missing -join ', ') + ' shortcut=' + (Test-Path $shortcut) + ' state=' + (Test-Path $statePath))
+        $ok = $false
+    }
+
+    $arp = Get-ItemProperty -LiteralPath $arpKey -ErrorAction SilentlyContinue
+    if ($arp -ne $null -and [string]$arp.InstallLocation -eq $installDir -and -not [string]::IsNullOrEmpty([string]$arp.DisplayVersion) -and -not [string]::IsNullOrEmpty([string]$arp.UninstallString)) {
+        Pass ('ARP uninstall entry is registered: version=' + [string]$arp.DisplayVersion)
+    } else {
+        Fail 'ARP uninstall entry is missing or incomplete'
         $ok = $false
     }
 
@@ -797,6 +815,18 @@ try {
             Get-Content $traySelftestText | Where-Object { $_ -match '^fail' } | ForEach-Object { Write-Host $_ }
         }
         Fail ('tray selftest failed: ' + $traySelftest.ExitCode)
+    }
+
+    Step 'setup selftest'
+    $setupSelftestLog = Join-Path $staging 'p4-setup-selftest.log'
+    if (Test-Path $setupSelftestLog) { Remove-Item $setupSelftestLog -Force }
+    $setupSelftest = Start-Process -FilePath $setupExe -ArgumentList '--selftest' -RedirectStandardOutput $setupSelftestLog -Wait -PassThru
+    $setupSelftestText = if (Test-Path $setupSelftestLog) { Get-Content $setupSelftestLog -Raw } else { '' }
+    if ($setupSelftest.ExitCode -eq 0 -and $setupSelftestText -match 'setup selftest: PASS') {
+        Pass 'setup selftest passed'
+    } else {
+        if ($setupSelftestText) { Write-Host $setupSelftestText }
+        Fail ('setup selftest failed: exit ' + $setupSelftest.ExitCode)
     }
 
     Step 'detect NSS startup chains'
@@ -1449,6 +1479,69 @@ try {
             }
             if (Test-GateBaseline -Report) { Pass 'gate baseline is valid again after the interrupted-startup rollback' } else { Fail 'gate baseline is corrupt after the interrupted-startup rollback' }
             if (Test-Clean -Report) { Pass 'environment is clean after the interrupted-startup rollback' } else { Fail 'interrupted-startup rollback left residue' }
+        }
+    }
+
+    Step 'upgrade (clear-config and keep-config)'
+    $upgradeCode = Run-Installer @('install', '--no-start-ui')
+    if ($upgradeCode -ne 0) {
+        Fail ('initial install for upgrade test failed: exit ' + $upgradeCode)
+        Recover-Baseline
+    }
+    else {
+        try {
+            $clearMarker = '{"version":4,"savedUtc":"2026-01-01T00:00:00.0000000Z","items":[]}'
+            [IO.File]::WriteAllText($desiredPath, $clearMarker, [System.Text.UTF8Encoding]::new($false))
+            $codeClear = Run-Installer @('upgrade', '--no-start-ui')
+            if ($codeClear -eq 0 -and (Test-Installed)) {
+                Pass 'upgrade --clear-config succeeded and verified'
+            } else {
+                Fail ('upgrade --clear-config failed: exit ' + $codeClear)
+            }
+            if (-not (Test-Path $desiredPath)) {
+                Pass 'upgrade --clear-config removed desired.json'
+            } else {
+                $afterClear = Get-Content $desiredPath -Raw -ErrorAction SilentlyContinue
+                if ($afterClear -notmatch '2026-01-01T00:00:00') {
+                    Pass 'upgrade --clear-config cleared the previous desired.json'
+                } else {
+                    Fail 'upgrade --clear-config kept the previous desired.json'
+                }
+            }
+            $upgradeLog = Get-Content 'C:\ProgramData\NUCFix\logs\installer.log' -Raw -ErrorAction SilentlyContinue
+            if ($upgradeLog -match 'stage=upgrade-uninstall' -and $upgradeLog -match 'stage=upgrade-install' -and $upgradeLog -match 'upgrade: config=clear') {
+                Pass 'upgrade --clear-config logged both upgrade stages'
+            } else {
+                Fail 'upgrade --clear-config did not log expected stages'
+            }
+
+            $keepMarker = '{"version":4,"savedUtc":"2026-02-02T00:00:00.0000000Z","items":[]}'
+            [IO.File]::WriteAllText($desiredPath, $keepMarker, [System.Text.UTF8Encoding]::new($false))
+            $codeKeep = Run-Installer @('upgrade', '--keep-config', '--no-start-ui')
+            if ($codeKeep -eq 0 -and (Test-Installed)) {
+                Pass 'upgrade --keep-config succeeded and verified'
+            } else {
+                Fail ('upgrade --keep-config failed: exit ' + $codeKeep)
+            }
+            $afterKeep = if (Test-Path $desiredPath) { Get-Content $desiredPath -Raw -ErrorAction SilentlyContinue } else { '' }
+            if ($afterKeep -match '2026-02-02T00:00:00') {
+                Pass 'upgrade --keep-config preserved desired.json'
+            } else {
+                Fail ('upgrade --keep-config lost desired.json: ' + $afterKeep)
+            }
+
+            $codeUninst = Run-Installer @('uninstall')
+            if ($codeUninst -eq 0 -and (Test-Clean -Report) -and (Test-GateBaseline -Report)) {
+                Pass 'uninstall after upgrade tests returned to clean baseline'
+            } else {
+                Fail ('uninstall after upgrade tests failed: exit ' + $codeUninst)
+            }
+        }
+        catch {
+            Fail ('upgrade fixture: ' + $_.Exception.Message)
+        }
+        finally {
+            if (-not (Test-Clean)) { try { Recover-Baseline } catch { Fail ('upgrade recovery: ' + $_.Exception.Message) } }
         }
     }
 

@@ -8,5 +8,5 @@
 |---|---|---|---|---|---|---|---|
 | P17 | p2 | 511e507 | RESULT: PASS | 51 | 0 | - | tools/gate/launch.ps1 -Phase P17 -Gate p2 |
 | restore-scope | p3 | e35d677 | RESULT: PASS | 229 | 0 | - | tools/gate/launch.ps1 -Phase restore-scope -Gate p3 |
-| restore-scope | p4 | e35d677 | RESULT: PASS | 135 | 0 | - | tools/gate/launch.ps1 -Phase restore-scope -Gate p4 |
+| P19 | p4 | cac772c | RESULT: PASS | 182 | 0 | - | tools/gate/launch.ps1 -Phase P19 -Gate p4 |
 | P11 | e2e | 68dd4db | exit 0 | - | - | - | tools/gate/launch.ps1 -Phase P11 -Gate e2e |
