@@ -568,6 +568,11 @@ namespace NUCFix.Ui
             return _rows[index].LockNote;
         }
 
+        public string RowNote(int index)
+        {
+            return _rows[index].Note.Text;
+        }
+
         public bool SelectValue(string item, string value)
         {
             if (_applying) return false;
@@ -1529,6 +1534,8 @@ namespace NUCFix.Ui
                 _lastCustomLimit = LiveValue("batteryChargeLimit");
 
             bool benchmarkLive = LiveValue("benchmarkMode") == "true";
+            bool benchmarkSelected = SelectedValue("benchmarkMode") == "true";
+            bool benchmarkBlocksConflict = benchmarkLive || benchmarkSelected;
             bool whisperOn = SelectedValue("whisperMode") != "Off" && SelectedValue("whisperMode").Length > 0;
             bool passiveOn = SelectedValue("passiveCooling") == "true";
             bool customBattery = SelectedValue("batteryMode") == "Custom";
@@ -1541,14 +1548,13 @@ namespace NUCFix.Ui
 
                 if (row.Spec.Item == "benchmarkMode")
                 {
-                    if (!benchmarkLive && (whisperOn || passiveOn))
+                    if (!benchmarkLive && !benchmarkSelected && (whisperOn || passiveOn))
                     {
                         row.Enabled = false;
                         row.LockNote = whisperOn ? "请先关闭 NVIDIA Whisper Mode" : "请先关闭被动散热";
                     }
                 }
-                else if (row.Spec.Item == "profile" || row.Spec.Item == "passiveCooling"
-                    || row.Spec.Item == "whisperMode")
+                else if (row.Spec.Item == "profile")
                 {
                     if (benchmarkLive)
                     {
@@ -1556,12 +1562,20 @@ namespace NUCFix.Ui
                         row.LockNote = "狂暴模式已开启";
                     }
                 }
-                else if (row.Spec.Item == "whisperFps")
+                else if (row.Spec.Item == "passiveCooling" || row.Spec.Item == "whisperMode")
                 {
-                    if (benchmarkLive)
+                    if (benchmarkBlocksConflict)
                     {
                         row.Enabled = false;
-                        row.LockNote = "狂暴模式已开启";
+                        row.LockNote = benchmarkLive ? "狂暴模式已开启" : "已暂存开启狂暴模式";
+                    }
+                }
+                else if (row.Spec.Item == "whisperFps")
+                {
+                    if (benchmarkBlocksConflict)
+                    {
+                        row.Enabled = false;
+                        row.LockNote = benchmarkLive ? "狂暴模式已开启" : "已暂存开启狂暴模式";
                     }
                     else if (!whisperOn)
                     {
@@ -1615,6 +1629,14 @@ namespace NUCFix.Ui
                 else if (!string.IsNullOrEmpty(row.HotkeyError))
                 {
                     row.Note.Text = row.HotkeyError;
+                    row.Note.Foreground = Theme.Red;
+                }
+                else if (row.Spec.Item == "benchmarkMode" && benchmarkSelected && !benchmarkLive
+                    && (whisperOn || passiveOn))
+                {
+                    row.Note.Text = whisperOn
+                        ? "待应用：开（NVIDIA Whisper Mode 已开启，请点「关」取消暂存）"
+                        : "待应用：开（被动散热已开启，请点「关」取消暂存）";
                     row.Note.Foreground = Theme.Red;
                 }
                 else if (row.Staged.Length > 0)

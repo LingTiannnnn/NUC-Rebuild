@@ -1849,6 +1849,114 @@ namespace NUCFix.Ui
                 !benchmarkPage.SelectValue("profile", "BatterySaver"),
                 "settings: benchmark mode locks every other performance control");
 
+            SettingsPage stagedBench = new SettingsPage();
+            stagedBench.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+            Check(report, ref failures, stagedBench.SelectValue("benchmarkMode", "true") &&
+                stagedBench.RowState(0) == "staged" && stagedBench.RowEnabled(0) &&
+                stagedBench.RowState(1) == "ready" && stagedBench.RowEnabled(1) &&
+                stagedBench.RowState(2) == "locked" && !stagedBench.RowEnabled(2) &&
+                stagedBench.RowLockNote(2) == "已暂存开启狂暴模式" &&
+                stagedBench.RowState(3) == "locked" && !stagedBench.RowEnabled(3) &&
+                stagedBench.RowLockNote(3) == "已暂存开启狂暴模式" &&
+                stagedBench.RowState(4) == "locked" && !stagedBench.RowEnabled(4) &&
+                stagedBench.RowLockNote(4) == "已暂存开启狂暴模式" &&
+                !stagedBench.SelectValue("passiveCooling", "true") &&
+                !stagedBench.SelectValue("whisperMode", "Balanced") &&
+                !stagedBench.SelectValue("whisperFps", "45"),
+                "settings: staging benchmark mode locks passiveCooling, whisperMode and whisperFps");
+            Check(report, ref failures, stagedBench.SelectValue("profile", "BatterySaver") &&
+                stagedBench.PendingChanges().Count == 2 &&
+                stagedBench.PendingChanges()[0].Key == "profile" &&
+                stagedBench.PendingChanges()[1].Key == "benchmarkMode",
+                "settings: staging benchmark mode keeps profile editable and ordered before benchmarkMode");
+            Check(report, ref failures, stagedBench.SelectValue("benchmarkMode", "false") &&
+                stagedBench.PendingChanges().Count == 1 &&
+                stagedBench.PendingChanges()[0].Key == "profile" &&
+                stagedBench.RowState(2) == "ready" && stagedBench.RowEnabled(2) &&
+                stagedBench.RowState(3) == "ready" && stagedBench.RowEnabled(3) &&
+                stagedBench.RowState(4) == "locked" &&
+                stagedBench.RowLockNote(4) == "启用 Whisper 后可调",
+                "settings: reverting staged benchmark mode unlocks passiveCooling and whisperMode");
+
+            SettingsPage extPassive = new SettingsPage();
+            extPassive.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+            bool extPassiveStaged = extPassive.SelectValue("benchmarkMode", "true");
+            Dictionary<string, object> passiveFlip = Snapshot(true, true, "");
+            passiveFlip["profile"] = "Balanced";
+            passiveFlip["benchmarkMode"] = false;
+            passiveFlip["benchmarkModeKnown"] = true;
+            passiveFlip["passiveCooling"] = true;
+            passiveFlip["passiveCoolingKnown"] = true;
+            passiveFlip["whisperMode"] = "Off";
+            passiveFlip["whisperFps"] = 0;
+            extPassive.Update(passiveFlip, items, features, true);
+            Check(report, ref failures, extPassiveStaged &&
+                extPassive.RowEnabled(0) && extPassive.RowState(0) == "staged" &&
+                extPassive.RowNote(0).IndexOf("被动散热", StringComparison.Ordinal) >= 0 &&
+                extPassive.RowState(2) == "locked" && extPassive.RowState(3) == "locked" &&
+                extPassive.RowState(4) == "locked",
+                "settings: external passiveCooling flip keeps staged benchmarkMode revertible with warning");
+            Check(report, ref failures, extPassive.SelectValue("benchmarkMode", "false") &&
+                extPassive.RowState(0) == "locked" && !extPassive.RowEnabled(0) &&
+                extPassive.RowLockNote(0) == "请先关闭被动散热" &&
+                extPassive.RowState(2) == "ready" && extPassive.RowState(3) == "ready",
+                "settings: reverting benchmarkMode after passiveCooling flip locks benchmarkMode and unlocks conflicts");
+
+            SettingsPage extWhisper = new SettingsPage();
+            extWhisper.Show("performance", "性能", "性能配置", items, snapshot, features, true);
+            bool extWhisperStaged = extWhisper.SelectValue("benchmarkMode", "true");
+            Dictionary<string, object> whisperFlip = Snapshot(true, true, "");
+            whisperFlip["profile"] = "Balanced";
+            whisperFlip["benchmarkMode"] = false;
+            whisperFlip["benchmarkModeKnown"] = true;
+            whisperFlip["passiveCooling"] = false;
+            whisperFlip["passiveCoolingKnown"] = true;
+            whisperFlip["whisperMode"] = "Balanced";
+            whisperFlip["whisperFps"] = 45;
+            extWhisper.Update(whisperFlip, items, features, true);
+            Check(report, ref failures, extWhisperStaged &&
+                extWhisper.RowEnabled(0) && extWhisper.RowState(0) == "staged" &&
+                extWhisper.RowNote(0).IndexOf("Whisper", StringComparison.Ordinal) >= 0 &&
+                extWhisper.RowState(2) == "locked" && extWhisper.RowState(3) == "locked" &&
+                extWhisper.RowState(4) == "locked",
+                "settings: external whisperMode flip keeps staged benchmarkMode revertible with warning");
+            Check(report, ref failures, extWhisper.SelectValue("benchmarkMode", "false") &&
+                extWhisper.RowState(0) == "locked" && !extWhisper.RowEnabled(0) &&
+                extWhisper.RowLockNote(0).IndexOf("Whisper", StringComparison.Ordinal) >= 0 &&
+                extWhisper.RowState(3) == "ready" && extWhisper.RowState(4) == "ready",
+                "settings: reverting benchmarkMode after whisperMode flip locks benchmarkMode and unlocks whisper rows");
+
+            SettingsPage closeWhisperThenBench = new SettingsPage();
+            closeWhisperThenBench.Show("performance", "性能", "性能配置", items, whisperOn, features, true);
+            Check(report, ref failures, closeWhisperThenBench.SelectValue("whisperMode", "Off") &&
+                closeWhisperThenBench.SelectValue("benchmarkMode", "true") &&
+                closeWhisperThenBench.PendingChanges().Count == 2 &&
+                closeWhisperThenBench.PendingChanges()[0].Key == "whisperMode" &&
+                closeWhisperThenBench.PendingChanges()[0].Value == "Off" &&
+                closeWhisperThenBench.PendingChanges()[1].Key == "benchmarkMode" &&
+                closeWhisperThenBench.PendingChanges()[1].Value == "true" &&
+                closeWhisperThenBench.RowState(3) == "locked" &&
+                closeWhisperThenBench.RowState(4) == "locked" &&
+                closeWhisperThenBench.RowEnabled(0),
+                "settings: disabling live whisper then staging benchmarkMode keeps safe order and locks whisper");
+            Check(report, ref failures, closeWhisperThenBench.SelectValue("benchmarkMode", "false") &&
+                closeWhisperThenBench.RowState(3) == "staged" &&
+                closeWhisperThenBench.RowEnabled(3) &&
+                closeWhisperThenBench.PendingChanges().Count == 1 &&
+                closeWhisperThenBench.PendingChanges()[0].Key == "whisperMode" &&
+                closeWhisperThenBench.PendingChanges()[0].Value == "Off",
+                "settings: reverting benchmarkMode unlocks whisperMode and preserves its staged Off value");
+
+            Check(report, ref failures, benchmarkPage.SelectValue("benchmarkMode", "false") &&
+                benchmarkPage.RowState(0) == "staged" &&
+                benchmarkPage.RowState(1) == "locked" && benchmarkPage.RowLockNote(1) == "狂暴模式已开启" &&
+                benchmarkPage.RowState(2) == "locked" && benchmarkPage.RowLockNote(2) == "狂暴模式已开启" &&
+                benchmarkPage.RowState(3) == "locked" && benchmarkPage.RowLockNote(3) == "狂暴模式已开启" &&
+                benchmarkPage.RowState(4) == "locked" && benchmarkPage.RowLockNote(4) == "狂暴模式已开启" &&
+                benchmarkPage.SelectValue("benchmarkMode", "true") &&
+                benchmarkPage.PendingChanges().Count == 0,
+                "settings: staging benchmarkMode off keeps other performance controls locked until applied");
+
             HashSet<string> noFeatures = new HashSet<string>(StringComparer.Ordinal);
             SettingsPage unsupported = new SettingsPage();
             unsupported.Show("performance", "性能", "性能配置", items, snapshot, noFeatures, true);
