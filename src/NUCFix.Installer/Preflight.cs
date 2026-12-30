@@ -42,7 +42,7 @@ namespace NUCFix.Installer
             CheckPaths(options);
             CheckPendingReboot();
             CheckDevice(notes);
-            CheckVendorService(options, notes);
+            CheckVendorService(options, notes, true);
             CheckPayload(options, notes);
             CheckExisting(options);
 
@@ -62,6 +62,35 @@ namespace NUCFix.Installer
 
             notes.Append(NssPackage.Describe(NssPackage.Detect()));
             CheckSecureBoot(notes);
+            return notes.ToString();
+        }
+
+        public static string RunForUpgrade(InstallerOptions options, InstallerState state)
+        {
+            StringBuilder notes = new StringBuilder();
+
+            if (!IsAdministrator()) throw new InvalidOperationException("installer needs elevation");
+            if (!Environment.Is64BitOperatingSystem) throw new InvalidOperationException("x64 Windows is required");
+
+            int build = ReadWindowsBuild();
+            if (build < 19041)
+                throw new InvalidOperationException("Windows build " + build + " is older than 19041");
+            notes.Append("windowsBuild=").Append(build).Append("; ");
+
+            CheckPaths(options);
+            CheckPendingReboot();
+            CheckDevice(notes);
+            CheckVendorService(options, notes, false);
+            CheckPayload(options, notes);
+
+            if (ProcessControl.IsRunning("NucSoftwareStudio"))
+                throw new InvalidOperationException("the old NucSoftwareStudio console is running; close it first");
+
+            if (state == null || string.IsNullOrEmpty(state.ManifestPath) || !File.Exists(state.ManifestPath))
+                throw new FileNotFoundException("backup manifest is missing; cannot upgrade safely without T0 baseline",
+                    state == null ? "" : state.ManifestPath);
+
+            notes.Append("manifest=present; ");
             return notes.ToString();
         }
 
@@ -157,7 +186,7 @@ namespace NUCFix.Installer
             notes.Append("device=").Append(info.Name).Append("; ");
         }
 
-        private static void CheckVendorService(InstallerOptions options, StringBuilder notes)
+        private static void CheckVendorService(InstallerOptions options, StringBuilder notes, bool requireOriginalHash)
         {
             if (!ServiceControl.Exists(VendorService))
                 throw new InvalidOperationException("UniwillService is not registered");
@@ -184,9 +213,12 @@ namespace NUCFix.Installer
             PatchSpecFile spec = PatcherRunner.LoadSpec(options.SpecPath);
             if (!string.Equals(spec.Version, "1.0.3.11", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("patch spec version is not 1.0.3.11: " + spec.Version);
-            string hash = Hashing.Sha256(expected);
-            if (!Hashing.Equals(hash, spec.OriginalSha256))
-                throw new InvalidOperationException("service binary is not the original: " + hash);
+            if (requireOriginalHash)
+            {
+                string hash = Hashing.Sha256(expected);
+                if (!Hashing.Equals(hash, spec.OriginalSha256))
+                    throw new InvalidOperationException("service binary is not the original: " + hash);
+            }
 
             notes.Append("driver=").Append(driverVersion).Append("; binary=").Append(binaryVersion).Append("; ");
         }
@@ -244,6 +276,9 @@ namespace NUCFix.Installer
 
             if (!File.Exists(options.SpecPath))
                 throw new FileNotFoundException("patch spec missing", options.SpecPath);
+
+            if (!string.IsNullOrEmpty(options.UninstallerSource) && !File.Exists(options.UninstallerSource))
+                throw new FileNotFoundException("uninstaller source missing", options.UninstallerSource);
 
             PatcherRunner.RequirePatcher(options.PayloadDir);
             PatchSpecFile spec = PatcherRunner.LoadSpec(options.SpecPath);

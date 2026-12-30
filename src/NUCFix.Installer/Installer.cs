@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
@@ -190,18 +191,22 @@ namespace NUCFix.Installer
                 SaveState(state, options);
                 InstallerLog.Write(NssPackage.BoundaryLine(NssPackage.Detect()));
 
+                InstallerLog.Write("stage=uninstall-stop");
                 StopNewProcesses();
                 if (ServiceControl.Exists(CoreService)) ServiceControl.Delete(CoreService);
                 StopVendor();
 
+                InstallerLog.Write("stage=uninstall-restore");
                 string restoreError;
                 if (!RestoreVendorBinary(options, state, out restoreError))
                     throw new InvalidOperationException("restore failed: " + restoreError);
                 RemovePowerWallBlob();
                 RemoveFanCurveBlob();
 
+                InstallerLog.Write("stage=uninstall-cleanup");
                 DeleteInstallDirectory(state.InstallDir);
                 Shortcut.Delete(state.ShortcutPath);
+                UninstallRegistry.Delete();
                 RegistryStartup.Restore(BuildStartupBackup(state));
                 OsdStartup.Remove();
                 NssTaskBackup task = BuildNssTaskBackup(state);
@@ -210,6 +215,7 @@ namespace NUCFix.Installer
                     throw new InvalidOperationException("NSS native startup task did not restore");
 
                 if (state.VendorWasRunning) StartVendorAfterRestore();
+                InstallerLog.Write("stage=uninstall-verify");
                 VerifyUninstall(options, state, startedLocal, state.Degraded);
 
                 if (state.Degraded)
@@ -238,6 +244,139 @@ namespace NUCFix.Installer
                 TrySaveState(state, options);
                 try { if (ServiceControl.QueryState(VendorService) != "Running") StartVendorAfterRestore(); } catch { }
                 return 1;
+            }
+        }
+
+        public static int RunUpgrade(InstallerOptions options)
+        {
+            InstallerState state = LoadState(options);
+            if (state == null)
+            {
+                if (!ServiceControl.Exists(CoreService) && !Directory.Exists(options.InstallDir))
+                {
+                    InstallerLog.Write("upgrade: no existing installation found; performing fresh install");
+                    return RunInstall(options);
+                }
+                InstallerLog.Write("upgrade refused: unmanaged installation residue exists without installer state");
+                return 2;
+            }
+
+            if (state.Stage != "installed" && state.Stage != "verified")
+            {
+                InstallerLog.Write("upgrade refused: existing installation is not complete (" + state.Stage + "); run rollback first");
+                return 2;
+            }
+
+            try
+            {
+                RequireSafeStatePaths(state);
+                string preflight = Preflight.RunForUpgrade(options, state);
+                InstallerLog.Write("upgrade preflight: " + preflight);
+            }
+            catch (Exception ex)
+            {
+                InstallerLog.Write("upgrade preflight failed: " + ex.Message);
+                return 1;
+            }
+
+            if (options.DryRun)
+            {
+                InstallerLog.Write("dry run: upgrade preflight passed; no changes written");
+                return 0;
+            }
+
+            string dataDir = Path.Combine(InstallerOptions.CommonData, "NUCFix");
+            string desiredPath = Path.Combine(dataDir, "desired.json");
+            string tempBackup = Path.Combine(dataDir, "upgrade-desired-" + Guid.NewGuid().ToString("N") + ".tmp");
+            byte[] savedDesired = null;
+
+            if (options.KeepConfig && File.Exists(desiredPath))
+            {
+                try
+                {
+                    savedDesired = File.ReadAllBytes(desiredPath);
+                    Directory.CreateDirectory(dataDir);
+                    WriteAllBytesDurable(tempBackup, savedDesired);
+                }
+                catch (Exception ex)
+                {
+                    DeleteFile(tempBackup);
+                    InstallerLog.Write("upgrade failed to back up desired.json: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            InstallerLog.Write("upgrade: config=" + (options.KeepConfig ? (savedDesired != null ? "keep" : "keep (none found)") : "clear"));
+            InstallerLog.Write("stage=upgrade-uninstall");
+
+            int uninstallCode = RunUninstall(options);
+            if (uninstallCode != 0 || File.Exists(options.StatePath))
+            {
+                if (savedDesired != null && !File.Exists(desiredPath))
+                {
+                    try { RestoreDesiredBytes(desiredPath, savedDesired); }
+                    catch (Exception ex) { InstallerLog.Write("upgrade: failed to restore desired.json after abort: " + ex.Message); }
+                }
+                DeleteFile(tempBackup);
+                InstallerLog.Write(File.Exists(options.StatePath)
+                    ? "upgrade aborted: uninstall ended in degraded or incomplete state"
+                    : "upgrade aborted: uninstall failed (exit " + uninstallCode + ")");
+                return 1;
+            }
+
+            if (options.KeepConfig && savedDesired != null)
+            {
+                try
+                {
+                    RestoreDesiredBytes(desiredPath, savedDesired);
+                    DeleteFile(tempBackup);
+                    InstallerLog.Write("upgrade: restored desired.json (" + savedDesired.Length + " bytes)");
+                }
+                catch (Exception ex)
+                {
+                    InstallerLog.Write("upgrade failed to restore desired.json: " + ex.Message + "; backup kept at " + tempBackup);
+                    return 1;
+                }
+            }
+            else
+            {
+                DeleteFile(tempBackup);
+            }
+
+            InstallerLog.Write("stage=upgrade-install");
+            return RunInstall(options);
+        }
+
+        private static void WriteAllBytesDurable(string path, byte[] bytes)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(true);
+            }
+        }
+
+        private static void RestoreDesiredBytes(string desiredPath, byte[] bytes)
+        {
+            string directory = Path.GetDirectoryName(desiredPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            string temp = desiredPath + ".tmp";
+            WriteAllBytesDurable(temp, bytes);
+            if (File.Exists(desiredPath))
+            {
+                try
+                {
+                    File.Replace(temp, desiredPath, null, true);
+                }
+                catch (IOException)
+                {
+                    File.Delete(desiredPath);
+                    File.Move(temp, desiredPath);
+                }
+            }
+            else
+            {
+                File.Move(temp, desiredPath);
             }
         }
 
@@ -471,23 +610,63 @@ namespace NUCFix.Installer
             foreach (string name in PayloadFiles) CopyPayload(options, state.InstallDir, name);
 
             string specName = Path.GetFileName(options.SpecPath);
-            CopyPayload(options, state.InstallDir, specName);
+            CopyFileVerified(options.SpecPath, Path.Combine(state.InstallDir, specName));
+
+            string installerSource = options.PayloadFile("NUCFix.Installer.exe");
+            if (!File.Exists(installerSource))
+            {
+                Assembly entry = Assembly.GetEntryAssembly();
+                if (entry != null) installerSource = entry.Location;
+            }
+            CopyFileVerified(installerSource, Path.Combine(state.InstallDir, "NUCFix.Installer.exe"));
+
+            if (!string.IsNullOrEmpty(options.UninstallerSource))
+            {
+                string uninstallerTarget = Path.Combine(state.InstallDir, "NUCFix.Uninstall.exe");
+                CopyFileVerified(options.UninstallerSource, uninstallerTarget);
+                state.UninstallerPath = uninstallerTarget;
+            }
 
             string ui = Path.Combine(state.InstallDir, "NUCFix.Ui.exe");
             Shortcut.Create(state.ShortcutPath, ui, state.InstallDir, "NUC控制台");
             state.ShortcutCreated = true;
+
+            state.InstalledVersion = ProductVersion.Current;
+            int estimatedSizeKb = ComputeDirectorySizeKb(state.InstallDir);
+            UninstallRegistry.Write(state.InstallDir, state.InstalledVersion,
+                !string.IsNullOrEmpty(state.UninstallerPath), estimatedSizeKb);
+            state.ArpRegistered = true;
         }
 
         private static void CopyPayload(InstallerOptions options, string installDir, string name)
         {
             string source = options.PayloadFile(name);
             string target = Path.Combine(installDir, name);
-            if (!File.Exists(source)) throw new FileNotFoundException("payload file missing", source);
+            CopyFileVerified(source, target);
+        }
+
+        private static void CopyFileVerified(string source, string target)
+        {
+            if (string.IsNullOrEmpty(source) || !File.Exists(source))
+                throw new FileNotFoundException("payload file missing", source);
             if (File.Exists(target)) throw new IOException("target already exists: " + target);
 
             File.Copy(source, target, false);
             if (!Hashing.Equals(Hashing.Sha256(source), Hashing.Sha256(target)))
                 throw new IOException("payload copy hash mismatch: " + target);
+        }
+
+        private static int ComputeDirectorySizeKb(string directory)
+        {
+            long bytes = 0;
+            foreach (string file in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                try { bytes += new FileInfo(file).Length; } catch { }
+            }
+            long kb = (bytes + 1023L) / 1024L;
+            if (kb < 1L) return 1;
+            if (kb > int.MaxValue) return int.MaxValue;
+            return (int)kb;
         }
 
         private static void StartVendor(InstallerState state)
@@ -588,6 +767,10 @@ namespace NUCFix.Installer
 
             if (!File.Exists(state.ShortcutPath))
                 throw new InvalidOperationException("start menu shortcut is missing");
+            if (!File.Exists(Path.Combine(state.InstallDir, "NUCFix.Installer.exe")))
+                throw new InvalidOperationException("local installer copy is missing");
+            if (!UninstallRegistry.MatchesInstallDir(state.InstallDir))
+                throw new InvalidOperationException("ARP uninstall registry entry is missing or mismatched");
 
             UiProbe.Verify(state.InstallDir, 30000);
 
@@ -629,6 +812,8 @@ namespace NUCFix.Installer
                 throw new InvalidOperationException("NUCFix process still running");
             if (File.Exists(state.ShortcutPath))
                 throw new InvalidOperationException("start menu shortcut still exists");
+            if (UninstallRegistry.Exists())
+                throw new InvalidOperationException("ARP uninstall registry key still exists");
 
             if (state.VendorWasRunning)
             {
@@ -656,6 +841,7 @@ namespace NUCFix.Installer
                 StopNewProcesses();
                 if (ServiceControl.Exists(CoreService)) ServiceControl.Delete(CoreService);
                 Shortcut.Delete(state.ShortcutPath);
+                UninstallRegistry.Delete();
 
                 if (Reached(failedStage, "files") && Directory.Exists(state.InstallDir))
                     DeleteInstallDirectory(state.InstallDir);
@@ -709,6 +895,8 @@ namespace NUCFix.Installer
                     throw new InvalidOperationException("install directory still exists");
                 if (ProcessControl.IsRunning("NUCFix.Ui") || ProcessControl.IsRunning("NUCFix.Core"))
                     throw new InvalidOperationException("NUCFix process still running");
+                if (UninstallRegistry.Exists())
+                    throw new InvalidOperationException("ARP uninstall registry key still exists");
 
                 if (state.Degraded)
                 {
@@ -834,6 +1022,15 @@ namespace NUCFix.Installer
         private static string UtcNow()
         {
             return DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        }
+
+        internal static bool IsPathUnder(string candidate, string root)
+        {
+            if (string.IsNullOrEmpty(candidate) || string.IsNullOrEmpty(root)) return false;
+            string fullCandidate = Path.GetFullPath(candidate).TrimEnd('\\');
+            string fullRoot = Path.GetFullPath(root).TrimEnd('\\');
+            if (string.Equals(fullCandidate, fullRoot, StringComparison.OrdinalIgnoreCase)) return true;
+            return fullCandidate.StartsWith(fullRoot + "\\", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string VendorBinary

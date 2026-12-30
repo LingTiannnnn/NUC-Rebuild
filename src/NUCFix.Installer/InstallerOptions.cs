@@ -12,8 +12,12 @@ namespace NUCFix.Installer
         public string BackupRoot = "";
         public string SpecPath = "";
         public string FailAt = "";
+        public string UninstallerSource = "";
         public bool StartUi = true;
         public bool DryRun;
+        public bool KeepConfig;
+        public bool Relocated;
+        public int ParentPid;
 
         public static string CommonData
         {

@@ -33,6 +33,9 @@ namespace NUCFix.Installer
         public bool NssTaskCreated { get; set; }
         public bool ShortcutCreated { get; set; }
         public string ShortcutPath { get; set; }
+        public string InstalledVersion { get; set; }
+        public bool ArpRegistered { get; set; }
+        public string UninstallerPath { get; set; }
         public string StartedUtc { get; set; }
         public string FinishedUtc { get; set; }
         public string LastError { get; set; }
@@ -55,6 +58,8 @@ namespace NUCFix.Installer
             NssApprovedHex = "";
             NssTaskFamily = "";
             ShortcutPath = "";
+            InstalledVersion = "";
+            UninstallerPath = "";
             StartedUtc = "";
             FinishedUtc = "";
             LastError = "";

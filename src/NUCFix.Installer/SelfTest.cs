@@ -22,6 +22,8 @@ namespace NUCFix.Installer
             PlacementLogic();
             ConsoleRenamePair();
             NssPackageMessages();
+            ArpCommandFormatting();
+            PathContainmentLogic();
             PayloadPresence();
 
             Console.WriteLine(_failures == 0 ? "installer selftest: PASS" : "installer selftest: FAIL (" + _failures + ")");
@@ -83,6 +85,9 @@ namespace NUCFix.Installer
                 state.NssTaskCreated = false;
                 state.ShortcutCreated = true;
                 state.ShortcutPath = @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\NUC控制台.lnk";
+                state.InstalledVersion = "0.4.0";
+                state.ArpRegistered = true;
+                state.UninstallerPath = @"C:\Program Files\NUCFix\NUCFix.Uninstall.exe";
 
                 string error;
                 Check(InstallStateStore.Save(path, state, out error), "state: save succeeds");
@@ -100,8 +105,18 @@ namespace NUCFix.Installer
                     && loaded.BackupPath.EndsWith("UniwillService.exe.bak", StringComparison.OrdinalIgnoreCase)
                     && loaded.BackupSha256 == "def" && loaded.Degraded
                     && loaded.DegradedReason == "T0 baseline unusable"
-                    && loaded.ShortcutCreated,
+                    && loaded.ShortcutCreated
+                    && loaded.InstalledVersion == "0.4.0"
+                    && loaded.ArpRegistered
+                    && loaded.UninstallerPath.EndsWith("NUCFix.Uninstall.exe", StringComparison.OrdinalIgnoreCase),
                     "state: roundtrip keeps fields");
+
+                string legacyPath = Path.Combine(directory, "legacy.json");
+                File.WriteAllText(legacyPath, "{\"Schema\":1,\"Stage\":\"installed\",\"InstallDir\":\"C:\\\\Program Files\\\\NUCFix\"}", Encoding.UTF8);
+                InstallerState legacy = InstallStateStore.Load(legacyPath, out error);
+                Check(error.Length == 0 && legacy != null && legacy.Stage == "installed"
+                    && legacy.InstalledVersion == "" && !legacy.ArpRegistered && legacy.UninstallerPath == "",
+                    "state: legacy schema 1 without new fields loads cleanly");
 
                 Check(InstallStateStore.Load(Path.Combine(directory, "missing.json"), out error) == null
                     && error.Length == 0,
@@ -358,6 +373,30 @@ namespace NUCFix.Installer
             Check(presentLine.IndexOf("1.44.25758.0", StringComparison.Ordinal) >= 0
                 && presentLine.IndexOf("does not recover", StringComparison.OrdinalIgnoreCase) >= 0,
                 "nss package: an installed package reports the boundary with its version");
+        }
+
+        private static void ArpCommandFormatting()
+        {
+            string dir = @"C:\Program Files\NUCFix\";
+            Check(UninstallRegistry.BuildUninstallCommand(dir, true)
+                == "\"C:\\Program Files\\NUCFix\\NUCFix.Uninstall.exe\" --uninstall",
+                "arp: GUI uninstall command quotes path and trims trailing slash");
+            Check(UninstallRegistry.BuildUninstallCommand(dir, false)
+                == "\"C:\\Program Files\\NUCFix\\NUCFix.Installer.exe\" uninstall",
+                "arp: CLI uninstall command quotes path");
+            Check(UninstallRegistry.BuildQuietUninstallCommand(dir)
+                == "\"C:\\Program Files\\NUCFix\\NUCFix.Installer.exe\" uninstall",
+                "arp: quiet uninstall command quotes path");
+        }
+
+        private static void PathContainmentLogic()
+        {
+            Check(Installer.IsPathUnder(@"C:\Program Files\NUCFix", @"C:\Program Files\NUCFix"),
+                "path: exact directory matches");
+            Check(Installer.IsPathUnder(@"c:\program files\nucfix\NUCFix.Installer.exe", @"C:\Program Files\NUCFix\"),
+                "path: nested file matches case-insensitively");
+            Check(!Installer.IsPathUnder(@"C:\Program Files\NUCFix2\NUCFix.Installer.exe", @"C:\Program Files\NUCFix"),
+                "path: sibling prefix directory does not match");
         }
 
         private static void PayloadPresence()
